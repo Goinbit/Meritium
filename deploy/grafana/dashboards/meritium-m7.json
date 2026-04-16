@@ -1,0 +1,253 @@
+{
+  "__inputs": [],
+  "__requires": [
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": "-- Grafana --",
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Meritium M7 — block-height convergence across validators + system-transaction (0x1001/0x1002/0x1003) emission rates. Metric names are PLACEHOLDERS; see deploy/OBSERVABILITY_NOTES.md and backfill on Day 9 after first run.",
+  "editable": true,
+  "gnetId": null,
+  "graphTooltip": 1,
+  "id": null,
+  "iteration": 1713000000000,
+  "links": [],
+  "panels": [
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Block Height per Validator (BFT consensus check)",
+      "description": "Each validator's last finalised block height. Under BFT the 3 lines should be within EXECUTION_DELAY blocks of each other. Divergence > 3 blocks for > 10s indicates a liveness problem.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "max by (instance) (monad_consensus_block_number{instance=~\"validator-.*\"})",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "none",
+            "lineInterpolation": "linear",
+            "lineWidth": 2,
+            "pointSize": 5,
+            "scaleDistribution": { "type": "linear" },
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": { "group": "A", "mode": "none" },
+            "thresholdsStyle": { "mode": "off" }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "none" }
+      }
+    },
+
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Meritium System-Tx Rate by Type (per 1m)",
+      "description": "Rate of AgentRewardCall (0x1001), AgentAuditCall (0x1002), AgentVerificationCall (0x1003). Noop mode → all three should be 0. Live mode → non-zero on epoch boundaries (audits/verifications) and per-block (rewards). Placeholder metric `monad_eth_txpool_system_tx_total` — verify actual label on Day 9.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (to_address) (rate(monad_eth_txpool_system_tx_total{to_address=~\"0x0+100[123]\"}[1m]))",
+          "legendFormat": "{{to_address}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "palette-classic" },
+          "custom": {
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": { "group": "A", "mode": "none" }
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0x0000000000000000000000000000000000001001": { "text": "AgentReward (0x1001)" },
+                "0x0000000000000000000000000000000000001002": { "text": "AgentAudit  (0x1002)" },
+                "0x0000000000000000000000000000000000001003": { "text": "AgentVerif  (0x1003)" }
+              }
+            }
+          ],
+          "unit": "cps"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "table", "placement": "bottom" },
+        "tooltip": { "mode": "multi", "sort": "desc" }
+      }
+    },
+
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Block Production Stall (seconds since last block)",
+      "description": "Time since any validator finalised a block. >30s means consensus has stalled — this stat panel is the visual counterpart of the BlockProductionStalled Prometheus alert.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "gridPos": { "h": 6, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "time() - max(monad_consensus_last_block_timestamp_seconds)",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green",  "value": null },
+              { "color": "yellow", "value": 10 },
+              { "color": "red",    "value": 30 }
+            ]
+          },
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto"
+      }
+    },
+
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Meritium Oracle Mode per Node",
+      "description": "1 = Meritium oracles live (rewards/audits/verifications emit system txs). 0 = Noop (upstream-Monad-compat mode). Derived from the `rewards_enabled` flag node logs on startup — verify the exact metric on Day 9 against `info!` output in monad-node/src/state.rs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "gridPos": { "h": 6, "w": 16, "x": 8, "y": 8 },
+      "targets": [
+        {
+          "expr": "monad_meritium_oracle_mode",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "Noop",  "color": "blue"   },
+                "1": { "text": "Live",  "color": "green" }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "green", "value": null }]
+          },
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "horizontal",
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name"
+      }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 37,
+  "style": "dark",
+  "tags": ["meritium", "m7", "consensus"],
+  "templating": { "list": [] },
+  "time": { "from": "now-30m", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Meritium M7 — Consensus & System Tx",
+  "uid": "meritium-m7",
+  "version": 1,
+  "weekStart": ""
+}

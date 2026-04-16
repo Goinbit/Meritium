@@ -1,0 +1,24 @@
+# Meritium Prometheus alert rules (M7 Day 6).
+#
+# Validate: docker run --rm -v "$(pwd)/deploy/prometheus-rules:/r" prom/prometheus:latest \
+#             promtool check rules /r/meritium-alerts.yml
+#
+# Metric name `monad_consensus_last_block_timestamp_seconds` is a PLACEHOLDER —
+# the actual name emitted by monad-bft's OTLP export must be confirmed on Day 9
+# after first `docker-compose up`. See deploy/OBSERVABILITY_NOTES.md §"决策时点".
+groups:
+  - name: meritium-consensus
+    interval: 15s
+    rules:
+      - alert: BlockProductionStalled
+        # Time since ANY validator last finalised a block. >30s on all 3 nodes
+        # means the BFT cluster has stopped producing blocks (liveness failure).
+        expr: time() - max(monad_consensus_last_block_timestamp_seconds) > 30
+        for: 15s
+        labels:
+          severity: critical
+          component: consensus
+        annotations:
+          summary: "Meritium consensus has stalled for >30s"
+          description: "No new block finalised on any validator in the last 30 seconds. Check `docker-compose logs meritium-node-{1,2,3}` and the `Meritium M7 — Consensus & System Tx` Grafana dashboard."
+          runbook: "deploy/README.md#troubleshooting-stalled-consensus"

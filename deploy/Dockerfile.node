@@ -1,0 +1,240 @@
+# Meritium Node — multi-stage build
+# ---------------------------------
+# Produces a `meritium-node` binary image for Linux x86-64 (x86-64-v3 / Haswell+).
+#
+# Usage (from repo root):
+#   docker buildx build \
+#     --platform linux/amd64 \
+#     --file deploy/Dockerfile.node \
+#     --target runtime \
+#     --tag meritium-node:dev \
+#     .
+#
+# On Apple Silicon, the build runs under QEMU emulation — expect 2-4x slower
+# than native Linux x86. For iteration, prefer a Linux x86 dev box.
+#
+# Stage layout:
+#   1. cpp-base       — Ubuntu + Monad's own C++ build deps (gcc-15, boost, ...)
+#   2. cpp-builder    — Compile monad C++ execution layer (libmonad_execution)
+#   3. rust-builder   — Compile meritium-node + monad-bft Rust (depends on stage 2 libs)
+#   4. runtime        — Minimal debian:bookworm-slim image with binaries + .so files
+#
+# STATUS (2026-04-15, M7 Day 4 complete):
+#   M7 landed ~65 LOC across 4 monad-bft files + a new meritium-node lib.
+#   The produced binary is `monad-node` (upstream Monad's entry point),
+#   now compiled with the Meritium oracle bundle threaded through
+#   EthTxPoolExecutor → EthTxPool → generate_system_transactions_with_meritium_bundle.
+#   `meritium-node` itself is a LIB crate (oracle traits + Noop/PoAW impls + bundle factory),
+#   not a binary — consumed via path-dep from monad-node/Cargo.toml.
+
+# ============================================================================
+# Stage 1: C++ base — Monad's Ubuntu + build deps
+# ============================================================================
+FROM --platform=linux/amd64 ubuntu:25.10 AS cpp-base
+
+# Monad's upstream install scripts cover all native deps and compiler toolchain.
+# Re-using them guarantees we track upstream without drift.
+COPY monad-fork/monad/scripts/ubuntu-build/ /opt/ubuntu-build/
+
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    /opt/ubuntu-build/install-boost.sh && \
+    /opt/ubuntu-build/install-tools.sh && \
+    /opt/ubuntu-build/install-deps.sh && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /opt/ubuntu-build
+
+# ============================================================================
+# Stage 2: C++ builder — compile monad execution layer
+# ============================================================================
+FROM cpp-base AS cpp-builder
+
+ARG CC=gcc-15
+ARG CXX=g++-15
+ARG CMAKE_BUILD_TYPE=Release
+ARG GIT_COMMIT_HASH=unknown
+
+ENV GIT_COMMIT_HASH=${GIT_COMMIT_HASH}
+
+WORKDIR /src
+COPY monad-fork/monad/ /src/
+
+# Haswell = x86-64-v3 baseline (per Monad's upstream Dockerfile).
+RUN CC=${CC} CXX=${CXX} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} \
+    CFLAGS="-march=haswell" CXXFLAGS="-march=haswell" ASMFLAGS="-march=haswell" \
+    ./scripts/configure.sh
+
+# Build only the library targets Rust FFI needs, NOT the whole project.
+# monad upstream's `scripts/build.sh` runs `cmake --build build --target all`
+# which triggers compilation of ~80 test executables. Several tests
+# (block_reward_test.cpp, ...) trip gcc-15's -Werror=maybe-uninitialized
+# false positive on Block initializer lists — a known upstream-gcc-15
+# compatibility issue, unrelated to Meritium.
+#
+# `monad_execution` is the top-level library (monad/CMakeLists.txt:314) that
+# transitively covers every object rust-builder stage 3 needs (triedb,
+# mpt, event, execution itself). The `--parallel` arg uses all cores.
+RUN cmake --build build --target monad_execution --parallel "$(nproc)"
+
+# Final artifacts live in /src/build/; surface the ones meritium-node links against.
+# Adjust when Meritium adds its own targets (Agent Precompile C++ files, §4 of blueprint).
+
+# ============================================================================
+# Stage 3: Rust builder — build meritium-node
+# ============================================================================
+# Stage 3 extends cpp-base (not a fresh ubuntu) so it has gcc-15 + boost +
+# monad's C++ deps already. monad-bft's Rust FFI crates (monad-cxx,
+# monad-triedb) are wired so their build.rs runs `cmake::Config::new(...)`
+# themselves when TRIEDB_TARGET=triedb_driver — i.e. Rust drives the C++
+# build. That's what upstream monad-bft/docker/{devnet,rpc}/Dockerfile do
+# (see ARG/ENV TRIEDB_TARGET=triedb_driver). Our previous attempts to
+# pre-build libmonad_execution in stage 2 and hand the result off to
+# stage 3 did NOT work because monad-cxx's build.rs ignores
+# MONAD_CXX_BUILD_DIR and only reacts to TRIEDB_TARGET; with TRIEDB_TARGET
+# set, build.rs re-configures CMake in its own OUT_DIR regardless.
+FROM cpp-base AS rust-builder
+
+# Minor extra deps needed by monad-bft's net/Tokio stack
+# (mpscbuf uses liburing, monad-dataplane links libcap, etc.).
+# Most are already present from cpp-base via install-deps.sh, but keep
+# the list explicit for clarity.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        curl ca-certificates \
+        libssl-dev \
+        liburing-dev libcap-dev libhugetlbfs-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --default-toolchain 1.91.1 --profile minimal \
+    && rustup component add clippy
+
+# Trigger monad-cxx / monad-triedb build.rs to invoke CMake themselves.
+# Without this, the link step fails with "undefined reference to
+# triedb_read_valset / triedb_free_valset" because the bindings are
+# generated but the SHARED library (libtriedb_driver.so) is never built
+# and never linked. Upstream monad-bft's 3 Dockerfiles all set this.
+ENV TRIEDB_TARGET=triedb_driver
+
+# Meritium Rust source tree — the monad-bft workspace is built from its own
+# root Cargo.toml; `meritium-node` is pulled in as a path dep via
+# monad-bft/monad-node/Cargo.toml (see Day 2 integration).
+#
+# Layout invariant: monad-bft's monad-node/Cargo.toml has
+#   meritium-node = { path = "../../../chain/meritium-node" }
+# Relative to /build/monad-bft/monad-node, that resolves to /build/chain/meritium-node,
+# which matches the COPY destination below.
+# IMPORTANT: preserve the Meritium repo's native directory layout under
+# /build/meritium/, because path-deps in monad-bft/monad-node/Cargo.toml
+# use `../../../chain/meritium-node` which assumes:
+#   <root>/monad-fork/monad-bft/monad-node/Cargo.toml
+#   <root>/chain/meritium-node/
+# Dropping the `monad-fork/` level (previous layout under /build/) made
+# `../../../chain/meritium-node` resolve to `/chain/meritium-node`, which
+# does not exist in the container. See Day 8 v3 failure in the plan file.
+WORKDIR /build/meritium
+COPY monad-fork/monad-bft/ /build/meritium/monad-fork/monad-bft/
+COPY monad-fork/monad/     /build/meritium/monad-fork/monad/
+COPY chain/                /build/meritium/chain/
+
+# Repair the `monad-execution` symlink inside the container. On host it's an
+# ABSOLUTE symlink (/Users/macos/.../monad-fork/monad) created to bypass a
+# git submodule issue during M5 work. Docker COPY preserves symlinks as-is,
+# so inside the container that link dangles. `monad-bft` Cargo workspace
+# has path-deps that cross into `./monad-execution/rust/crates/monad-triedb`
+# etc., so we must rebuild the link to point at the container-side monad tree.
+RUN rm -f /build/meritium/monad-fork/monad-bft/monad-execution && \
+    ln -s /build/meritium/monad-fork/monad \
+          /build/meritium/monad-fork/monad-bft/monad-execution && \
+    ls -la /build/meritium/monad-fork/monad-bft/monad-execution
+
+# Install additional Linux-only build deps that monad-bft's netcode
+# (mpscbuf/nix::sys::memfd|eventfd, monoio::IoUringDriver, libc::SOL_TCP)
+# and upstream monad libs need.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        libcap-dev liburing-dev libarchive-dev libzstd-dev \
+        libgmp-dev libbrotli-dev libcrypto++-dev libtbb-dev \
+        libhugetlbfs-dev clang llvm-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+ENV MONAD_CXX_BUILD_DIR=/cpp-build
+ARG CC=gcc-15
+ARG CXX=g++-15
+
+# Build the monad-node binary (now Meritium-aware after M7 Day 1-4).
+# Compiled from monad-bft's workspace root; meritium-node lib is pulled in
+# as a transitive path dep via monad-node/Cargo.toml.
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/build/target \
+    CC=${CC} CXX=${CXX} \
+    CFLAGS="-march=haswell" CXXFLAGS="-march=haswell" ASMFLAGS="-march=haswell" \
+    RUSTFLAGS="-C linker=${CC}" \
+    cargo build --release \
+        --manifest-path /build/meritium/monad-fork/monad-bft/Cargo.toml \
+        --package monad-node \
+        --bin monad-node \
+    && cp /build/meritium/monad-fork/monad-bft/target/release/monad-node /usr/local/bin/monad-node \
+    && find /build/meritium/monad-fork/monad-bft/target/release/build \
+            \( -name '*.so' -o -name '*.so.*' \) -not -name '*.o' \
+         | xargs -I{} cp -vn {} /usr/local/lib/ 2>/dev/null || true \
+    && cp /usr/lib/x86_64-linux-gnu/libboost*.so* /usr/local/lib/ 2>/dev/null || true \
+    && cp /usr/lib/x86_64-linux-gnu/libbacktrace.so* /usr/local/lib/ 2>/dev/null || true \
+    && ldconfig
+
+# ============================================================================
+# Stage 4: Runtime — minimal image
+# ============================================================================
+# Runtime inherits cpp-base so ALL C++ shared libs (Boost 1.83, libhugetlbfs,
+# liburing, etc.) are present. Previous attempts with debian:bookworm-slim
+# failed on ~5 transitive .so deps (triedb_driver, monad_execution, quill,
+# boost_stacktrace, hugetlbfs) — each requiring a 14-min rebuild cycle.
+# Image is ~1.5GB; post-G3 optimise with a targeted `dpkg -S + ldd` squeeze.
+FROM cpp-base AS runtime
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends tini curl && \
+    rm -rf /var/lib/apt/lists/* && \
+    (groupadd --system --gid 1000 meritium 2>/dev/null || true) && \
+    (useradd  --system --uid 1000 --gid meritium --home-dir /var/lib/meritium --shell /usr/sbin/nologin meritium 2>/dev/null || true) && \
+    mkdir -p /var/lib/meritium /etc/meritium && \
+    chown -R 1000:1000 /var/lib/meritium /etc/meritium
+
+# Binary + cargo-built shared libs not in cpp-base (monad_execution, triedb_driver, quill)
+COPY --from=rust-builder /usr/local/bin/monad-node  /usr/local/bin/monad-node
+COPY --from=rust-builder /usr/local/lib/            /usr/local/lib/
+RUN ldconfig
+
+USER 1000
+WORKDIR /var/lib/meritium
+
+# P2P (tcp+udp), JSON-RPC, WebSocket, Prometheus metrics
+EXPOSE 30303/tcp 30303/udp 8545/tcp 8546/tcp 9100/tcp
+
+ENV RUST_LOG=info \
+    CHAIN_ID=5067845 \
+    HTTP_PORT=8545 \
+    WS_PORT=8546 \
+    P2P_PORT=30303 \
+    DATA_DIR=/var/lib/meritium
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
+    CMD curl -fsS -X POST -H 'Content-Type: application/json' \
+        --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
+        "http://127.0.0.1:${HTTP_PORT}" \
+        | grep -q '"result"' || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/monad-node"]
+# No CMD: the upstream `monad-node` CLI (monad-node/src/cli.rs) requires 12
+# PathBuf flags (--bls_identity, --secp_identity, --node_config,
+# --forkpoint_config, --validators_path, --wal_path, --ledger_path,
+# --mempool_ipc_path, --triedb_path, --control_panel_ipc_path,
+# --statesync_ipc_path, --persisted_peers_path). The previous
+# Ethereum-style CMD (--data-dir / --chain-spec / --http ...) was inherited
+# from a generic client template and does not match this binary at all —
+# it caused instant exit-code-2. docker-compose.yml passes the right
+# arguments per-service via `command:` (see M8 Day 9 wiring).

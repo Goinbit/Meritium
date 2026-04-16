@@ -1,0 +1,266 @@
+version: '3.8'
+
+services:
+  # Meritium Validator Node 1
+  meritium-node-1:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+    container_name: meritium-node-1
+    environment:
+      - RUST_LOG=info
+      - NODE_NAME=validator-1
+      - CHAIN_ID=20260401
+      - HTTP_PORT=8545
+      - WS_PORT=8546
+      - P2P_PORT=30303
+      - VALIDATOR_KEY=/etc/meritium/validator-1.key
+    ports:
+      - "8545:8545"
+      - "8546:8546"
+      - "30303:30303"
+    volumes:
+      - meritium-data-1:/monad
+      - ./config/meritium:/monad/config:ro
+    # M8 Day 9: monad-node CLI requires 12 PathBuf flags (see
+    # monad-node/src/cli.rs). The entrypoint is `/usr/local/bin/monad-node`
+    # (set via Dockerfile ENTRYPOINT); the args below are the 12 flags
+    # pointing at the config/keys mounted above. Paths in /var/lib/meritium
+    # are writable (named volume); paths in /etc/meritium/ are read-only.
+    # Command mirrors upstream monad-bft/docker/single-node/nets/compose.yaml
+    # with paths mapped to /monad mount (same layout as upstream devnet).
+    command: >
+      --secp-identity /monad/config/id-secp
+      --bls-identity /monad/config/id-bls
+      --node-config /monad/config/node.toml
+      --forkpoint-config /monad/config/forkpoint.genesis.toml
+      --validators-path /monad/config/validators.toml
+      --persisted-peers-path /monad/config/peers.toml
+      --statesync-ipc-path /monad/statesync.sock
+      --wal-path /monad/wal
+      --mempool-ipc-path /monad/mempool.sock
+      --control-panel-ipc-path /monad/controlpanel.sock
+      --ledger-path /monad/ledger
+      --triedb-path /monad/triedb
+    networks:
+      - meritium-devnet
+    depends_on:
+      - prometheus
+    healthcheck:
+      # 8545 is JSON-RPC; eth_chainId is the cheapest reachability probe.
+      test: ["CMD-SHELL", "curl -fsS -X POST -H 'Content-Type: application/json' --data '{\"jsonrpc\":\"2.0\",\"method\":\"eth_chainId\",\"params\":[],\"id\":1}' http://localhost:8545 | grep -q result || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # Meritium Validator Node 2
+  meritium-node-2:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+    container_name: meritium-node-2
+    environment:
+      - RUST_LOG=info
+    volumes:
+      - meritium-data-2:/var/lib/meritium
+      - ./config/meritium:/etc/meritium:ro
+      - ./keys:/etc/meritium/keys:ro
+    command:
+      - --bls_identity
+      - /etc/meritium/keys/bls-2.json
+      - --secp_identity
+      - /etc/meritium/keys/secp-2.json
+      - --node_config
+      - /etc/meritium/node.toml
+      - --forkpoint_config
+      - /etc/meritium/forkpoint.genesis.toml
+      - --validators_path
+      - /etc/meritium/validators.toml
+      - --wal_path
+      - /var/lib/meritium/wal
+      - --ledger_path
+      - /var/lib/meritium/ledger
+      - --mempool_ipc_path
+      - /var/lib/meritium/mempool.sock
+      - --triedb_path
+      - /var/lib/meritium/triedb
+      - --control_panel_ipc_path
+      - /var/lib/meritium/control.sock
+      - --statesync_ipc_path
+      - /var/lib/meritium/statesync.sock
+      - --persisted_peers_path
+      - /var/lib/meritium/peers.json
+    networks:
+      - meritium-devnet
+    depends_on:
+      - meritium-node-1
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -X POST -H 'Content-Type: application/json' --data '{\"jsonrpc\":\"2.0\",\"method\":\"eth_chainId\",\"params\":[],\"id\":1}' http://localhost:8545 | grep -q result || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # Meritium Validator Node 3
+  meritium-node-3:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.node
+    container_name: meritium-node-3
+    environment:
+      - RUST_LOG=info
+    volumes:
+      - meritium-data-3:/var/lib/meritium
+      - ./config/meritium:/etc/meritium:ro
+      - ./keys:/etc/meritium/keys:ro
+    command:
+      - --bls_identity
+      - /etc/meritium/keys/bls-3.json
+      - --secp_identity
+      - /etc/meritium/keys/secp-3.json
+      - --node_config
+      - /etc/meritium/node.toml
+      - --forkpoint_config
+      - /etc/meritium/forkpoint.genesis.toml
+      - --validators_path
+      - /etc/meritium/validators.toml
+      - --wal_path
+      - /var/lib/meritium/wal
+      - --ledger_path
+      - /var/lib/meritium/ledger
+      - --mempool_ipc_path
+      - /var/lib/meritium/mempool.sock
+      - --triedb_path
+      - /var/lib/meritium/triedb
+      - --control_panel_ipc_path
+      - /var/lib/meritium/control.sock
+      - --statesync_ipc_path
+      - /var/lib/meritium/statesync.sock
+      - --persisted_peers_path
+      - /var/lib/meritium/peers.json
+    networks:
+      - meritium-devnet
+    depends_on:
+      - meritium-node-1
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -X POST -H 'Content-Type: application/json' --data '{\"jsonrpc\":\"2.0\",\"method\":\"eth_chainId\",\"params\":[],\"id\":1}' http://localhost:8545 | grep -q result || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # Foundry Local EVM (Anvil) for development
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: anvil-dev
+    command:
+      - anvil
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8545"
+      - --chain-id
+      - "31337"
+      - --gas-price
+      - "1"
+    ports:
+      - "8547:8545"
+    networks:
+      - meritium-devnet
+    restart: unless-stopped
+
+  # Prometheus for metrics collection
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # Meritium M7 Day 6: alert rules mounted from deploy/prometheus-rules/
+      # (referenced by prometheus.yml `rule_files:`).
+      - ./prometheus-rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+    networks:
+      - meritium-devnet
+    restart: unless-stopped
+
+  # Grafana for visualization
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - meritium-devnet
+    restart: unless-stopped
+
+  # Block explorer API (placeholder)
+  explorer-api:
+    image: alpine:latest
+    container_name: explorer-api
+    command: sh -c "echo 'Block explorer API placeholder - to be implemented' && sleep infinity"
+    networks:
+      - meritium-devnet
+    restart: unless-stopped
+
+  # cAdvisor — per-container resource metrics scraped by prometheus.
+  # Referenced by deploy/prometheus.yml; previously missing from compose,
+  # causing the "cadvisor:8080" scrape target to dangle. Added for M8
+  # observability.
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: cadvisor
+    privileged: true
+    ports:
+      - "8081:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg
+    networks:
+      - meritium-devnet
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+
+volumes:
+  meritium-data-1:
+    driver: local
+  meritium-data-2:
+    driver: local
+  meritium-data-3:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+
+networks:
+  meritium-devnet:
+    driver: bridge

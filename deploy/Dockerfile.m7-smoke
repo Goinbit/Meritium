@@ -1,0 +1,103 @@
+# Meritium M7 Day 5 — Rust-only smoke test
+# (No `# syntax=` pragma: avoids pulling docker/dockerfile frontend image
+# which hangs on slow networks. Default frontend suffices — we don't use
+# BuildKit-only features like heredoc RUN or COPY --exclude.)
+# ----------------------------------------
+# Verifies that the 5 crates touched by M7 compile and pass their test
+# suites under Linux x86-64 (the platform that will actually run the
+# node). This is a subset of the full 4-stage Dockerfile.node pipeline:
+# we skip the C++ layer entirely because M7's changes are 100% Rust.
+#
+# Crates verified here:
+#   * monad-node-config       (Day 1: MeritiumConfig + validate + tests)
+#   * meritium-node           (Day 2: MeritiumOracleBundle + factory + tests)
+#   * monad-eth-txpool        (Day 3-4: bundle field + Day 4 call swap)
+#   * monad-eth-txpool-executor (Day 3: 11th arg threading)
+#   * monad-system-calls      (M6/L4: bundle generator, already green)
+#
+# Crates NOT built here: `monad-node` (the binary itself), because it
+# transitively depends on C++ via monad-triedb-utils. Full binary link
+# happens in the 4-stage Dockerfile.node pipeline on Day 8.
+#
+# Usage (from repo root):
+#   docker buildx build \
+#     --platform linux/amd64 \
+#     --file deploy/Dockerfile.m7-smoke \
+#     --progress plain \
+#     --tag meritium-m7-smoke:dev \
+#     --load \
+#     .
+#
+# A green exit here is the Linux-side half of the G1 gate.
+
+FROM --platform=linux/amd64 ubuntu:24.04 AS m7-smoke
+
+# Build deps: rustup toolchain + system libs that monad-bft's proc-macros
+# pull in at build time (libssl, libclang, cmake for some build.rs).
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        curl ca-certificates git build-essential pkg-config \
+        libssl-dev libclang-dev cmake ninja-build \
+        libcap-dev liburing-dev libarchive-dev libzstd-dev \
+        libgmp-dev libbrotli-dev libcrypto++-dev libtbb-dev \
+        libhugetlbfs-dev clang llvm-dev && \
+    rm -rf /var/lib/apt/lists/*
+
+# Pin to monad-bft's Rust toolchain.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+        | sh -s -- -y --default-toolchain 1.91.1 --profile minimal
+
+# Bring in just the workspace source we need. No C++ tree, no chain/
+# Solidity stuff — only Rust.
+WORKDIR /build
+COPY monad-fork/monad-bft/ /build/monad-bft/
+COPY chain/meritium-node/  /build/chain/meritium-node/
+COPY chain/poaw-engine/    /build/chain/poaw-engine/
+
+ARG CC=gcc
+ARG CXX=g++
+
+# -----------------------------------------------------------------------------
+# Step 1: compile the 4 M7-touched crates (libs + tests), but NOT monad-node
+# itself (which would require C++). We exclude crates that require C++
+# artifacts via --exclude.
+# -----------------------------------------------------------------------------
+RUN CC=${CC} CXX=${CXX} \
+    RUSTFLAGS="-C linker=${CC}" \
+    cargo build \
+        --manifest-path /build/monad-bft/Cargo.toml \
+        --package monad-node-config \
+        --package monad-eth-txpool \
+        --package monad-eth-txpool-executor \
+        --package monad-system-calls \
+        --tests
+
+# -----------------------------------------------------------------------------
+# Step 2: run unit + integration tests for the same 4 crates.
+# -----------------------------------------------------------------------------
+RUN CC=${CC} CXX=${CXX} \
+    RUSTFLAGS="-C linker=${CC}" \
+    cargo test --no-fail-fast \
+        --manifest-path /build/monad-bft/Cargo.toml \
+        --package monad-node-config \
+        --package monad-eth-txpool \
+        --package monad-eth-txpool-executor \
+        --package monad-system-calls \
+        --lib --tests
+
+# -----------------------------------------------------------------------------
+# Step 3: build + test meritium-node (standalone sub-workspace).
+# -----------------------------------------------------------------------------
+RUN CC=${CC} CXX=${CXX} \
+    cargo test --no-fail-fast \
+        --manifest-path /build/chain/meritium-node/Cargo.toml \
+        --lib
+
+# Marker file so buildx has something to load.
+RUN echo "M7 Day 5 Linux x86-64 smoke test: PASS $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    > /m7-smoke-pass.txt
+
+CMD ["cat", "/m7-smoke-pass.txt"]

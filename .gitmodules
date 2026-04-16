@@ -1,0 +1,9 @@
+[submodule "contracts/lib/forge-std"]
+	path = contracts/lib/forge-std
+	url = https://github.com/foundry-rs/forge-std
+[submodule "monad-fork/monad-bft"]
+	path = monad-fork/monad-bft
+	url = https://github.com/category-labs/monad-bft.git
+[submodule "monad-fork/monad"]
+	path = monad-fork/monad
+	url = https://github.com/category-labs/monad.git

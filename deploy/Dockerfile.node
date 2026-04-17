@@ -184,29 +184,47 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
          | xargs -I{} cp -vn {} /usr/local/lib/ 2>/dev/null || true \
     && cp /usr/lib/x86_64-linux-gnu/libboost*.so* /usr/local/lib/ 2>/dev/null || true \
     && cp /usr/lib/x86_64-linux-gnu/libbacktrace.so* /usr/local/lib/ 2>/dev/null || true \
-    && ldconfig
+    && ldconfig \
+    && echo "=== Collecting runtime .so deps ===" \
+    && mkdir -p /runtime-libs \
+    && ldd /usr/local/bin/monad-node 2>/dev/null \
+       | grep '=>' | awk '{print $3}' | sort -u \
+       | while read -r lib; do \
+           [ -f "$lib" ] && cp -vn "$lib" /runtime-libs/ 2>/dev/null || true; \
+         done \
+    && for lib in /usr/local/lib/*.so*; do \
+         [ -f "$lib" ] && cp -vn "$lib" /runtime-libs/ 2>/dev/null || true; \
+       done \
+    && echo "=== Runtime libs collected ===" && ls -la /runtime-libs/
 
 # ============================================================================
-# Stage 4: Runtime — minimal image
+# Stage 4: Runtime — minimal slim image
 # ============================================================================
-# Runtime inherits cpp-base so ALL C++ shared libs (Boost 1.83, libhugetlbfs,
-# liburing, etc.) are present. Previous attempts with debian:bookworm-slim
-# failed on ~5 transitive .so deps (triedb_driver, monad_execution, quill,
-# boost_stacktrace, hugetlbfs) — each requiring a 14-min rebuild cycle.
-# Image is ~1.5GB; post-G3 optimise with a targeted `dpkg -S + ldd` squeeze.
-FROM cpp-base AS runtime
+# Previous versions used FROM cpp-base (2.3GB of compilers/dev-tools).
+# Now we use debian:bookworm-slim (~80MB) and COPY only the binary +
+# its transitive .so dependencies collected by ldd in stage 3.
+# This brings the image from ~2.71GB down to ~400-600MB.
+FROM --platform=linux/amd64 debian:bookworm-slim AS runtime
 
+# Minimal runtime packages: init system, health-check, C++ runtime
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends tini curl && \
+    apt-get install -y --no-install-recommends \
+        tini curl ca-certificates \
+        libstdc++6 libgcc-s1 libc6 \
+        liburing2 libcap2 libzstd1 libgmp10 \
+        libtbb12 libbrotli1 libarchive13 \
+        libcrypto++8 && \
     rm -rf /var/lib/apt/lists/* && \
     (groupadd --system --gid 1000 meritium 2>/dev/null || true) && \
     (useradd  --system --uid 1000 --gid meritium --home-dir /var/lib/meritium --shell /usr/sbin/nologin meritium 2>/dev/null || true) && \
     mkdir -p /var/lib/meritium /etc/meritium && \
     chown -R 1000:1000 /var/lib/meritium /etc/meritium
 
-# Binary + cargo-built shared libs not in cpp-base (monad_execution, triedb_driver, quill)
-COPY --from=rust-builder /usr/local/bin/monad-node  /usr/local/bin/monad-node
-COPY --from=rust-builder /usr/local/lib/            /usr/local/lib/
+# Binary
+COPY --from=rust-builder /usr/local/bin/monad-node /usr/local/bin/monad-node
+
+# All transitive .so deps collected by ldd in stage 3
+COPY --from=rust-builder /runtime-libs/ /usr/local/lib/
 RUN ldconfig
 
 USER 1000
@@ -216,7 +234,7 @@ WORKDIR /var/lib/meritium
 EXPOSE 30303/tcp 30303/udp 8545/tcp 8546/tcp 9100/tcp
 
 ENV RUST_LOG=info \
-    CHAIN_ID=5067845 \
+    CHAIN_ID=20260401 \
     HTTP_PORT=8545 \
     WS_PORT=8546 \
     P2P_PORT=30303 \

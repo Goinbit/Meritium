@@ -625,15 +625,37 @@ ssh -i ~/Downloads/nofx.pem ecs-user@goinmax.com \
 
 ## 冷启动策略（验证者）
 
-- **种子验证者计划**：招募 15-20 个初始验证者（含创始团队 3-5 个节点）
+- **种子验证者计划**：招募 15-20 个初始验证者（含创始团队 5 个节点）
 - **最低验证者数量门槛**：主网启动需 ≥ 15 个活跃验证者
 - **创世挖矿窗口（12 个月）**：种子验证者享受 2× 区块奖励加成
   - Month 1-6：完整 2× 加成
   - Month 7-12：线性衰减（2× → 1×）
   - Month 13+：所有验证者平等，无额外加成
-- **创始人节点**：创始团队运营 3-5 个 Tier 4 验证者节点,从创世块开始参与 PoAW,所有地址公开可查
+- **创始人节点**：5 个 Tier 4 验证者节点,从创世块开始参与 PoAW,所有地址公开可查
 - **节点硬件要求**：x86-64 + AVX2，≥4 核 CPU，≥8GB RAM，≥100GB SSD
-- **预估创始人 12 个月收益**：总铸造量的 ~2-3%（通过合法 PoAW 工作获得,非预挖）
+- **预估创始人 12 个月收益**：总铸造量的 ~8.8%（通过合法 PoAW 工作获得,非预挖）
+
+### 链上地址公示（2026-04-17 确认）
+
+| 角色 | 地址 | 说明 |
+|------|------|------|
+| **创始人主钱包** | `0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA` | 5 个验证者节点的 beneficiary |
+| **协议基金** | `0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC` | 收取 1% PoAW 费用，48h 时间锁 + 2-of-3 多签 |
+| **Agent 1** | `0xEF08abD86c983EaD2908663d1115fb8Abe4eF176` | 创世 Tier 4, 声誉 500, node-1 |
+| **Agent 2** | `0xc50DE5Cfda3663BB128c22C5E53242548d8d752D` | 创世 Tier 4, 声誉 500, node-2 |
+| **Agent 3** | `0xA0195DD3335B6DACFdB4f424a5A2D1DB4f6B42E1` | 创世 Tier 4, 声誉 500, node-3 |
+| **Agent 4** | `0x086726F4C695437D9dA5c6B22EddddFfD06Ca004` | 创世 Tier 4, 声誉 500, node-4 |
+| **Agent 5** | `0xB1157CC5c703577d40262370f1FC30C2797f4D58` | 创世 Tier 4, 声誉 500, node-5 |
+| **多签成员 #1** | `0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA` | 创始人（兼主钱包） |
+| **多签成员 #2** | `0x22030462F67e318E812358C1B7EE1a46f737B856` | 社区委员 |
+| **多签成员 #3** | `0xEA752cC8D3680604B0e43D394c855b758A6CdEc7` | 社区委员 |
+
+**地址写入位置：**
+- `deploy/config/meritium/node.toml` → beneficiary
+- `deploy/config/founders.json` → 全部 10 个地址的集中配置
+- `monad-system-calls/src/agent_reward_contract.rs` → `PROTOCOL_FUND_ADDRESS` + `PROTOCOL_FEE_BPS`
+- `contracts/src/ProtocolFund.sol` → 2-of-3 多签合约（48h 时间锁）
+- `contracts/script/RegisterFounderAgents.s.sol` → 创世 Agent 注册脚本
 
 ---
 

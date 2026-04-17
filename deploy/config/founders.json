@@ -1,0 +1,70 @@
+{
+  "description": "Meritium Genesis Founders Configuration",
+  "chain_id": 20260401,
+  "created": "2026-04-17",
+
+  "founder_wallet": {
+    "address": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+    "role": "Founder master wallet — beneficiary for all 5 validator nodes"
+  },
+
+  "protocol_fund": {
+    "address": "0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC",
+    "role": "Protocol Sustainability Fund — receives 1% of all PoAW rewards",
+    "governance": "48h timelock + 2-of-3 multisig for transfers"
+  },
+
+  "multisig_members": [
+    {
+      "address": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+      "role": "Multisig member #1 (founder)"
+    },
+    {
+      "address": "0x22030462F67e318E812358C1B7EE1a46f737B856",
+      "role": "Multisig member #2"
+    },
+    {
+      "address": "0xEA752cC8D3680604B0e43D394c855b758A6CdEc7",
+      "role": "Multisig member #3"
+    }
+  ],
+  "multisig_threshold": 2,
+
+  "founder_agents": [
+    {
+      "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "wallet": "0xEF08abD86c983EaD2908663d1115fb8Abe4eF176",
+      "tier": 4,
+      "initial_reputation": 500,
+      "node": "meritium-node-1"
+    },
+    {
+      "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000002",
+      "wallet": "0xc50DE5Cfda3663BB128c22C5E53242548d8d752D",
+      "tier": 4,
+      "initial_reputation": 500,
+      "node": "meritium-node-2"
+    },
+    {
+      "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000003",
+      "wallet": "0xA0195DD3335B6DACFdB4f424a5A2D1DB4f6B42E1",
+      "tier": 4,
+      "initial_reputation": 500,
+      "node": "meritium-node-3"
+    },
+    {
+      "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000004",
+      "wallet": "0x086726F4C695437D9dA5c6B22EddddFfD06Ca004",
+      "tier": 4,
+      "initial_reputation": 500,
+      "node": "meritium-node-4"
+    },
+    {
+      "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000005",
+      "wallet": "0xB1157CC5c703577d40262370f1FC30C2797f4D58",
+      "tier": 4,
+      "initial_reputation": 500,
+      "node": "meritium-node-5"
+    }
+  ]
+}

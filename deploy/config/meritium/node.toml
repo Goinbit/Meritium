@@ -8,7 +8,7 @@
 #########################################################
 # Node-specific configuration
 #########################################################
-beneficiary = "0x0000000000000000000000000000000000000000"
+beneficiary = "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA"
 node_name = "meritium-node-1"
 network_name = "meritium-devnet"
 ipc_tx_batch_size = 500

@@ -118,19 +118,15 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
         agent_verification_contract::AgentVerificationEntry,
     };
 
-    // G5: when flags are enabled, return Static oracles with hardcoded
-    // entries. Each block mints 3 MTC to the founder Agent wallet.
-    //
-    // agent_id encodes the founder Agent 1 wallet address (0xEF08abD8...)
-    // as a left-padded B256. The reward system transaction sends `value`
-    // to 0x1001; the C++ execution layer credits 0x1001's balance.
-    // Distribution to the agent wallet happens via the deployed
-    // AgentRewardContract (future: Solidity at 0x1001).
+    // Each block mints 3 MTC to the founder master wallet.
+    // C++ execution layer only allows 1 reward tx per block (value > 0),
+    // so all 3 MTC go to a single wallet. The founder master wallet
+    // distributes to individual Agent wallets off-chain.
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
         Arc::new(crate::StaticAgentRewardOracle::new(vec![
             AgentRewardEntry {
                 agent_id: B256::left_padding_from(
-                    &hex!("EF08abD86c983EaD2908663d1115fb8Abe4eF176")
+                    &hex!("2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA")
                 ),
                 poaw_score: 100,
                 reward_amount: U256::from(3_000_000_000_000_000_000u128), // 3 MTC per block

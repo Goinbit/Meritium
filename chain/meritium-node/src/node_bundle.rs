@@ -133,14 +133,26 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
     };
 
     let audits: Arc<dyn AgentAuditOracle> = if inputs.audits_enabled {
-        // Static audit: one agent selected for audit per block
-        Arc::new(crate::NoopAgentAuditOracle) // TODO: StaticAgentAuditOracle
+        Arc::new(crate::StaticAgentAuditOracle::new(vec![
+            AgentAuditEntry {
+                agent_id: B256::with_last_byte(0x02),
+                vrf_proof: B256::with_last_byte(0xAA),
+                audit_epoch: 1,
+            },
+        ]))
     } else {
         Arc::new(NoopAgentAuditOracle)
     };
 
     let verifications: Arc<dyn TaskVerificationOracle> = if inputs.verifications_enabled {
-        Arc::new(crate::NoopTaskVerificationOracle) // TODO: StaticTaskVerificationOracle
+        Arc::new(crate::StaticTaskVerificationOracle::new(vec![
+            AgentVerificationEntry {
+                task_id: B256::with_last_byte(0x10),
+                agent_id: B256::with_last_byte(0x01),
+                result_hash: B256::with_last_byte(0xFF),
+                verifier_count: 3,
+            },
+        ]))
     } else {
         Arc::new(NoopTaskVerificationOracle)
     };
@@ -188,11 +200,8 @@ mod tests {
     }
 
     #[test]
-    fn factory_with_all_flags_on_still_noop_day2() {
-        // Day 2 acceptance: flags are accepted but don't yet change
-        // behaviour. Regression guard — when Day 3+ wires real oracles,
-        // this assertion must be deleted and replaced with the "live
-        // oracle returns real data" test.
+    fn factory_with_all_flags_on_returns_static_entries() {
+        // G5: flags enabled → Static oracles return hardcoded entries
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
             rewards_enabled: true,
             audits_enabled: true,
@@ -202,18 +211,9 @@ mod tests {
             threshold_n: 3,
         });
         let author = Address::ZERO;
-        assert!(bundle
-            .rewards
-            .rewards_for_block(SeqNum(1), Epoch(0), author)
-            .is_empty());
-        assert!(bundle
-            .audits
-            .audits_for_block(SeqNum(1), Epoch(0), author)
-            .is_empty());
-        assert!(bundle
-            .verifications
-            .verifications_for_block(SeqNum(1), Epoch(0), author)
-            .is_empty());
+        assert_eq!(bundle.rewards.rewards_for_block(SeqNum(1), Epoch(0), author).len(), 1);
+        assert_eq!(bundle.audits.audits_for_block(SeqNum(1), Epoch(0), author).len(), 1);
+        assert_eq!(bundle.verifications.verifications_for_block(SeqNum(1), Epoch(0), author).len(), 1);
     }
 
     #[test]

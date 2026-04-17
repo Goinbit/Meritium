@@ -248,6 +248,30 @@ pub trait AgentAuditOracle: Send + Sync {
     ) -> Vec<AgentAuditEntry>;
 }
 
+/// Static audit oracle — returns a pre-populated list regardless of block
+/// context. For G5 devnet testing.
+#[derive(Debug, Clone, Default)]
+pub struct StaticAgentAuditOracle {
+    audits: Vec<AgentAuditEntry>,
+}
+
+impl StaticAgentAuditOracle {
+    pub fn new(audits: Vec<AgentAuditEntry>) -> Self {
+        Self { audits }
+    }
+}
+
+impl AgentAuditOracle for StaticAgentAuditOracle {
+    fn audits_for_block(
+        &self,
+        _seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentAuditEntry> {
+        self.audits.clone()
+    }
+}
+
 /// No-op audit oracle — emits nothing. Used in chain modes where audits
 /// are disabled or during early devnet bring-up.
 #[derive(Debug, Clone, Default)]
@@ -386,6 +410,29 @@ pub trait TaskVerificationOracle: Send + Sync {
         epoch: Epoch,
         block_author: Address,
     ) -> Vec<AgentVerificationEntry>;
+}
+
+/// Static verification oracle — returns a pre-populated list. For G5.
+#[derive(Debug, Clone, Default)]
+pub struct StaticTaskVerificationOracle {
+    verifications: Vec<AgentVerificationEntry>,
+}
+
+impl StaticTaskVerificationOracle {
+    pub fn new(verifications: Vec<AgentVerificationEntry>) -> Self {
+        Self { verifications }
+    }
+}
+
+impl TaskVerificationOracle for StaticTaskVerificationOracle {
+    fn verifications_for_block(
+        &self,
+        _seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentVerificationEntry> {
+        self.verifications.clone()
+    }
 }
 
 #[derive(Debug, Clone, Default)]

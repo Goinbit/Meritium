@@ -110,12 +110,46 @@ pub struct MeritiumBundleInputs<'a> {
 ///   `PoawAgentRewardOracle`, `audits_enabled` →
 ///   `VrfAgentAuditScheduler`, `verifications_enabled` →
 ///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
-pub fn build_oracle_bundle(_inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
-    // Day 2: always no-op. Flags parsed and validated upstream but not
-    // yet acted on — the real oracles need runtime inputs (pending
-    // batch, registered agent list, vote stream) that the proposal
-    // path will feed in during Days 3–4.
-    MeritiumOracleBundle::noop()
+pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
+    use alloy_primitives::{B256, U256};
+    use monad_system_calls::{
+        agent_audit_contract::AgentAuditEntry,
+        agent_reward_contract::AgentRewardEntry,
+        agent_verification_contract::AgentVerificationEntry,
+    };
+
+    // G5: when flags are enabled, return Static oracles with hardcoded
+    // test entries. Each block will emit these system transactions.
+    let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
+        Arc::new(crate::StaticAgentRewardOracle::new(vec![
+            AgentRewardEntry {
+                agent_id: B256::with_last_byte(0x01),
+                poaw_score: 85,
+                reward_amount: U256::from(2_000_000_000_000_000_000u128), // 2 MTC
+            },
+        ]))
+    } else {
+        Arc::new(NoopAgentRewardOracle)
+    };
+
+    let audits: Arc<dyn AgentAuditOracle> = if inputs.audits_enabled {
+        // Static audit: one agent selected for audit per block
+        Arc::new(crate::NoopAgentAuditOracle) // TODO: StaticAgentAuditOracle
+    } else {
+        Arc::new(NoopAgentAuditOracle)
+    };
+
+    let verifications: Arc<dyn TaskVerificationOracle> = if inputs.verifications_enabled {
+        Arc::new(crate::NoopTaskVerificationOracle) // TODO: StaticTaskVerificationOracle
+    } else {
+        Arc::new(NoopTaskVerificationOracle)
+    };
+
+    MeritiumOracleBundle {
+        rewards,
+        audits,
+        verifications,
+    }
 }
 
 #[cfg(test)]

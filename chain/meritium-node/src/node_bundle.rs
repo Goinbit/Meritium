@@ -111,7 +111,7 @@ pub struct MeritiumBundleInputs<'a> {
 ///   `VrfAgentAuditScheduler`, `verifications_enabled` →
 ///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
 pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
-    use alloy_primitives::{B256, U256};
+    use alloy_primitives::{hex, B256, U256};
     use monad_system_calls::{
         agent_audit_contract::AgentAuditEntry,
         agent_reward_contract::AgentRewardEntry,
@@ -119,13 +119,21 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
     };
 
     // G5: when flags are enabled, return Static oracles with hardcoded
-    // test entries. Each block will emit these system transactions.
+    // entries. Each block mints 3 MTC to the founder Agent wallet.
+    //
+    // agent_id encodes the founder Agent 1 wallet address (0xEF08abD8...)
+    // as a left-padded B256. The reward system transaction sends `value`
+    // to 0x1001; the C++ execution layer credits 0x1001's balance.
+    // Distribution to the agent wallet happens via the deployed
+    // AgentRewardContract (future: Solidity at 0x1001).
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
         Arc::new(crate::StaticAgentRewardOracle::new(vec![
             AgentRewardEntry {
-                agent_id: B256::with_last_byte(0x01),
-                poaw_score: 85,
-                reward_amount: U256::from(2_000_000_000_000_000_000u128), // 2 MTC
+                agent_id: B256::left_padding_from(
+                    &hex!("EF08abD86c983EaD2908663d1115fb8Abe4eF176")
+                ),
+                poaw_score: 100,
+                reward_amount: U256::from(3_000_000_000_000_000_000u128), // 3 MTC per block
             },
         ]))
     } else {

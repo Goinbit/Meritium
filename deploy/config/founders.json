@@ -3,6 +3,16 @@
   "chain_id": 20260401,
   "created": "2026-04-17",
 
+  "native_token": {
+    "name": "Meritium Coin",
+    "symbol": "MTC",
+    "decimals": 18,
+    "block_reward": "3000000000000000000",
+    "block_reward_human": "3 MTC per block",
+    "total_supply_cap": "1000000000000000000000000000",
+    "total_supply_cap_human": "1,000,000,000 MTC"
+  },
+
   "founder_wallet": {
     "address": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
     "role": "Founder master wallet — beneficiary for all 5 validator nodes"

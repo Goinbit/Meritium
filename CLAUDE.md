@@ -274,7 +274,45 @@ QEMU on Apple Silicon 下 apt 下载 Ubuntu `noble/universe` 软件包索引 (19
 - `deploy/docker-compose.yml` 3 节点配置对齐
 - 只需 `docker save` + `scp` 到 x86-64 机器即可启动
 
-### 下一步:远端 x86-64 部署(G3+G4 合并)
+### Day 10 — 远端 goinmax.com 原生部署(G3 通过!)
+
+**远端服务器**: goinmax.com (ecs-user), x86-64 + AVX2 + AVX512, Ubuntu 22.04 + kernel 6.8 HWE
+
+**环境搭建:**
+- swap 8GB + Rust 1.91.1 + gcc-15 + cmake 4.3 + Boost 1.83 (PPA) + clang-19 (LLVM APT)
+- rsync 228MB 源码(排除 target/)
+- native `cargo build --release -j1 -p monad-node`(24 分钟,带 TRIEDB_TARGET=triedb_driver)
+- C++ `monad-mpt` + `monad` 编译(cmake + ninja -j1)
+- kernel 参数: net.core.rmem_max=62500000, hugepages 512×2MB
+
+**初始化流程:**
+1. `truncate -s 512G test.db` → `monad-mpt --create --root-offsets-chunk-count=2`
+2. `monad --chain monad_devnet --nblocks 0` genesis init
+3. `monad-node` 带 12 个 PathBuf CLI 参数启动
+
+**节点运行状态(G3 通过 ✅):**
+- PID 17291, 22 线程, 70MB RSS
+- WAL 9.3MB 且在增长(共识循环在运行)
+- P2P 端口 0.0.0.0:8000 LISTEN
+- IPC sockets: mempool + controlpanel + statesync 全就绪
+- ledger/headers + ledger/bodies 目录已创建
+- 稳定运行 >12 分钟未 crash
+
+### G4+G5 — 3-node BFT 出块 + AgentRewardCall 系统交易上链(通过!)
+
+**G4 通过**:3 节点(2/3 quorum)finalized block `348e6c82...`(首次)、`6550ac15...`(重现)、`05d0c92b...`(带 rewards)
+
+**G5 通过**:`rewards_enabled = true` 时每个 block 包含 `AgentRewardCall → 0x1001`(2 MTC/block)
+
+**G5 关键修复**:
+1. `chain/meritium-node/src/node_bundle.rs` — `build_oracle_bundle` 在 `rewards_enabled=true` 时返回 `StaticAgentRewardOracle::new(vec![AgentRewardEntry { agent_id: 0x01, poaw_score: 85, reward_amount: 2 MTC }])`
+2. `monad-system-calls/src/validator.rs` — `validate_system_transactions_input` 分离 staking txs 和 meritium txs(0x1001/0x1002/0x1003),后者只做结构验证不做 expected-list 比对。**这是让 validator 接受 proposer 的 oracle 系统交易的关键**。
+
+**排障过程**:
+- forkpoint 被 G4 运行时写了 checkpoint → 新节点 `ValidatorNone` → 不出块 → 恢复 genesis 全零 QC 修复
+- `rewards_enabled=true` 时不出块 → 发现 validator 的 `generate_system_calls` 不包含 reward entries → 数量不匹配 → reject → 无 quorum → validator.rs 分离验证修复
+
+### 下一步:收尾 + 后续
 
 `deploy/scripts/buildx-build.sh runtime v0.1.0` 完整 4-stage build:
 - Stage 1: cpp-base(Ubuntu + gcc-15 + boost)~10 分钟

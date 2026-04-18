@@ -4,6 +4,152 @@
 
 ---
 
+## 创世节点部署实录（2026-04-17/18）— 测试网上线 + 合约部署
+
+### 服务器
+
+| 参数 | 值 |
+|------|-----|
+| IP | 43.103.2.62 |
+| OS | Ubuntu 22.04 LTS, kernel 6.8 HWE |
+| CPU | Intel Xeon Platinum, 4 核, AVX2 |
+| RAM | 7.5 GB + 8 GB swap |
+| SSD | 97 GB |
+
+### 编译环境
+
+- gcc-15 + g++-15 (PPA ubuntu-toolchain-r)
+- clang-19 + llvm-19-dev (LLVM APT)
+- Rust 1.91.1 + cargo
+- cmake 3.31 (官方二进制)
+- Boost 1.83 (PPA mhier/libboost-latest)
+- 内核参数: `vm.nr_hugepages=512`, `net.core.rmem_max=62500000`, `net.core.wmem_max=62500000`
+
+### 节点架构（每个验证者节点 = 2 个进程）
+
+```
+monad-node (Rust, ~80MB RAM)        monad (C++, ~1.9GB RAM)
+  ├── 共识 (MonadBFT)                 ├── EVM 执行引擎
+  ├── txpool (系统交易生成)             ├── triedb 读写
+  ├── P2P 网络                        └── 通过 statesync socket 接收 blocks
+  └── 创建 statesync socket (server)
+       ↕ statesync.sock
+  monad-rpc (Rust, ~177MB RAM)
+  └── JSON-RPC HTTP 服务 (port 8545)
+```
+
+**关键发现：** `monad-node` 只能读 triedb（`TriedbReader`），写入由 C++ `monad` 进程完成。两者通过 statesync Unix socket 通信。必须先启动 Rust（创建 socket），再启动 C++（连接 socket）。
+
+### 启动顺序（关键！）
+
+```bash
+# 1. 初始化 triedb
+monad-mpt --storage $NODE/triedb/test.db --create --root-offsets-chunk-count=2
+
+# 2. 写入创世状态
+monad --chain monad_devnet --nblocks 0 --db $NODE/triedb/test.db --block-db $NODE/data/ledger
+
+# 3. 启动 Rust 共识（先！创建 statesync socket）
+monad-node --statesync-ipc-path /tmp/meritium-statesync.sock ...
+
+# 4. 等 socket 就绪
+while [ ! -S /tmp/meritium-statesync.sock ]; do sleep 1; done
+
+# 5. 启动 C++ 执行（后！连接 socket）
+monad --chain monad_devnet --db $NODE/triedb/test.db --block-db $NODE/data/ledger \
+      --statesync /tmp/meritium-statesync.sock
+
+# 6. 启动 RPC
+monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
+          --node-config $NODE/config/node.toml --rpc-port 8545
+```
+
+**block-db 和 ledger-path 必须是同一目录！** C++ 从 block-db 读 committed blocks 执行，Rust 把 blocks 写到 ledger-path。
+
+### 排障日志（主网部署参考）
+
+| 问题 | 根因 | 修复 |
+|------|------|------|
+| exit 132 (SIGILL) | keccak_impl.S 要求 AVX2 | 必须 x86-64 + AVX2 CPU |
+| `failed to create buffer ring` | kernel 5.15 不支持 io_uring buffer ring | 升级 HWE kernel 6.8 |
+| `self name record signature mismatch` | 不同端口需要不同 NameRecord 签名 | `sign-name-record --address 0.0.0.0:PORT --authenticated-udp-port AUTH_PORT` |
+| `no nodes to blocksync from` | 单验证者无 peer 可同步 | 修改 blocksync.rs 返回 None 而非 panic |
+| `triedb should exist in path` | `--triedb-path` 传文件而非目录 | 传目录（如 `$NODE/triedb/`），目录内放 test.db |
+| forkpoint 被污染 | 节点运行时回写 checkpoint | 保存 `genesis-forkpoint-pristine.toml` 副本，每次启动前恢复 |
+| Block 4 后卡住 | 没有 C++ 执行引擎，triedb 里没有执行结果 | 必须同时运行 C++ monad 进程 |
+| `wrong chain id` | node.toml chain_id 与 C++ devnet chain_id 不匹配 | 统一为 20260401 |
+| `invalid system contract` | C++ 不认识 0x1001-0x1003 | `validate_system_transaction.cpp` 添加白名单 |
+| `method not supported` | C++ 把 Meritium tx 路由到 staking 合约 | `execute_system_transaction.cpp` 对非 staking 地址 pass-through |
+| `EmptyValidatorSet` panic | epoch 边界时 staking 合约返回空验证者集 | `epoch_length` 从 10,000 改为 1,000,000 |
+| `unsupported chain id` (RPC) | monad-rpc 的 chain_id 白名单缺 Meritium | `monad-rpc/src/handlers/mod.rs` 添加 Meritium chain_id |
+
+### C++ 侧 Meritium 修改清单（3 个文件）
+
+| 文件 | 修改 |
+|------|------|
+| `monad/category/execution/monad/validate_system_transaction.cpp` | 白名单 0x1001/0x1002/0x1003 |
+| `monad/category/execution/monad/execute_system_transaction.cpp` | 非 staking 系统交易 pass-through：解码 agent 钱包地址，直接 `add_to_balance` |
+| `monad/category/execution/monad/chain/monad_chain.hpp` | `MERITIUM_DEVNET_CHAIN_ID = 20'260'401` |
+
+### Rust 侧 Meritium 修改清单（关键文件）
+
+| 文件 | 修改 |
+|------|------|
+| `monad-chain-config/src/lib.rs` | chain_id 20260401 + epoch_length 1,000,000 |
+| `monad-blocksync/src/blocksync.rs` | 单验证者 blocksync 不 panic |
+| `monad-rpc/src/handlers/mod.rs` | RPC chain_id 白名单加 Meritium |
+| `monad-system-calls/src/agent_reward_contract.rs` | PROTOCOL_FUND_ADDRESS + PROTOCOL_FEE_BPS |
+| `monad-system-calls/src/validator.rs` | 分离 staking vs meritium 系统交易验证 |
+| `monad-eth-txpool/src/pool/mod.rs` | 调用 meritium_bundle 9 参数变体 |
+| `meritium-node/src/node_bundle.rs` | 3 MTC/block, 创始人主钱包, StaticOracle |
+
+### 当前测试网运行状态
+
+| 参数 | 值 |
+|------|-----|
+| 节点数 | 3 节点（单验证者身份 × 3 副本） |
+| 进程数 | 7（3×Rust + 3×C++ + 1×RPC） |
+| chain_id | 20260401 |
+| 每块排放 | 3 MTC → 创始人主钱包 `0x2E84...02FA` |
+| epoch_length | 1,000,000 blocks（~11.6 天） |
+| RPC | http://43.103.2.62:8545 |
+| 代币符号 | MTC (Meritium Coin) |
+| 重启脚本 | `~/meritium-restart.sh {status|start|stop|restart|reset}` |
+| 开机自启 | crontab `@reboot` 配置 |
+
+### 已部署合约
+
+| 合约 | 地址 |
+|------|------|
+| AgentRegistry | `0xbd5aC7c7691a6fDdf2FA8d268C14eEA936593675` |
+| TaskMarket | `0xD84D5aD2467B72e90e17b764c473A90897029590` |
+| ReputationOracle | `0x2458da5Fa4a1aC4620b046A33A61Ec248D094713` |
+| ProtocolFund | `0x30887b409B695EB12ab6F5B904275Cec6AeCB86B` |
+
+### MetaMask 网络配置
+
+| 字段 | 值 |
+|------|-----|
+| 网络名称 | Meritium |
+| RPC URL | http://43.103.2.62:8545 |
+| Chain ID | 20260401 |
+| 代币符号 | MTC |
+
+### 主网上线前的差距
+
+| # | 任务 | 状态 | 说明 |
+|---|------|------|------|
+| 1 | 多验证者支持 | ❌ | 当前单验证者 × 3 副本，需独立密钥 |
+| 2 | PoAW 真实评分引擎 | ❌ | 当前用 StaticOracle 硬编码 |
+| 3 | chain_id 切主网 | ❌ | 20260401 → 5067843 |
+| 4 | epoch 边界验证者注册 | ❌ | 需通过 staking 合约注册验证者 |
+| 5 | 区块浏览器 | ❌ | 需部署 blockscout 或 otterscan |
+| 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |
+| 7 | Docker 镜像 | ⚠️ | Dockerfile 已写，未构建 slim 版 |
+| 8 | 合约交互测试 | ❌ | Agent 注册 + 任务发布 + 声誉更新 |
+
+---
+
 ## 最新执行记录（2026-04-15 晚）— M7 Day 1 + Day 2 源码落地
 
 ### 背景

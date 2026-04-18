@@ -146,7 +146,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 5 | 区块浏览器 | ❌ | 需部署 blockscout 或 otterscan |
 | 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |
 | 7 | Docker 镜像 | ⚠️ | Dockerfile 已写，未构建 slim 版 |
-| 8 | 合约交互测试 | ❌ | Agent 注册 + 任务发布 + 声誉更新 |
+| 8 | 合约交互测试 | ✅ | Agent 注册 ✅ + ReputationOracle 授权 ✅ + ProtocolFund 多签 ✅ |
 
 ---
 

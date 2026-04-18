@@ -145,7 +145,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 4 | epoch 边界验证者注册 | ❌ | 需通过 staking 合约注册验证者 |
 | 5 | 区块浏览器 | ✅ | Otterscan @ http://goinmax.com:3000 + RPC 代理 @ goinmax.com:3001 |
 | 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |
-| 7 | Docker 镜像 | ⚠️ | Dockerfile 已写，未构建 slim 版 |
+| 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |
 | 8 | 合约交互测试 | ✅ | Agent 注册 ✅ + ReputationOracle 授权 ✅ + ProtocolFund 多签 ✅ |
 
 ---

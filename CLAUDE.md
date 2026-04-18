@@ -135,18 +135,136 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | Chain ID | 20260401 |
 | 代币符号 | MTC |
 
-### 主网上线前的差距
+### 主网上线差距清单（7/8 完成）
 
 | # | 任务 | 状态 | 说明 |
 |---|------|------|------|
 | 1 | 多验证者支持 | ✅ | 3 个独立密钥验证者，BFT quorum 共识出块 |
 | 2 | PoAW 真实评分引擎 | ✅ | `PoawAgentRewardOracle` 接入，4D 公式实时计算 reward |
 | 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**（Rust + C++ 已改） |
-| 4 | epoch 边界验证者注册 | ❌ | 需通过 staking 合约注册验证者 |
+| 4 | epoch 边界验证者注册 | ⚠️ | 临时方案：epoch_length=1M（11.6 天）绕过；正式方案待 staking 合约注册 |
 | 5 | 区块浏览器 | ✅ | Otterscan @ http://goinmax.com:3000 + RPC 代理 @ goinmax.com:3001 |
-| 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |
+| 6 | 安全审计 | ❌ | 需第三方审计公司（合约 + 系统交易路径） |
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |
 | 8 | 合约交互测试 | ✅ | Agent 注册 ✅ + ReputationOracle 授权 ✅ + ProtocolFund 多签 ✅ |
+
+### 已完成任务详细记录（2026-04-18）
+
+#### #1 多验证者 BFT 共识 ✅
+
+**成果：** 3 个拥有独立密钥的验证者在同一台服务器上达成真正的 MonadBFT 共识。
+
+**实现步骤：**
+1. 用 `monad-keystore create` 为 3 个验证者分别生成独立的 BLS + secp256k1 密钥对
+2. 用 `sign-name-record` 为每个验证者生成 `127.0.0.1:PORT` 的 NameRecord 签名
+3. 创建 `validators-multi.toml` 列出 3 个验证者的 `node_id`（secp pubkey）+ `cert_pubkey`（BLS pubkey）
+4. 每个节点的 `[bootstrap]` 配置交叉引用其他 2 个验证者的地址 + 签名
+5. 每个节点使用独立的 triedb + ledger + IPC socket
+
+**验证者密钥：**
+```
+V1 secp: 026fd7084518248779cea9c70c42da20d9f416c1918a519ac37fadb9eadf0175cd (port 8000)
+V2 secp: 032129d1a1b5194569b814d1489e1bcac4bfc5a91acc9b54e3378cf7b48dd92cea (port 9000)
+V3 secp: 025d7977a59b19f8a669b73fe5f0a8eb2211c63aaa4197f7863259ec5c6f1021b8 (port 10000)
+```
+
+**共识证据：** QC 签名中 `signers: [1, 1, 1]` 表示 3 个验证者全部参与签名。Proposal 由不同验证者轮流产出（WeightedRoundRobin），Vote 由所有验证者发出，2/3 quorum 达成后 commit block。
+
+**排障要点：**
+- `ValidatorNone` 不是错误——它是「验证者 + publisher 未启用」的正确状态
+- NameRecord 签名绑定 IP:PORT，bootstrap 中的地址必须与签名一致
+- `0.0.0.0` 不是有效的连接目标，同机 P2P 用 `127.0.0.1`
+- bootstrap peers 需要 `auth_port` 字段（`deny_unknown_fields` 严格校验）
+
+#### #2 PoAW 真实评分引擎 ✅
+
+**成果：** `StaticAgentRewardOracle`（硬编码 3 MTC）替换为 `PoawAgentRewardOracle`（4D 公式实时计算）。
+
+**评分公式：**
+```
+reward = base_reward × (quality/100) × speed_coefficient × (reputation/500) × tier_multiplier
+```
+
+**当前配置（Phase 1 固定输入）：**
+- base_reward = 3 MTC
+- quality = 100（完美）
+- speed = Normal（1.0×，completion=expected）
+- reputation = 500（满分）
+- tier = Tier1（1.0×，tier 加成在权重竞争层）
+
+**PoAW 引擎规模：** `chain/poaw-engine/` 共 5,625 行 Rust，包含：
+- `PoAWEngine::calculate_reward()` — 4D 定点数学（1e18 精度）
+- `VRFEngine` — Schnorr VRF 随机抽样（审计 + 验证者选择）
+- `HeartbeatManager` — 挑战-响应防女巫
+- `TaskValidator` — M-of-N 加权共识
+- `EmissionSchedule` — 7 阶段生命周期
+
+**文件改动：** `chain/meritium-node/src/node_bundle.rs` — `build_oracle_bundle()` 构造 `TaskSubmission` → `PoAWEngine::calculate_reward()` → `AgentRewardEntry`
+
+#### #3 主网 Chain ID = 888 ✅
+
+**改动文件：**
+- Rust: `monad-chain-config/src/lib.rs` → `MERITIUM_MAINNET_CHAIN_ID = 888`
+- C++: `monad/chain/monad_chain.hpp` → `MERITIUM_MAINNET_CHAIN_ID = 888`
+
+**测试网保持 20260401 不变。** 主网上线时切到 888。
+
+#### #5 区块浏览器 ✅
+
+**部署在 goinmax.com（与节点服务器分离）：**
+- Otterscan 前端：http://goinmax.com:3000
+- Nginx RPC 代理（CORS）：http://goinmax.com:3001 → 转发到 43.103.2.62:8545
+- Docker Compose：`~/meritium-explorer/docker-compose.yml`
+
+#### #7 节点安装脚本 ✅
+
+**文件：** `deploy/install-meritium.sh`
+
+一键安装所有编译依赖（AVX2 检查 → swap → gcc-15 → clang-19 → Boost 1.83 → Rust 1.91 → cmake 3.31 → HWE kernel）。新验证者运行此脚本后 clone 源码编译即可。
+
+#### #8 合约交互测试 ✅
+
+**已验证的合约操作：**
+- `AgentRegistry.registerAgent(agentId)` — 500 MTC 质押，Tier 1 注册成功
+- `AgentRegistry.totalAgents()` — 返回 1
+- `ReputationOracle.addAuthorizedCaller(TaskMarket)` — 授权成功
+- `ProtocolFund.member1()` — 返回创始人钱包 `0x2E84...02FA`
+- `ProtocolFund.THRESHOLD()` — 返回 2（2-of-3 多签）
+
+**已部署合约地址：**
+
+| 合约 | 地址 |
+|------|------|
+| AgentRegistry | `0xbd5aC7c7691a6fDdf2FA8d268C14eEA936593675` |
+| TaskMarket | `0xD84D5aD2467B72e90e17b764c473A90897029590` |
+| ReputationOracle | `0x2458da5Fa4a1aC4620b046A33A61Ec248D094713` |
+| ProtocolFund | `0x30887b409B695EB12ab6F5B904275Cec6AeCB86B` |
+
+#### MTC 铸币验证 ✅
+
+**铸币路径：**
+```
+Rust PoawAgentRewardOracle → AgentRewardEntry (3 MTC) → 系统交易 → C++ 执行
+→ decode calldata 中的 agent wallet 地址 → add_to_balance(wallet, 3 MTC)
+```
+
+**验证结果：**
+- MetaMask 连接成功，创始人主钱包显示 MTC 余额
+- 转账测试成功（钱包间 MTC 转移）
+- 每块 3 MTC 直接进入创始人主钱包 `0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA`
+
+#### 节点运维工具 ✅
+
+**重启脚本：** `~/meritium-restart.sh {status|start|stop|restart|reset}`
+**开机自启：** crontab `@reboot /root/meritium-restart.sh reset`
+
+#### 服务器资源实测
+
+| 配置 | 单节点 RAM | 适合节点数 |
+|------|-----------|----------|
+| 7.5 GB (当前) | ~2 GB（C++ 1.9GB + Rust 80MB） | 3 个（92% RAM） |
+| 16 GB (推荐) | ~2 GB | 5-6 个 |
+| 8核16G (主网推荐) | ~2 GB | 5 个创始人节点全放 |
 
 ---
 

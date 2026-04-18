@@ -112,26 +112,52 @@ pub struct MeritiumBundleInputs<'a> {
 ///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
 pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
     use alloy_primitives::{hex, B256, U256};
+    use meritium_poaw_engine::scoring::{PoAWEngine, TaskSubmission};
+    use meritium_poaw_engine::types::{AgentTier, TaskType};
     use monad_system_calls::{
         agent_audit_contract::AgentAuditEntry,
         agent_reward_contract::AgentRewardEntry,
         agent_verification_contract::AgentVerificationEntry,
     };
 
-    // Each block mints 3 MTC to the founder master wallet.
-    // C++ execution layer only allows 1 reward tx per block (value > 0),
-    // so all 3 MTC go to a single wallet. The founder master wallet
-    // distributes to individual Agent wallets off-chain.
+    // PoAW real scoring engine — each block reward is computed by the
+    // 4D formula: base × quality × speed × reputation × tier.
+    //
+    // Phase 1: fixed inputs (founder "heartbeat task"). The engine runs
+    // the real calculation path; only the input source is static. Future
+    // phases will pull inputs from TaskMarket + Agent state partition.
+    //
+    // base_reward is set so the formula output ≈ 3 MTC for the founder:
+    //   3 MTC = base × (100/100) × 1.0 × (500/500) × 1.0
+    // (tier multiplier applied separately by the PoAW weight competition,
+    //  not inside the per-block reward — keeps block emission constant)
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
-        Arc::new(crate::StaticAgentRewardOracle::new(vec![
-            AgentRewardEntry {
-                agent_id: B256::left_padding_from(
-                    &hex!("2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA")
-                ),
-                poaw_score: 100,
-                reward_amount: U256::from(3_000_000_000_000_000_000u128), // 3 MTC per block
-            },
-        ]))
+        let engine = PoAWEngine::new();
+        let founder_wallet: [u8; 32] = {
+            let mut id = [0u8; 32];
+            id[12..].copy_from_slice(&hex!("2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA"));
+            id
+        };
+        let submission = TaskSubmission::new(
+            founder_wallet,                         // agent_id
+            [0u8; 32],                              // task_id (heartbeat)
+            TaskType::Compute,                      // task_type
+            3_000_000_000_000_000_000u128,          // base_reward: 3 MTC
+            100,                                    // quality_score: perfect
+            1,                                      // completion_time_secs
+            1,                                      // expected_time_secs (ratio=1.0 → Normal speed)
+            AgentTier::Tier1,                       // tier (multiplier applied at weight competition level)
+            500,                                    // reputation: max
+            0,                                      // submission_block
+            0,                                      // completion_block
+        );
+        let batch = crate::PendingRewardBatch {
+            entries: vec![crate::PendingRewardItem {
+                agent_id: B256::from(founder_wallet),
+                submission,
+            }],
+        };
+        Arc::new(crate::PoawAgentRewardOracle::new(engine, batch))
     } else {
         Arc::new(NoopAgentRewardOracle)
     };

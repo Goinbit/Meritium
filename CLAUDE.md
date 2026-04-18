@@ -141,7 +141,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 |---|------|------|------|
 | 1 | 多验证者支持 | ❌ | 当前单验证者 × 3 副本，需独立密钥 |
 | 2 | PoAW 真实评分引擎 | ❌ | 当前用 StaticOracle 硬编码 |
-| 3 | chain_id 切主网 | ❌ | 20260401 → 5067843 |
+| 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**（Rust + C++ 已改） |
 | 4 | epoch 边界验证者注册 | ❌ | 需通过 staking 合约注册验证者 |
 | 5 | 区块浏览器 | ❌ | 需部署 blockscout 或 otterscan |
 | 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |

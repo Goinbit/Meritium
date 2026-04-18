@@ -143,7 +143,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 2 | PoAW 真实评分引擎 | ❌ | 当前用 StaticOracle 硬编码 |
 | 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**（Rust + C++ 已改） |
 | 4 | epoch 边界验证者注册 | ❌ | 需通过 staking 合约注册验证者 |
-| 5 | 区块浏览器 | ❌ | 需部署 blockscout 或 otterscan |
+| 5 | 区块浏览器 | ✅ | Otterscan @ http://goinmax.com:3000 + RPC 代理 @ goinmax.com:3001 |
 | 6 | 安全审计 | ❌ | 合约 + 系统交易路径 |
 | 7 | Docker 镜像 | ⚠️ | Dockerfile 已写，未构建 slim 版 |
 | 8 | 合约交互测试 | ✅ | Agent 注册 ✅ + ReputationOracle 授权 ✅ + ProtocolFund 多签 ✅ |

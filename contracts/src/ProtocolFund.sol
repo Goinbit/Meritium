@@ -48,11 +48,16 @@ contract ProtocolFund is ReentrancyGuard {
         uint256 approvalCount;
         uint256 readyAt;       // timestamp when timelock expires (0 = not yet quorum)
         bool executed;
+        bool cancelled;        // A10: 区分 cancelled 与 executed 两种终态,防复用
         mapping(address => bool) approvals;
     }
 
     uint256 public proposalCount;
     mapping(uint256 => Proposal) public proposals;
+
+    /// A10: 累积处于待执行状态的提案金额。用于防止并发提案金额之和超出余额。
+    /// 在 propose() 增加,execute()/cancel() 时减少。
+    uint256 public pendingAmount;
 
     // =========================================================================
     // Events
@@ -104,7 +109,14 @@ contract ProtocolFund is ReentrancyGuard {
         returns (uint256 id)
     {
         require(to != address(0), "ProtocolFund: zero recipient");
-        require(amount > 0 && amount <= address(this).balance, "ProtocolFund: invalid amount");
+        require(amount > 0, "ProtocolFund: zero amount");
+        // A10: amount + 所有已提议但未执行/取消的金额 <= 余额
+        // 原实现只检查 amount <= balance,两个都为 balance 的提案都能创建,
+        // 第一个 execute 后第二个资金不足,但仍处于"可执行"状态,治理混乱。
+        require(
+            amount + pendingAmount <= address(this).balance,
+            "ProtocolFund: amount exceeds available balance"
+        );
 
         id = proposalCount++;
         Proposal storage p = proposals[id];
@@ -113,6 +125,7 @@ contract ProtocolFund is ReentrancyGuard {
         p.reason = reason;
         p.approvals[msg.sender] = true;
         p.approvalCount = 1;
+        pendingAmount += amount;
 
         emit ProposalCreated(id, to, amount, reason);
         emit ProposalApproved(id, msg.sender, 1);
@@ -125,6 +138,7 @@ contract ProtocolFund is ReentrancyGuard {
         Proposal storage p = proposals[id];
         require(p.to != address(0), "ProtocolFund: proposal not found");
         require(!p.executed, "ProtocolFund: already executed");
+        require(!p.cancelled, "ProtocolFund: cancelled"); // A10
         require(!p.approvals[msg.sender], "ProtocolFund: already approved");
 
         p.approvals[msg.sender] = true;
@@ -145,10 +159,13 @@ contract ProtocolFund is ReentrancyGuard {
         Proposal storage p = proposals[id];
         require(p.to != address(0), "ProtocolFund: proposal not found");
         require(!p.executed, "ProtocolFund: already executed");
+        require(!p.cancelled, "ProtocolFund: cancelled"); // A10
         require(p.readyAt > 0, "ProtocolFund: not yet approved");
         require(block.timestamp >= p.readyAt, "ProtocolFund: timelock active");
         require(p.amount <= address(this).balance, "ProtocolFund: insufficient balance");
 
+        // A10: 先减 pendingAmount 再发外部 call(CEI 原则)
+        pendingAmount -= p.amount;
         p.executed = true;
 
         (bool success, ) = payable(p.to).call{value: p.amount}("");
@@ -162,11 +179,15 @@ contract ProtocolFund is ReentrancyGuard {
      */
     function cancel(uint256 id) external onlyMember {
         Proposal storage p = proposals[id];
-        require(!p.executed, "ProtocolFund: already executed");
         require(p.to != address(0), "ProtocolFund: proposal not found");
+        require(!p.executed, "ProtocolFund: already executed");
+        require(!p.cancelled, "ProtocolFund: already cancelled");
 
-        // Reset proposal
-        p.executed = true; // mark as "done" to prevent re-use
+        // A10: 正确释放 pendingAmount 额度,让被阻塞的其他提案可以创建/执行
+        // 原实现 `p.executed = true` 导致 cancelled 与 executed 无法区分,
+        // 且不减 pendingAmount,永久占用余额配额。
+        pendingAmount -= p.amount;
+        p.cancelled = true;
         emit ProposalCancelled(id);
     }
 

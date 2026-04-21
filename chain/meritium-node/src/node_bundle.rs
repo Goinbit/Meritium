@@ -112,52 +112,67 @@ pub struct MeritiumBundleInputs<'a> {
 ///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
 pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
     use alloy_primitives::{hex, B256, U256};
-    use meritium_poaw_engine::scoring::{PoAWEngine, TaskSubmission};
-    use meritium_poaw_engine::types::{AgentTier, TaskType};
     use monad_system_calls::{
         agent_audit_contract::AgentAuditEntry,
         agent_reward_contract::AgentRewardEntry,
         agent_verification_contract::AgentVerificationEntry,
     };
 
-    // PoAW real scoring engine — each block reward is computed by the
-    // 4D formula: base × quality × speed × reputation × tier.
+    // A3 + A5: 每块奖励拆分为 7 笔 AgentRewardEntry:
+    //   - 5 个创始 Agent 钱包各得 0.594 MTC (0.6 MTC × 99%)
+    //   - 协议可持续发展基金 PROTOCOL_FUND_ADDRESS 得 0.03 MTC (3 MTC × 1%)
+    //   总计每块仍然 3 MTC,与白皮书排放模型一致。
     //
-    // Phase 1: fixed inputs (founder "heartbeat task"). The engine runs
-    // the real calculation path; only the input source is static. Future
-    // phases will pull inputs from TaskMarket + Agent state partition.
+    // Tier 身份(Tier 4)通过 AgentRegistry.sol 的链上质押 15,000 MTC 体现,
+    // 不在 per-block reward 公式里乘 tier_multiplier(否则会破坏 3 MTC/block
+    // 不变量)。未来 PoAW 权重竞争会在 proposer 选择阶段使用 tier 权重,
+    // 见 C1 决策后的正式实现。
     //
-    // base_reward is set so the formula output ≈ 3 MTC for the founder:
-    //   3 MTC = base × (100/100) × 1.0 × (500/500) × 1.0
-    // (tier multiplier applied separately by the PoAW weight competition,
-    //  not inside the per-block reward — keeps block emission constant)
+    // 使用 StaticAgentRewardOracle 而非 PoAW 公式路径,避免 4D 公式里的
+    // tier 乘数与固定排放量冲突(见 poaw-engine/src/scoring.rs:254)。
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
-        let engine = PoAWEngine::new();
-        let founder_wallet: [u8; 32] = {
-            let mut id = [0u8; 32];
-            id[12..].copy_from_slice(&hex!("2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA"));
-            id
-        };
-        let submission = TaskSubmission::new(
-            founder_wallet,                         // agent_id
-            [0u8; 32],                              // task_id (heartbeat)
-            TaskType::Compute,                      // task_type
-            3_000_000_000_000_000_000u128,          // base_reward: 3 MTC
-            100,                                    // quality_score: perfect
-            1,                                      // completion_time_secs
-            1,                                      // expected_time_secs (ratio=1.0 → Normal speed)
-            AgentTier::Tier1,                       // tier (multiplier applied at weight competition level)
-            500,                                    // reputation: max
-            0,                                      // submission_block
-            0,                                      // completion_block
-        );
-        let batch = crate::PendingRewardBatch {
-            entries: vec![crate::PendingRewardItem {
-                agent_id: B256::from(founder_wallet),
-                submission,
-            }],
-        };
-        Arc::new(crate::PoawAgentRewardOracle::new(engine, batch))
+        // 每 Agent 99% 份额 = 0.594 MTC = 594_000_000_000_000_000 wei
+        const PER_AGENT_REWARD_WEI: u128 = 594_000_000_000_000_000;
+        // 协议基金 1% × 5 Agent × 0.6 MTC = 0.03 MTC = 30_000_000_000_000_000 wei
+        const PROTOCOL_FEE_WEI: u128 = 30_000_000_000_000_000;
+
+        // 5 个创始 Agent 钱包(与 deploy/config/founders.json 一致)
+        let agent_wallets: [[u8; 20]; 5] = [
+            hex!("EF08abD86c983EaD2908663d1115fb8Abe4eF176"),
+            hex!("c50DE5Cfda3663BB128c22C5E53242548d8d752D"),
+            hex!("A0195DD3335B6DACFdB4f424a5A2D1DB4f6B42E1"),
+            hex!("086726F4C695437D9dA5c6B22EddddFfD06Ca004"),
+            hex!("B1157CC5c703577d40262370f1FC30C2797f4D58"),
+        ];
+        // 协议基金地址(与 agent_reward_contract.rs::PROTOCOL_FUND_ADDRESS 一致)
+        let protocol_fund: [u8; 20] = hex!("3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC");
+
+        let mut entries: Vec<AgentRewardEntry> = agent_wallets
+            .iter()
+            .map(|wallet| {
+                // C++ 执行层从 agent_id 字段的后 20 字节解码 Agent 钱包地址,
+                // 并 add_to_balance(wallet, value)。详见
+                // monad-fork/monad/category/execution/monad/execute_system_transaction.cpp
+                let mut agent_id = [0u8; 32];
+                agent_id[12..].copy_from_slice(wallet);
+                AgentRewardEntry {
+                    agent_id: B256::from(agent_id),
+                    poaw_score: 1_000_000, // 最高分占位(1e6 定点)
+                    reward_amount: U256::from(PER_AGENT_REWARD_WEI),
+                }
+            })
+            .collect();
+
+        // 第 6 笔:协议基金 1%
+        let mut fund_addr = [0u8; 32];
+        fund_addr[12..].copy_from_slice(&protocol_fund);
+        entries.push(AgentRewardEntry {
+            agent_id: B256::from(fund_addr),
+            poaw_score: 0, // 基金不是 Agent,得分字段标记为 0
+            reward_amount: U256::from(PROTOCOL_FEE_WEI),
+        });
+
+        Arc::new(crate::StaticAgentRewardOracle::new(entries))
     } else {
         Arc::new(NoopAgentRewardOracle)
     };

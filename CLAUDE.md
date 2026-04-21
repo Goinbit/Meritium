@@ -135,18 +135,34 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | Chain ID | 20260401 |
 | 代币符号 | MTC |
 
-### 主网上线差距清单（7/8 完成）
+### 主网上线差距清单（2026-04-21 多 Agent 审计后诚实版）
+
+**状态图例**:
+- ✅ = 已集成 + 链上可观测(有 RPC 命令或交易哈希可验证)
+- 🚧 = 代码 scaffold 存在,但未接入链上路径(观察不到实际效果)
+- ❌ = 未实现
 
 | # | 任务 | 状态 | 说明 |
 |---|------|------|------|
-| 1 | 多验证者支持 | ✅ | 3 个独立密钥验证者，BFT quorum 共识出块 |
-| 2 | PoAW 真实评分引擎 | ✅ | `PoawAgentRewardOracle` 接入，4D 公式实时计算 reward |
-| 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**（Rust + C++ 已改） |
-| 4 | epoch 边界验证者注册 | ⚠️ | 临时方案：epoch_length=1M（11.6 天）绕过；正式方案待 staking 合约注册 |
+| 1 | 多验证者支持 | ✅ | 3 个独立密钥验证者,BFT quorum 共识出块(链上块高 370k+ 可验证) |
+| 2 | PoAW 真实评分引擎 | 🚧 | `PoawAgentRewardOracle` 代码存在,但 `node_bundle.rs` 原只给创始人单钱包。**Phase A (A3/A4/A5) 已改为 5 Agent + 1% 协议费的 StaticAgentRewardOracle**。真 PoAW 4D 公式接入待 B1 完成后通过 M5 写路径激活 |
+| 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**(Rust + C++);测试网仍 20260401 |
+| 4 | epoch 边界验证者注册 | ❌ | `epoch_length=1_000_000` 是**永久 workaround**,不是临时方案。主网前 C4 决策落地 ValidatorRegistry.sol + epoch 末 snapshot(~2 周)。见 `deploy/MAINNET_BLOCKERS.md` M-06 |
 | 5 | 区块浏览器 | ✅ | Otterscan @ http://goinmax.com:3000 + RPC 代理 @ goinmax.com:3001 |
-| 6 | 安全审计 | ❌ | 需第三方审计公司（合约 + 系统交易路径） |
+| 6 | 安全审计 | ❌ | 需第三方审计公司(合约 + 系统交易路径)。内部已完成 5 Agent 多角色审计(Phase A 修复 10 CRITICAL + 20 HIGH) |
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |
-| 8 | 合约交互测试 | ✅ | Agent 注册 ✅ + ReputationOracle 授权 ✅ + ProtocolFund 多签 ✅ |
+| 8 | 合约交互测试 | 🚧 | Agent 注册/授权/多签单独跑通,但 M5 写路径断链 → `0x0101` 预编译返回全 0 → AgentDAO 二次方投票实际权重=0。B1 修复(~16h) |
+| 9 | 1% 协议费真实生效 | ✅ | Phase A3 后,每块 5×0.594 MTC 给 Agent + 0.03 MTC 给 ProtocolFund(`0x3Ca55...`),3 MTC/block 不变量守恒 |
+| 10 | VRF 审计抽样 | 🚧 | A7 修复 verify/generate 一致性,合法证明可验证。但仍是 placeholder 密码学,主网前必须换 `schnorrkel`(M-02) |
+| 11 | 排放减半 | 🚧 | A8 修复 `calculate_epoch_limit` 应用 halving_count。但 `EmissionSchedule` 仍未接入 proposer 排放路径(B5),每块固定 3 MTC 没有 epoch 上限校验 |
+| 12 | 独立 staking_config | ✅ | A9 拆分 `MERITIUM_STAKING_CONFIG`,禁用 Monad 25 MON/epoch 幽灵发放 |
+| 13 | ProtocolFund 并发/取消 | ✅ | A10 加 `pendingAmount` 防并发提案超余额 + `cancelled` 独立标志 |
+| 14 | 系统交易 panic 修复 | ✅ | A1 移除裸 `assert!`,改 Result 返回 |
+| 15 | Oracle tx shape + value 上限 | ✅ | A2+A6 加 `MAX_REWARD_PER_BLOCK=100 MTC` + calldata ≥36 bytes + 非零 value 校验 |
+| 16 | 部署脚本私钥泄露 | ✅ | A11 改用 `FOUNDRY_PRIVATE_KEY` env var,不经 argv |
+
+**总体评估**: 真正链上可观测的完成度约 **60%**(9/16 ✅),不是先前声称的 7/8 = 87.5%。
+**所有主网上线阻塞项**请见 `deploy/MAINNET_BLOCKERS.md`。
 
 ### 已完成任务详细记录（2026-04-18）
 

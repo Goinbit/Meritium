@@ -2,6 +2,16 @@
 # Meritium Day 9 — generate BLS + secp256k1 keystores for 3 validators
 # and populate validators.toml with the derived pubkeys.
 #
+# REQUIRES bash >= 4.0 (uses associative array `declare -A`).
+# macOS ships bash 3.2 by default — install bash 4+ via:
+#   brew install bash
+# Then run with /usr/local/bin/bash $0 (or update PATH).
+if (( BASH_VERSINFO[0] < 4 )); then
+    echo "ERROR: this script requires bash >= 4.0 (you have $BASH_VERSION)" >&2
+    echo "  macOS: brew install bash; then /usr/local/bin/bash $0" >&2
+    exit 1
+fi
+#
 # Strategy: the keystore CLI (monad-keystore) lives inside the rust-builder
 # Docker image. We `docker run` it 6 times (3 validators × 2 key types) with
 # the `deploy/keys/` host dir bind-mounted, then 6 more times in `recover`

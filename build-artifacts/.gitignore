@@ -1,0 +1,6 @@
+# Binaries are too large for git (79MB per build)
+# Tracked via MANIFEST.txt md5 sums + build instructions in CLAUDE.md
+*/monad
+*/monad-mpt
+*/monad-node
+*/monad-rpc

@@ -4,6 +4,162 @@
 
 ---
 
+## Phase A 上链 + 单节点精简 + 运维硬化（2026-04-22 ~ 04-24）
+
+> 本轮关键转折：把 **Phase A 经济模型从代码 → 链上 live 数据**，证据是 24 小时数学守恒误差 < 0.001%。
+> 同时把 3-node BFT 精简为 single validator（资源压力 + 数据干净），并加 systemd 自愈防止下次踩坑。
+
+### 一句话现状（2026-04-24 17:00 GMT+8）
+
+| 项 | 值 |
+|----|-----|
+| 块高 | 193,800+（继续 ~2.15 块/秒）|
+| Phase A 链上稳态 | **24 小时**（首次实战验证）|
+| 链上数学守恒 | 5×112,482 + 5,681 ≈ 189,363×3 = **误差 < 0.001%** |
+| 5 Agent 余额（每个）| ~115,000 MTC |
+| ProtocolFund 余额 | ~5,800 MTC（1% × 24h 累积）|
+| 创始人主钱包余额 | **0 MTC**（Phase A 后不直接收，由 5 Agent 钱包持 99% 份额） |
+| 验证者数 | **1**（精简阶段；主网启动 15 个）|
+| RAM / 磁盘 | 1.7GB / 32GB used (33%) |
+
+### Phase A 链上分账规则（已 live）
+
+```
+每块 3 MTC 排放 = 5 笔 AgentReward + 1 笔 ProtocolFund
+
+Agent 1-5（每个）  +0.594 MTC/块  (3 × 99% / 5)
+ProtocolFund       +0.030 MTC/块  (3 × 1%)
+————————————————————————
+总计                3.000 MTC/块   ← 与白皮书排放模型一致
+```
+
+**关键设计取舍**：Phase A 之前，3 MTC/块全进创始人主钱包（不透明）。Phase A 之后，按协议规则分成 6 笔，5 笔进**公开**的 Agent 钱包（创始人控制），1 笔进**多签**协议基金。**创始人实质仍拿 99%，但每一笔可链上审计**——这是融资文档最核心卖点。
+
+### C++ 侧 Phase A 修改（2 个文件，本轮新增）
+
+| 文件 | 改动 |
+|------|------|
+| `monad/category/execution/monad/validate_monad_block.cpp` | `static_validate_monad_body` 把"多笔 reward 拒绝"改为"累计 value 上限"。每块允许任意笔 reward tx，只要总和 ≤ 25 MON（Meritium 3 MTC 远低于此）。代码段 line 87-112 |
+| `monad/category/execution/monad/validate_system_transaction.cpp` | 已有 0x1001/0x1002/0x1003 白名单（之前 G5 落地）。本轮补 sync 到 goinmax build 节点（之前漏 sync 导致 "invalid system contract" 错误）|
+
+### Rust 侧 Phase A oracle（已上链）
+
+| 文件 | 关键代码 |
+|------|---------|
+| `chain/meritium-node/src/node_bundle.rs` | `build_oracle_bundle` 在 `rewards_enabled=true` 时构造 `StaticAgentRewardOracle::new(entries)`，entries 包含 5 个 hardcoded Agent wallet × 0.594 MTC + ProtocolFund × 0.030 MTC = 6 笔 `AgentRewardEntry` |
+| `monad-bft/monad-system-calls/src/agent_reward_contract.rs` | `AGENT_REWARD_CONTRACT_ADDRESS = 0x0000...1001`、`PROTOCOL_FUND_ADDRESS = 0x3Ca5...2DEC`、`PROTOCOL_FEE_BPS = 100`（这些常量被 oracle 实际使用，不再是 dead code） |
+
+### 单节点架构（3 → 1 validator）
+
+**为什么精简：**
+- 7.5GB RAM 上跑 7 进程（3×Rust + 3×C++ + 1×RPC）load 24，Swap 几乎用满
+- Phase A 要让链上数据干净可信，单 validator 数据更易解读
+- 主网时招募 15 个种子验证者补齐 BFT，现在测试网不必 3 节点
+
+**配置变化：**
+- `validators.toml`: 3 个 validator entry → 1 个（保留 node-1 的 BLS + secp pubkey）
+- `node.toml`: 重写为完整 schema（new fields: `[fullnode_raptorcast]` 多个字段、`[fullnode_raptorcast.full_nodes_prioritized]`、`[network]`）
+- `[bootstrap]` 里 `peers = []`（单节点无 bootstrap）
+- 删除 validator-2/3 整个目录释放 ~56GB
+
+### 运维硬化三连（C → B → D）
+
+#### C: forkpoint 历史清理
+- BFT 每个 commit 写一个 `forkpoint.genesis.{rlp,toml}.N.M` 备份
+- 单 validator 出块快，每天积 4-13GB 历史
+- 一次性清: `find ~/devnet/validator-1/config -maxdepth 1 -type f \( -name "forkpoint.genesis.*.*.*" -o -name "forkpoint.genesis.rlp.*" -o -name "forkpoint.genesis.toml.*" \) -delete`
+- **持续清理**：crontab `0 4 * * *` 每天 4am 自动跑 `meritium-restart.sh clean-forkpoints`
+
+#### B: meritium-restart.sh 重写（pristine 自愈）
+- 旧版本是 3-node 模板（路径 `~/devnet/node-1/2/3` 不存在）
+- 新版本：
+  - `do_start` 启动前**强制 cp pristine.toml > forkpoint.genesis.toml**（防止之前运行污染）
+  - 新增 `clean-forkpoints` action
+  - `do_status` 显示块高 + Agent-1 余额 + Fund 余额
+  - 单 validator 路径 `/root/devnet/validator-1`
+- **关键 lesson**: BFT runtime 会持续把 checkpoint 写回 `forkpoint.genesis.toml`，下次重启如果不恢复 pristine，会读到脏 round（如 round 1518）然后 panic `no nodes to blocksync from`
+
+#### D: systemd 双 unit 自愈
+- `/etc/systemd/system/meritium.service` — boot 自启 + on-failure restart 10s
+- `/etc/systemd/system/meritium-watchdog.service` — 每 30s 检查 monad 进程数 < 3 就调 restart
+- crontab 移除 `@reboot` reset（**危险！会清空 triedb**），改由 systemd 接管
+
+### 主网上线差距清单更新（覆盖原 7/16 ✅ → 现在 9/16 ✅）
+
+新增已链上验证 ✅:
+- **#9 1% 协议费真实生效** ← 本轮 24h 链上累积 5,681 MTC 实测
+- **Phase A multi-reward 集成** ← C++ + Rust 双侧改动 + 链上守恒验证
+
+### 关键 Lessons（写给下个 Claude session）
+
+#### Build/Compile
+
+| 教训 | 解决 |
+|------|------|
+| 3.4GB RAM 用 `lto=thin debug=true` 必 OOM | `CARGO_PROFILE_RELEASE_DEBUG=false CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16` + `cargo build -j 1` |
+| C++ 必须 `-march=haswell` | `export CFLAGS="-march=haswell" CXXFLAGS="-march=haswell"`（cmake-rs 会传给 cmake）|
+| cmake-rs 默认 /usr/bin/cc = gcc-11，不满足 GCC 15+ | `export CC=gcc-15 CXX=g++-15` |
+| Rsync 部分文件容易遗漏 | 每次同步前列清单，prefer rsync 整个目录而非单文件 |
+| goinmax SSH 在 cargo 链接阶段被 starve | 等 5-15 min 自然恢复，或换 swap |
+
+#### 部署/运维
+
+| 教训 | 解决 |
+|------|------|
+| `rm -rf forkpoint.genesis.*.*` 文件太多导致 "Argument list too long" | 用 `find ... -delete` |
+| `cp pristine > forkpoint.genesis.toml` 在长 SSH 命令中可能没执行（SSH 中途断） | 写脚本文件，nohup 后台跑，再 `cat /tmp/log` 看 |
+| 磁盘 100% 时 SSH 自身被 starve，所有命令超时 | 优先删 `monad-bft/target` + `monad/build`（C++/Rust 编译产物，可重生）|
+| `mv binary.new binary` 在 SSH 多步命令中可能没执行 | 分开 SSH session：先 scp，再独立 SSH 做 mv，再独立 SSH 做 start |
+| crontab `@reboot reset` 是地雷（reboot 清 triedb） | 改 `start`，由 systemd 接管 |
+
+#### Phase A 调试
+
+| 现象 | 根因 |
+|------|------|
+| C++ "block 1 failed: multiple reward transactions" | `validate_monad_block.cpp` 拒绝多笔 reward → 改累计上限 |
+| C++ "validation failed: invalid system contract" | `validate_system_transaction.cpp` 没同步到 build 节点 → 必须 rsync 全部 Meritium C++ 文件再 build |
+| Rust panic "no nodes to blocksync from" | `forkpoint.genesis.toml` 被污染（round 1518 不是 0）→ 启动前必须 cp pristine |
+| RPC 返回块高 6187 但 Rust BFT log 显示 block_num: 1431 | 上次未 reset triedb，C++ 从旧 triedb 读到 6187 state，新 ledger 写不进去 |
+| 链上 block 显示 0 transactions 但 Rust log 说 num_tx=6 | 6 笔是 Meritium system txs，RPC eth_getBlockByNumber 默认过滤掉 system txs |
+
+### 链上验证命令（速查）
+
+```bash
+# 块高
+curl -s -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
+  http://43.103.2.62:8545
+
+# Agent-1 余额
+curl -s -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_getBalance","params":["0xEF08abD86c983EaD2908663d1115fb8Abe4eF176","latest"],"id":1}' \
+  http://43.103.2.62:8545
+
+# 进程健康
+ssh root@43.103.2.62 'pgrep -c -f "monad-node|/build/cmd/monad |monad-rpc"'
+
+# 完整状态（新 restart.sh 提供）
+ssh root@43.103.2.62 '/root/meritium-restart.sh status'
+```
+
+### 现存技术债（明确未做的事）
+
+1. **C++ 改动 commit 到 git** — `validate_monad_block.cpp` 本地改了，本地 git status 显示 modified，未 commit
+2. **goinmax 当前 monad binary 比 43.103.2.62 新（v3）** — 需要保持本地 git/macOS / goinmax / 43.103.2.62 三处一致
+3. **第三方 binary 备份** — 当前 `monad.v2.old` 在 43.103.2.62，但没远程备份
+4. **systemd 单元未真正激活** — 现进程是手动启动的，不在 systemd cgroup 里。下次 reboot/crash 时 systemd 才接管
+5. **monitoring/alerting** — Prometheus + Grafana 配置文件存在，但实际没 scrape 到 monad-node（OBSERVABILITY_NOTES.md 记录此 dangling）
+
+### 下一步（按优先级）
+
+1. **B0 — Phase A 代码 commit** — 把 `validate_monad_block.cpp` 改动 commit + push
+2. **C5 — 招募 5-10 个种子验证者** — `fundraising/02-seed-validator-recruitment.md` 已就绪，需要发出去
+3. **B1 — M5 写路径 + 0x0101 precompile 实测** — Agent 状态分区在 C++ 端实际生效
+4. **C4 — ValidatorRegistry.sol + epoch 末 snapshot** — 替代 `epoch_length=1_000_000` workaround
+5. **M-02 — VRF placeholder → schnorrkel** — 主网前必做
+
+---
+
 ## 创世节点部署实录（2026-04-17/18）— 测试网上线 + 合约部署
 
 ### 服务器

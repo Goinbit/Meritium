@@ -1,0 +1,19 @@
+Meritium Binary Build v1.1-phase-a
+Build date: 2026-04-24
+Source: ecs-user@goinmax.com (47.239.143.161)
+Build profile: CARGO_PROFILE_RELEASE_DEBUG=false LTO=off CODEGEN_UNITS=16
+Compiler: gcc-15 / clang-19, -march=haswell
+Target: linux/amd64 x86-64-v3 (AVX2 required)
+
+Files:
+  monad        15M  C++ execution engine (fork from Monad + Phase A multi-reward)
+  monad-mpt   2.0M  TrieDB initialization tool
+  monad-node   24M  Rust BFT consensus node + Meritium oracle bundle
+  monad-rpc    38M  Rust JSON-RPC HTTP server
+
+MD5:
+d5b3edbe3a635794fb7aa0d1524261a5 MANIFEST.txt
+1074ad26b3bcdac15446e2a7370bf64f monad
+039f33dec5643051dbaa23942e4a19cb monad-mpt
+6ee49c1412b9d20a53cab037d9e9813f monad-node
+a8045e7701d9ee7a2107c64d91cb626b monad-rpc

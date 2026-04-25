@@ -142,13 +142,32 @@ ssh root@43.103.2.62 'pgrep -c -f "monad-node|/build/cmd/monad |monad-rpc"'
 ssh root@43.103.2.62 '/root/meritium-restart.sh status'
 ```
 
+### 监控 stack（2026-04-24 加，待节点 reboot 激活）
+
+**架构（push 模式）：**
+```
+43.103.2.62 [monad-node]
+    ──OTLP HTTP push 4318──►  goinmax.com [otel-collector]
+                                   ↓ Prometheus exporter :9464
+                                  [prometheus] :9090 (内网)
+                                   ↓
+                                  [grafana] :3002 (公网, admin/meritium2026)
+                              dashboard UID: efk61ay5xv85ca
+```
+
+**配置位置：** `~/meritium-monitoring/` 在 goinmax，含 `docker-compose.yml` + `otel-collector-config.yml` + `prometheus.yml` + `grafana-datasources.yml`
+
+**激活条件：** monad-node 必须用 `--otel-endpoint http://goinmax.com:4318` 启动。`/root/meritium-restart.sh` 已包含此参数，下次任何 reboot/restart 自动激活。**当前 24h+ 稳态进程是手动启动的，不带 OTLP，所以 Grafana 还没真实链上数据**——只有 collector 自检数据。
+
+**阿里云 security group：** 4318 (TCP from 43.103.2.62/32)、3002 (TCP from 0.0.0.0/0) 已开放。9090 (Prometheus 内网)、4317 (gRPC) 不需公网。
+
 ### 现存技术债（明确未做的事）
 
-1. **C++ 改动 commit 到 git** — `validate_monad_block.cpp` 本地改了，本地 git status 显示 modified，未 commit
-2. **goinmax 当前 monad binary 比 43.103.2.62 新（v3）** — 需要保持本地 git/macOS / goinmax / 43.103.2.62 三处一致
-3. **第三方 binary 备份** — 当前 `monad.v2.old` 在 43.103.2.62，但没远程备份
-4. **systemd 单元未真正激活** — 现进程是手动启动的，不在 systemd cgroup 里。下次 reboot/crash 时 systemd 才接管
-5. **monitoring/alerting** — Prometheus + Grafana 配置文件存在，但实际没 scrape 到 monad-node（OBSERVABILITY_NOTES.md 记录此 dangling）
+1. **goinmax 当前 monad binary 比 43.103.2.62 新（v3）已同步** — ✅ 已修复，三处 md5 一致
+2. **第三方 binary 备份** — ✅ 已修复，本地 `build-artifacts/v1.1-phase-a-2026-04-24/` 持久化 + MANIFEST.txt md5 lock
+3. **systemd 单元未真正激活** — `enabled` 但 `inactive`。当前进程在 user shell 里。**下次 reboot 自动接管 + 同时激活 OTLP push**
+4. **Phase A C++ 改动 commit** — ✅ commit `feb961f` 在 monad submodule
+5. **融资文档占位符** — `[你的真实姓名]` `[GitHub]` `[微信]` 等还空着，等用户输入
 
 ### 下一步（按优先级）
 

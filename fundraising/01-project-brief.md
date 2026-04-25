@@ -126,13 +126,13 @@ Phase A 之后（现在）：3 MTC 按协议规则分成 6 笔，5 笔进 5 个*
 
 ## 创始团队
 
-**创始人 / 首席架构师**：[你的真实姓名或化名]
+**创始人 / 首席架构师**：Goinbit
 
-- 5 年区块链开发经验 / [你的实际背景]
+- 14 年区块链从业者
 - 独立设计并实现 Meritium L1-L7 全栈
 - Fork 并扩展 Monad（GPL-3.0 兼容）
 - OpenClaw Agent 生态贡献者
-- GitHub: [你的 GitHub]
+- GitHub: github.com/goinbit/Meritium
 
 **当前状态**：全职开发 + 运维 single-validator Phase A 测试网（Phase A 已 24 小时稳态运行）。
 
@@ -253,7 +253,7 @@ Phase A 之后（现在）：3 MTC 按协议规则分成 6 笔，5 笔进 5 个*
 
 ## 联系
 
-[你的微信/Telegram/邮箱]
+Telegram: **@iGoinbit** · Email: **Admin@meritium.one**
 
 ---
 

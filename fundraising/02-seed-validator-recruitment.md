@@ -318,7 +318,7 @@ A: 我推镜像，你在创始人群收到通知后 24 小时内升级。一般 
 
 **只给熟人，不公开发朋友圈。**
 
-[你的微信 / Telegram / 邮箱]
+Telegram: **@iGoinbit** · Email: **Admin@meritium.one**
 
 **回复暗号**：**"Meritium 种子节点"**
 

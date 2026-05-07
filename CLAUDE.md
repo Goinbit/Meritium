@@ -378,14 +378,14 @@ ssh root@43.103.2.62 '/root/meritium-restart.sh status'
                                    ↓ Prometheus exporter :9464
                                   [prometheus] :9090 (公网可访问)
                                    ↓
-                                  [grafana] :3002 (公网, admin/meritium2026)
+                                  [grafana] :3002 (公网, admin/<see ops vault — rotate>)
                               dashboard UID: dflcv7bcggi68e (v2,真实指标)
 ```
 
 **配置位置：** `/root/meritium-monitoring/` 在 47,含 `docker-compose.yml` + `otel-collector-config.yml` + `prometheus.yml` + `grafana-datasources.yml` + `grafana-dashboard.json`(导入备份)
 
 **URL（goinmax 旧 URL 已不可用）:**
-- Grafana: http://47.82.156.191:3002 (admin / meritium2026) — dashboard `dflcv7bcggi68e`
+- Grafana: http://47.82.156.191:3002 (admin / `<see ops vault — rotate>`) — dashboard `dflcv7bcggi68e`
 - Prometheus: http://47.82.156.191:9090
 - Otterscan: http://47.82.156.191:3000
 - RPC proxy(CORS): http://47.82.156.191:3001 → 转发到 43.103.2.62:8545

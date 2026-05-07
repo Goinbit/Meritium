@@ -131,6 +131,104 @@ impl AgentRewardOracle for StaticAgentRewardOracle {
 }
 
 // ----------------------------------------------------------------------------
+// B5: HalvingAwareRewardOracle — Static base entries with per-block halving.
+// ----------------------------------------------------------------------------
+
+/// Static reward entries (e.g. Phase A 5 Agent + 1% Fund) with halving
+/// applied per block via `EmissionSchedule::halve_reward_at_block`.
+///
+/// Determinism contract: given identical `seq_num`, all validators must
+/// derive identical halving factor and identical scaled `reward_amount`.
+/// We satisfy this by depending only on `seq_num.0` and the chain-wide
+/// `HALVING_INTERVAL` constant from `meritium_poaw_engine::EmissionSchedule`.
+///
+/// # When does an entry get dropped?
+///
+/// If the per-entry `reward_amount` shifts to zero (block_num is far
+/// enough into the future that the smallest tracked unit halves to 0),
+/// the entry is omitted from the returned vec rather than emitted as a
+/// zero-value system transaction. C++ system-tx validation rejects
+/// zero-value reward txs (see validate_system_transaction.cpp).
+///
+/// # Example
+///
+/// ```ignore
+/// // Doctest is `ignore`d because monad-system-calls is a path dep that
+/// // requires monad-bft Meritium fork to be checked out (agent_*_contract
+/// // modules). The unit tests in `meritium-node/tests/oracle_test.rs` cover
+/// // the same scenarios at compile time when the full source tree is present.
+/// use alloy_primitives::{Address, B256, U256};
+/// use meritium_node::{AgentRewardOracle, HalvingAwareRewardOracle};
+/// use monad_system_calls::agent_reward_contract::AgentRewardEntry;
+/// use monad_types::{Epoch, SeqNum};
+///
+/// let entries = vec![AgentRewardEntry {
+///     agent_id: B256::ZERO,
+///     poaw_score: 0,
+///     reward_amount: U256::from(594_000_000_000_000_000u128),
+/// }];
+/// let oracle = HalvingAwareRewardOracle::new(entries);
+///
+/// // Block 0 → no halving
+/// assert_eq!(
+///     oracle.rewards_for_block(SeqNum(0), Epoch(1), Address::ZERO)[0].reward_amount,
+///     U256::from(594_000_000_000_000_000u128)
+/// );
+/// // Block at first halving boundary → /2
+/// assert_eq!(
+///     oracle.rewards_for_block(SeqNum(2_000_000), Epoch(1), Address::ZERO)[0].reward_amount,
+///     U256::from(297_000_000_000_000_000u128)
+/// );
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct HalvingAwareRewardOracle {
+    base_entries: Vec<AgentRewardEntry>,
+}
+
+impl HalvingAwareRewardOracle {
+    pub fn new(base_entries: Vec<AgentRewardEntry>) -> Self {
+        Self { base_entries }
+    }
+
+    /// Borrow the unscaled base entries (for test/audit).
+    pub fn base_entries(&self) -> &[AgentRewardEntry] {
+        &self.base_entries
+    }
+}
+
+impl AgentRewardOracle for HalvingAwareRewardOracle {
+    fn rewards_for_block(
+        &self,
+        seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRewardEntry> {
+        use meritium_poaw_engine::EmissionSchedule;
+
+        let halving_count = EmissionSchedule::halving_count_at_block(seq_num.0);
+        let shift = halving_count.min(127) as usize;
+
+        self.base_entries
+            .iter()
+            .filter_map(|entry| {
+                // U256 right-shift by usize is safe for shift < 256.
+                // We've already capped at 127 above to avoid undefined behaviour.
+                let scaled = entry.reward_amount >> shift;
+                if scaled.is_zero() {
+                    None
+                } else {
+                    Some(AgentRewardEntry {
+                        agent_id: entry.agent_id,
+                        poaw_score: entry.poaw_score,
+                        reward_amount: scaled,
+                    })
+                }
+            })
+            .collect()
+    }
+}
+
+// ----------------------------------------------------------------------------
 // PoAW-driven oracle
 // ----------------------------------------------------------------------------
 

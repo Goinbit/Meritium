@@ -128,8 +128,14 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
     // 不变量)。未来 PoAW 权重竞争会在 proposer 选择阶段使用 tier 权重,
     // 见 C1 决策后的正式实现。
     //
-    // 使用 StaticAgentRewardOracle 而非 PoAW 公式路径,避免 4D 公式里的
-    // tier 乘数与固定排放量冲突(见 poaw-engine/src/scoring.rs:254)。
+    // 使用 HalvingAwareRewardOracle:静态基线 entries(每 Agent 0.594 MTC + 0.03 MTC Fund)
+    // + EmissionSchedule::halve_reward_at_block 按 seq_num 每 HALVING_INTERVAL 块减半。
+    // 避免 PoAW 4D 公式里的 tier 乘数与固定排放量冲突
+    // (见 poaw-engine/src/scoring.rs:254)。
+    //
+    // B5(2026-05-08): 接入 EmissionSchedule 减半机制 — 之前 StaticAgentRewardOracle
+    // 永远不减半,违反白皮书"每 N 块减半"承诺。HalvingAwareRewardOracle deterministic
+    // 依赖 seq_num + 全网 HALVING_INTERVAL 常量,validator 一致性保留。
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
         // 每 Agent 99% 份额 = 0.594 MTC = 594_000_000_000_000_000 wei
         const PER_AGENT_REWARD_WEI: u128 = 594_000_000_000_000_000;
@@ -172,7 +178,7 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
             reward_amount: U256::from(PROTOCOL_FEE_WEI),
         });
 
-        Arc::new(crate::StaticAgentRewardOracle::new(entries))
+        Arc::new(crate::HalvingAwareRewardOracle::new(entries))
     } else {
         Arc::new(NoopAgentRewardOracle)
     };

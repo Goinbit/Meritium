@@ -429,6 +429,59 @@ impl EmissionSchedule {
     pub fn halving_interval(&self) -> u64 {
         self.halving_interval_blocks
     }
+
+    // ========================================================================
+    // B5: Stateless halving helpers — for proposer-path oracle integration.
+    //
+    // 这些是 stateless 的(不需要持有 EmissionSchedule 实例),只依赖 block_num
+    // 和 HALVING_INTERVAL 常量。供 chain/meritium-node 的 oracle 使用,在
+    // 每个 block proposal 时计算 halving 后的 per-block reward。
+    // ========================================================================
+
+    /// 按 block 高度计算 halving 次数(stateless,deterministic)。
+    /// Calculate halving count at a given block height (stateless, deterministic).
+    ///
+    /// 公式:`halving_count = block_num / HALVING_INTERVAL`。
+    /// 同一 block_num 在所有 validator 上必须返回相同值,这是 BFT 共识必需。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use meritium_poaw_engine::EmissionSchedule;
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(0), 0);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(1_999_999), 0);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(2_000_000), 1);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(4_000_000), 2);
+    /// ```
+    pub const fn halving_count_at_block(block_num: u64) -> u64 {
+        block_num / HALVING_INTERVAL
+    }
+
+    /// 把 base reward(wei)按指定 block 的 halving 次数缩减。
+    /// Apply halving factor to a base reward amount at the given block.
+    ///
+    /// 用 `>>` shift 实现,halving_count >= 128 时返回 0(防止 UB)。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use meritium_poaw_engine::EmissionSchedule;
+    /// let base = 3_000_000_000_000_000_000u128; // 3 MTC in wei
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 0), base);
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 2_000_000), base / 2);
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 4_000_000), base / 4);
+    /// ```
+    pub fn halve_reward_at_block(base_reward_wei: u128, block_num: u64) -> u128 {
+        let halving = Self::halving_count_at_block(block_num);
+        let shift = halving.min(127) as u32;
+        base_reward_wei.checked_shr(shift).unwrap_or(0)
+    }
+
+    /// 公开 HALVING_INTERVAL 常量(用于 oracle 配置文档化)。
+    /// Expose HALVING_INTERVAL constant for oracle wiring (block count between halvings).
+    pub const fn halving_interval_blocks_const() -> u64 {
+        HALVING_INTERVAL
+    }
 }
 
 impl Default for EmissionSchedule {
@@ -720,5 +773,79 @@ mod tests {
         assert!(EmissionPhase::Genesis.emission_rate_per_block() > 0);
         assert!(EmissionPhase::Growth.emission_rate_per_block() > 0);
         assert_eq!(EmissionPhase::Equilibrium.emission_rate_per_block(), 0);
+    }
+
+    // ========================================================================
+    // B5: stateless halving helpers (proposer-path integration)
+    // ========================================================================
+
+    #[test]
+    fn b5_halving_count_at_block_boundaries() {
+        assert_eq!(EmissionSchedule::halving_count_at_block(0), 0);
+        assert_eq!(EmissionSchedule::halving_count_at_block(1), 0);
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL - 1),
+            0
+        );
+        assert_eq!(EmissionSchedule::halving_count_at_block(HALVING_INTERVAL), 1);
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL * 2),
+            2
+        );
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL * 64),
+            64
+        );
+    }
+
+    #[test]
+    fn b5_halve_reward_at_block_geometric() {
+        let base = 3_000_000_000_000_000_000u128; // 3 MTC in wei
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, 0), base);
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL - 1),
+            base
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL),
+            base / 2
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL * 2),
+            base / 4
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL * 10),
+            base / 1024
+        );
+    }
+
+    #[test]
+    fn b5_halve_reward_saturates_to_zero_far_future() {
+        let base = 3_000_000_000_000_000_000u128;
+        // 远超 128 次减半 → 应安全返回 0 (不 panic)
+        let far = HALVING_INTERVAL * 200;
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, far), 0);
+        // 边界:正好 128 次
+        let edge = HALVING_INTERVAL * 128;
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, edge), 0);
+    }
+
+    #[test]
+    fn b5_halving_interval_const_matches_instance() {
+        // 常量 fn 必须跟实例方法返回值一致(防止漂移)
+        let schedule = EmissionSchedule::new();
+        assert_eq!(
+            EmissionSchedule::halving_interval_blocks_const(),
+            schedule.halving_interval()
+        );
+    }
+
+    #[test]
+    fn b5_per_agent_phase_a_reward_at_first_halving() {
+        // Phase A 每 Agent 0.594 MTC,第一次减半后应是 0.297 MTC (wei 级精确)
+        let per_agent_wei: u128 = 594_000_000_000_000_000;
+        let halved = EmissionSchedule::halve_reward_at_block(per_agent_wei, HALVING_INTERVAL);
+        assert_eq!(halved, 297_000_000_000_000_000);
     }
 }

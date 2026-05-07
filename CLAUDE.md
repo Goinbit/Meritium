@@ -435,7 +435,12 @@ ssh root@43.103.2.62 '/root/meritium-restart.sh status'
 
 ### 下一步（按优先级）
 
-1. **B0 — Phase A 代码 commit** — 把 `validate_monad_block.cpp` 改动 commit + push
+1. ✅ **B0 — Phase A 代码 commit + push** — 完成 (2026-05-08)。
+   - monad fork: https://github.com/Goinbit/monad (Public,GPL 合规) 分支 `meritium/main` 含 5 个 Meritium commits
+   - 父 Meritium 仓库: https://github.com/Goinbit/Meritium (Private) 分支 `claude/friendly-hypatia-825e8a`
+   - PR URL: https://github.com/Goinbit/Meritium/pull/new/claude/friendly-hypatia-825e8a
+   - 安全 sanitize: Grafana 密码已替换为占位符;47 root 密码在全局 gitignored 的 `.claude/settings.local.json` 未泄露
+   - **TODO**: rotate Grafana admin 密码(老 commit 历史含泄露字面值)
 2. **C5 — 招募 5-10 个种子验证者** — `fundraising/02-seed-validator-recruitment.md` 已就绪，需要发出去
 3. **B1 — M5 写路径 + 0x0101 precompile 实测** — Agent 状态分区在 C++ 端实际生效
 4. **C4 — ValidatorRegistry.sol + epoch 末 snapshot** — 替代 `epoch_length=1_000_000` workaround

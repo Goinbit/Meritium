@@ -4,6 +4,230 @@
 
 ---
 
+## 47.82.156.191 全节点部署（2026-05-07）— 只读 RPC 镜像
+
+### 一句话现状
+
+| 项 | 值 |
+|----|-----|
+| 角色 | **只读 RPC 镜像**（不出块、不更新新区块,只对外提供 historical state 查询） |
+| 公网 RPC | `http://47.82.156.191:8545` ✅ |
+| Chain ID | 20260401（与 43 一致） |
+| 链 HWM | 189602（来自 May 3 snapshot 时刻）|
+| Phase A 状态 | Agent-1 @ block 189600 = **112,475 MTC** ✓、Fund = 5,684 MTC ✓ |
+| systemd | `meritium-rpc.service` active + enabled ✅ |
+| 硬件 | 16 核 Xeon Platinum + AVX512、61GB RAM、466GB SSD,kernel 6.8 HWE |
+| 用途 | 备用 RPC 后端、抗 43 单点故障、Otterscan 可选源 |
+
+### 架构（与 43 对比）
+
+| 维度 | 43.103.2.62 | 47.82.156.191 |
+|------|-------------|---------------|
+| 进程 | monad-node + monad C++ + monad-rpc(3 个) | 只 monad-rpc(1 个) |
+| validator | 是(node_id 在 validators.toml) | 否(全新 secp pubkey,不在 validators.toml) |
+| 出块 | 2.5 块/秒(每日 cron 重启) | **不出块**(无 BFT 共识) |
+| triedb | 实时由 C++ 写入 | 静态(从 snapshot 恢复后只读) |
+| RPC | http://43.103.2.62:8545 | http://47.82.156.191:8545 |
+| 适用查询 | 全部(含 latest 链态) | historical 块 ≤ 189602 + chain_id + 合约状态 |
+
+### 部署关键步骤(总耗时 ~50 分钟)
+
+1. **Stage 1** Kernel 5.15 → 6.8 HWE (`apt install linux-generic-hwe-22.04` + reboot 50s) + swap 8GB + sysctl(hugepages=512、rmem/wmem=62.5MB)
+2. **Stage 1.5** apt 装运行时:gcc-15 PPA + Boost 1.83 PPA + libssl3/libtbb12/libgmp10 等
+3. **Stage 2** rsync 传输（关键:**server-to-server** 而非走 local,24MB/s vs 280KB/s,加速 ~85x）:
+   - binaries: monad-node、monad-rpc、monad C++、monad-mpt(共 ~64MB)
+   - libs: 整个 `/usr/local/lib/`(libtriedb_driver、libmonad_execution、libquill、libblake3、libsecp256k1、libsilkpre、libkeccak、libc-kzg-4844、libboost_fiber 等,~250MB)
+   - snapshot: `meritium-blk189602-20260503-0300.tar.zst`(983MB,提前在 43 由 weekly cron 备好)
+4. **Stage 3.1** 用 43 编译的 `monad-keystore` 生成 47 全新 BLS+secp keystore(用 grep 过滤 IKM 输出避免泄露)
+5. **Stage 3.2** 用 43 编译的 `sign-name-record` example 生成 47 NameRecord 签名(`address=127.0.0.1:8000、auth=8001、seq=0`)
+6. **Stage 3.3** 拷 `validators.toml` + `forkpoint pristine`,写 47 版 `node.toml`(`rewards_enabled=false、bootstrap.peers=[]、enable_publisher/client=false`)
+7. **Stage 3.4** `monad-mpt --restore <snapshot> --root-offsets-chunk-count=2 --yes` 还原 triedb(注意:**triedb 文件需先 truncate 到 600G**,默认 512G chunk 不够,会报 "destination pool's seq chunk count is 2030"; archive 需 2043+) → 5.17GB 数据 5.6s 还原完成
+8. **Stage 3.5** rsync 43 的 `data/ledger/`(~5.6GB、1.2M headers)。注意 43 在持续写,需要多 pass 补齐
+9. **Stage 4** systemd `meritium-rpc.service`(单一 ExecStart 跑 `/root/launch-rpc.sh`,后者只启 monad-rpc + ulimit,Type=simple、Restart=always)
+
+### 关键设计决策(为什么不跑完整三件套)
+
+最初想跑 monad-node + monad C++ + monad-rpc 全套(像 43 那样),但 **C++ monad 启动时遍历 ledger headers 验证链完整性,每次都因为 "missing or bad file headers/<hash>" abort**,根因是 43 在持续写 headers,rsync 永远赶不上一致性窗口。
+
+试过的方案:
+- 多次 rsync 增量补齐 → 每次又冒出新缺失文件
+- 删 ledger 让 C++ 从空开始 → 但 triedb 已有 189602 状态,会和 C++ 写的 block 0 起冲突
+- 只跑 monad-node + monad-rpc(无 C++) → Rust 节点启动,但 RPC 报 "Error traversing db while populating triedb cache" 且节点 SIGTERM 后 panic
+
+**最终方案:只跑 monad-rpc 独立**(支持的 CLI 选项:不带 `--ipc-path` 即禁 txpool)。RPC 直接读 triedb,完全绕过共识/执行层。代价是:
+- ❌ 不接收新块(triedb 永远停在 May 3 snapshot 时刻)
+- ✅ historical state 查询完全工作(包括 eth_getBalance、eth_getCode、eth_getBlockByNumber、eth_call)
+- ✅ 公网立即可用,适合 dapp 后端 / 备用 explorer 源
+
+### 升级到 "实时同步" 的路径(后续 task)
+
+要让 47 跟 43 同步出新块,需做下列任意一个:
+
+**路径 P1 — 一致性 ledger snapshot**(推荐,~10 分钟下行时间):
+- 让 43 在 4:05am cron stop 窗口里(graceful 12s)同时 rsync `data/ledger/` 到 47
+- 然后 47 启 monad C++ + monad-node,从 snapshot 时刻开始正常运行
+- 仍然是 isolated full node 不连 P2P → 需要后续每天同步一次(类似 ETL)
+
+**路径 P2 — P2P 实时同步**(复杂,需改 43):
+- 在 43 上重签 NameRecord 为 `43.103.2.62:8000`(当前是 `127.0.0.1:8000`)
+- 改 43 node.toml + 重启 43
+- 47 node.toml 加 `bootstrap.peers = [43.103.2.62:8000 + sig + auth_port]`
+- 启 47 monad-node 完整三件套 → 通过 raptorcast 收 43 的 block
+
+### 文件清单(47 关键路径)
+
+```
+/root/launch-rpc.sh                      # systemd ExecStart 入口(ulimit + monad-rpc)
+/etc/systemd/system/meritium-rpc.service # systemd unit
+/root/Meritium/monad-fork/                # binary 目录(精简版:只 release/ + monad/build/)
+/usr/local/lib/                          # 11 个 .so(triedb_driver、monad_execution 等)
+/root/devnet/validator-1/
+├── config/
+│   ├── id-bls / id-secp                 # 47 全新身份(不在 validators.toml)
+│   ├── node.toml                        # full node 模式(rewards_enabled=false、empty bootstrap)
+│   ├── validators.toml                  # 与 43 一致(只列 43 的 node_id)
+│   └── forkpoint.genesis.toml           # pristine 同 43
+├── data/
+│   ├── ledger/                          # 5.6GB(rsync from 43,May 7 snapshot 时刻)
+│   └── wal/                             # 空
+└── triedb/test.db                       # 600G allocated,5.2GB used(restore from May 3 snapshot)
+/root/snapshots/                          # 临时存 snapshot tarball
+/root/genesis-forkpoint-pristine.toml    # 备份(restart 脚本可能用)
+/root/meritium-restart.sh                # 从 43 拷,带 awk 修复(本部署没用 systemd 之外)
+```
+
+### 权限/凭据 hygiene
+
+- **临时 SSH key**(47 → 43 走 server-to-server rsync 加速):部署完成后**已撤销**——`/root/.ssh/authorized_keys` 在 43 上 sed 删除 `47-deployment-temp-2026-05-07` 注释行,验证 `47→43 ssh = Permission denied`
+- **47 的 BLS+secp keystore**:全新生成,IKM 通过 grep 过滤未泄露 transcript;不在 validators.toml,泄露也无价值
+
+### 验证命令
+
+```bash
+# 公网 RPC(any client)
+curl -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
+  http://47.82.156.191:8545
+# → {"jsonrpc":"2.0","result":"0x2e4a2","id":1}  (= 189602)
+
+# Phase A 余额验证
+curl -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_getBalance","params":["0xEF08abD86c983EaD2908663d1115fb8Abe4eF176","0x2e4a0"],"id":1}' \
+  http://47.82.156.191:8545
+# → 0x17d945c504f391200000  (= 112,475.06 MTC)
+
+# systemd 健康
+ssh root@47.82.156.191 'systemctl status meritium-rpc.service'
+```
+
+---
+
+## 47 热备升级 — Hot Standby Validator (2026-05-07,Stage 1-3 已落地,Stage 4 待 04:05am UTC)
+
+### 一句话现状
+
+47 已**预备好成为完整 validator**,触发条件下用一条命令切换。日常仍是 `meritium-rpc.service` 只读镜像(不动);failover 时启用 `meritium-validator.service`(已 staged + disabled)。
+
+### 架构: 双 systemd unit、二选一
+
+```
+┌──────────────────────┐ Conflicts │  ┌────────────────────────┐
+│ meritium-rpc.service │◄──────────┼──► meritium-validator.svc │
+│ active + enabled     │  互斥关系 │  │ disabled + inactive    │
+│ (read-only mirror)   │           │  │ (待 promote 启用)      │
+│ 用 validator-1/      │           │  │ 用 validator-standby/   │
+└──────────────────────┘           │  └────────────────────────┘
+       ▲                                    ▲
+       │                                    │
+       └─── 切换由 /root/promote-to-validator.sh ──┘
+```
+
+### 47-standby 身份(独立于 validator-1 的 RPC-mirror 身份)
+
+| 项 | 值 |
+|----|-----|
+| 身份目录 | `/root/devnet/validator-standby/config/` |
+| node_id (secp pubkey) | `0x023994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91` |
+| cert_pubkey (BLS) | `0x950f9fd757f877e077c3e4f2af7eea4cfc507eb3d65adefcd18e04833e4673a95cecbb33a36f25796acea83fb7ae46ae` |
+| NameRecord 地址 | `47.82.156.191:8000`(公网 IP,前向兼容 P2P) |
+| auth_port | 8001 |
+| sig | `6b6ae14453c724ad...09300` |
+| keystore password | `""`(默认空,与 43 一致) |
+| keystore IKM | 仅本地存在,生成时 grep 过滤未泄露 transcript |
+
+### 预 staged 文件清单(在 47)
+
+```
+/root/devnet/validator-standby/
+├── config/
+│   ├── id-bls (mode 600)              # 47-standby BLS keystore
+│   ├── id-secp (mode 600)             # 47-standby secp keystore
+│   ├── node.toml                      # validator 角色,node_name=meritium-validator-standby-47
+│   ├── validators.toml                # 仅 47-standby (替换 43)
+│   └── forkpoint.genesis.toml         # pristine round 0
+├── data/                              # 空,promote 时 cp -a 自 validator-1/data/
+└── triedb/                            # 空,promote 时 cp -a 自 validator-1/triedb/
+
+/root/launch-validator.sh              # systemd ExecStart 入口
+/etc/systemd/system/meritium-validator.service  # disabled,Conflicts=meritium-rpc
+/root/promote-to-validator.sh          # 222 行,默认 dry-run,EXECUTE=1 才真跑
+/root/B1-ledger-sync.sh                # 134 行,coherent ledger pull during cron stop window
+/root/RUNBOOK-failover.md              # 199 行,完整 runbook
+/root/Meritium/monad-fork/monad-bft/target/release/
+├── monad-keystore                     # 1.5MB,从 43 拷过来
+└── sign-name-record                   # 2.2MB,从 43 拷过来
+```
+
+### Stage 4 (待执行) — B1 一致性 ledger sync
+
+**Why 必要**: monad C++ 启动时遍历 ledger headers 反向验证。stale/partial ledger 会触发 abort。43 持续写,普通 rsync 永远不一致。**唯一窗口是 43 cron 04:05am UTC restart 期间的 ~12s graceful stop**。
+
+**协议(下次 04:05am UTC)**:
+1. 用户授权: 临时把 47 ed25519 pubkey 加到 43 `authorized_keys`(已多次执行的安全模式)
+2. 在 47 跑 `EXECUTE=1 /root/B1-ledger-sync.sh`
+3. 脚本每秒 poll 43 RPC,outage 触发 → 立即 rsync ~5.6GB ledger
+4. 43 自恢复后,验证 47 ledger 完整 + 重 dry-run promote 脚本
+5. 撤销临时 SSH key
+
+**触发时间**: 北京时间次日 12:05 PM(UTC 04:05)
+
+### 触发 failover 的步骤(仅当 43 真死)
+
+```bash
+ssh root@47.82.156.191
+# Step 1: dry-run 验证 pre-flight
+/root/promote-to-validator.sh
+# Step 2: 真跑(只在 43 真死时)
+EXECUTE=1 /root/promote-to-validator.sh
+# Step 3: 验证链推进 + 切换 systemd
+EXECUTE=1 /root/promote-to-validator.sh --switch-systemd
+```
+
+详细步骤、回退、RTO 见 `/root/RUNBOOK-failover.md`。
+
+### 关键设计取舍
+
+1. **standby 用独立身份(不复制 43 的密钥)**: 安全保守,避免 split-brain。
+2. **standby validators.toml 仅含 47-standby(不是 stake=0 双 entry)**: 简化 BFT 推理,promote 后 47 单独运行,跟 43 cron 模式同构。
+3. **systemd 用 Conflicts= 互斥**: 防止两 unit 同时跑(端口/triedb 冲突)。
+4. **promote 默认 dry-run**: 防止误触发 failover 摧毁链(EXECUTE=1 显式 gate)。
+5. **B1 不在 promote 里跑**: ledger sync 独立步骤,要求 43 cron 配合,不应该夹在 failover 路径上。
+6. **拒绝 split-brain 的硬检查**: promote 检测 43 RPC 还活着就 abort。
+
+### 已验证
+
+- `/root/promote-to-validator.sh`(dry-run): pre-flight 全过 ✓、检测 43 在线正确拒绝 ✓
+- `meritium-validator.service`: 已 daemon-reload,`disabled + inactive`(预期状态)
+- `meritium-rpc.service`: `active + enabled`(只读镜像不变)
+
+### 还没验证(等 Stage 4)
+
+- monad C++ 能否用同步过来的 ledger 启动(需 B1 sync 后才能测)
+- failover 后链能否真正推进新块(需 EXECUTE 真跑才知道)
+- triedb.prev 备份/回退是否好使(需失败场景重现)
+
+---
+
 ## Phase A 上链 + 单节点精简 + 运维硬化（2026-04-22 ~ 04-24）
 
 > 本轮关键转折：把 **Phase A 经济模型从代码 → 链上 live 数据**，证据是 24 小时数学守恒误差 < 0.001%。
@@ -111,6 +335,9 @@ ProtocolFund       +0.030 MTC/块  (3 × 1%)
 | 磁盘 100% 时 SSH 自身被 starve，所有命令超时 | 优先删 `monad-bft/target` + `monad/build`（C++/Rust 编译产物，可重生）|
 | `mv binary.new binary` 在 SSH 多步命令中可能没执行 | 分开 SSH session：先 scp，再独立 SSH 做 mv，再独立 SSH 做 start |
 | crontab `@reboot reset` 是地雷（reboot 清 triedb） | 改 `start`，由 systemd 接管 |
+| `meritium-restart.sh` 末行 awk 引号 bug（`awk "{print "  " \$1 ...`）在 user shell 下静默成功，systemd cgroup 模式触发 status=1 重启循环 | 改单引号 + `\|\| true`：`awk '{print "  " $1 " " $2}' \| head -5 \|\| true` |
+| systemd 接管时孤儿进程（PPID=1）需先 `meritium-restart.sh stop` 清掉再 `systemctl start`，否则 cgroup 抓不到 | 先 stop 再 start；或使用 `systemctl restart` 让 systemd 自己清理 |
+| crontab 直接调 `meritium-restart.sh restart` 与 systemd watchdog 双重触发 restart 竞态 | crontab 改用 `systemctl restart meritium.service`，由 systemd 串行化 |
 
 #### Phase A 调试
 
@@ -142,30 +369,67 @@ ssh root@43.103.2.62 'pgrep -c -f "monad-node|/build/cmd/monad |monad-rpc"'
 ssh root@43.103.2.62 '/root/meritium-restart.sh status'
 ```
 
-### 监控 stack（2026-04-24 加，待节点 reboot 激活）
+### 监控 stack（2026-05-07 迁移到 47;goinmax 已清理）
 
-**架构（push 模式）：**
+**新架构（push 模式,OTLP gRPC 已修复 2026-05-07）：**
 ```
 43.103.2.62 [monad-node]
-    ──OTLP HTTP push 4318──►  goinmax.com [otel-collector]
+    ──OTLP gRPC push 4317──►  47.82.156.191 [otel-collector]
                                    ↓ Prometheus exporter :9464
-                                  [prometheus] :9090 (内网)
+                                  [prometheus] :9090 (公网可访问)
                                    ↓
                                   [grafana] :3002 (公网, admin/meritium2026)
-                              dashboard UID: efk61ay5xv85ca
+                              dashboard UID: dflcv7bcggi68e (v2,真实指标)
 ```
 
-**配置位置：** `~/meritium-monitoring/` 在 goinmax，含 `docker-compose.yml` + `otel-collector-config.yml` + `prometheus.yml` + `grafana-datasources.yml`
+**配置位置：** `/root/meritium-monitoring/` 在 47,含 `docker-compose.yml` + `otel-collector-config.yml` + `prometheus.yml` + `grafana-datasources.yml` + `grafana-dashboard.json`(导入备份)
 
-**激活条件：** monad-node 必须用 `--otel-endpoint http://goinmax.com:4318` 启动。`/root/meritium-restart.sh` 已包含此参数，下次任何 reboot/restart 自动激活。**当前 24h+ 稳态进程是手动启动的，不带 OTLP，所以 Grafana 还没真实链上数据**——只有 collector 自检数据。
+**URL（goinmax 旧 URL 已不可用）:**
+- Grafana: http://47.82.156.191:3002 (admin / meritium2026) — dashboard `dflcv7bcggi68e`
+- Prometheus: http://47.82.156.191:9090
+- Otterscan: http://47.82.156.191:3000
+- RPC proxy(CORS): http://47.82.156.191:3001 → 转发到 43.103.2.62:8545
 
-**阿里云 security group：** 4318 (TCP from 43.103.2.62/32)、3002 (TCP from 0.0.0.0/0) 已开放。9090 (Prometheus 内网)、4317 (gRPC) 不需公网。
+**OTLP push bug 修复(2026-05-07):**
+
+之前症状: 47 OTel collector 收到 HTTP 400,goinmax 累计 42,341 个 400 错误,`meritium_*` 计数 0 —— **从未真正工作过**。
+
+**根因:** `tcpdump` 抓包看到 43 发送 `PRI * HTTP/2.0` —— **gRPC 协议**(走 HTTP/2),但发到 4318(OTel collector 的 HTTP/1.1 receiver 端口)。Rust opentelemetry-otlp crate 默认使用 gRPC,即使 endpoint URL 写的是 `http://`。
+
+**修复(单字段改动):**
+- `meritium-restart.sh` 第 133 行:`--otel-endpoint http://47.82.156.191:4318` → `http://47.82.156.191:4317`(改端口到 gRPC)
+- 不需要修改 OTel collector 配置 —— 它本来就同时监听 4317 (gRPC) 和 4318 (HTTP)
+- `systemctl restart meritium.service` 应用,12s 链停
+
+**修复后实测:**
+- gRPC accepted: 2044+ metric points,refused: 0
+- 138 个 `meritium_*` 指标进 Prometheus
+- 实测 `meritium_monad_execution_ledger_block_num` 增长率 2.14 blocks/sec(与链出块速率一致)
+- Grafana dashboard v2 显示真实链高度、出块率、txpool、共识事件、validation errors 等
+
+**关键 metric 列表(用于 dashboard 查询):**
+- `meritium_monad_execution_ledger_block_num` — 链高度 ✅
+- `meritium_monad_execution_ledger_num_commits` — 累计 commits
+- `meritium_monad_execution_ledger_num_tx_commits` — 累计 tx
+- `meritium_monad_state_node_state_self_stake_bps` — 自身 stake (instance=validator-1) ✅
+- `meritium_monad_bft_txpool_create_proposal` — proposal 创建数
+- `meritium_monad_state_consensus_events_*` — 共识事件
+- `meritium_monad_state_validation_errors_*` — 验证错误(应该全 0)
+- `meritium_monad_state_blocksync_events_*` — blocksync 状态
+
+**Prometheus label 注意:** 由于 collector 暴露的 9464 端口被 Prometheus scrape,原始 attributes 处理器添加的 `instance: validator-1` 被重命名为 `exported_instance`(scrape job 的 `instance: otel-collector:9464` 占用了 `instance` label)。Grafana 查询 validator 标识用 `exported_instance` 即可。
+
+**阿里云 security group(47)：** 3000/3001/3002/4317/4318/8888/9090/9464 (TCP from 0.0.0.0/0) 全部开放(`Connection refused` 测试确认)。
+
+**迁移要点 commit log:**
+- `meritium-restart.sh` 历经两次端口改:`goinmax.com:4318` → `47.82.156.191:4318` → `47.82.156.191:4317`
+- goinmax 释放 ~10GB 磁盘(`~/Meritium` 6.7G + `~/meritium-archives` 1.2G + `~/meritium-devnet` 2.1G + 5 个 docker 容器 + volumes)
 
 ### 现存技术债（明确未做的事）
 
 1. **goinmax 当前 monad binary 比 43.103.2.62 新（v3）已同步** — ✅ 已修复，三处 md5 一致
 2. **第三方 binary 备份** — ✅ 已修复，本地 `build-artifacts/v1.1-phase-a-2026-04-24/` 持久化 + MANIFEST.txt md5 lock
-3. **systemd 单元未真正激活** — `enabled` 但 `inactive`。当前进程在 user shell 里。**下次 reboot 自动接管 + 同时激活 OTLP push**
+3. **systemd 单元未真正激活** — ✅ 已修复（2026-05-05）。`meritium.service` + `meritium-watchdog.service` 均 `active (running)`，3 进程归入 `/system.slice/meritium.service` cgroup。crontab 改用 `systemctl restart meritium.service`（避免与 watchdog 双重 restart 竞态）。**附带修复 `meritium-restart.sh` 末行 awk 引号 bug**——bug 在 user shell 下静默成功，但 systemd cgroup 模式会因 awk 报错（status=1）杀光进程进入重启循环。修复：`awk "{print "  " \$1 ...` → `awk '{print "  " $1 ...' || true`
 4. **Phase A C++ 改动 commit** — ✅ commit `feb961f` 在 monad submodule
 5. **融资文档占位符** — `[你的真实姓名]` `[GitHub]` `[微信]` 等还空着，等用户输入
 
@@ -323,7 +587,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 2 | PoAW 真实评分引擎 | 🚧 | `PoawAgentRewardOracle` 代码存在,但 `node_bundle.rs` 原只给创始人单钱包。**Phase A (A3/A4/A5) 已改为 5 Agent + 1% 协议费的 StaticAgentRewardOracle**。真 PoAW 4D 公式接入待 B1 完成后通过 M5 写路径激活 |
 | 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**(Rust + C++);测试网仍 20260401 |
 | 4 | epoch 边界验证者注册 | ❌ | `epoch_length=1_000_000` 是**永久 workaround**,不是临时方案。主网前 C4 决策落地 ValidatorRegistry.sol + epoch 末 snapshot(~2 周)。见 `deploy/MAINNET_BLOCKERS.md` M-06 |
-| 5 | 区块浏览器 | ✅ | Otterscan @ http://goinmax.com:3000 + RPC 代理 @ goinmax.com:3001 |
+| 5 | 区块浏览器 | ✅ | Otterscan @ http://47.82.156.191:3000 + RPC 代理 @ 47.82.156.191:3001(2026-05-07 从 goinmax 迁移过来) |
 | 6 | 安全审计 | ❌ | 需第三方审计公司(合约 + 系统交易路径)。内部已完成 5 Agent 多角色审计(Phase A 修复 10 CRITICAL + 20 HIGH) |
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |
 | 8 | 合约交互测试 | 🚧 | Agent 注册/授权/多签单独跑通,但 M5 写路径断链 → `0x0101` 预编译返回全 0 → AgentDAO 二次方投票实际权重=0。B1 修复(~16h) |
@@ -402,10 +666,10 @@ reward = base_reward × (quality/100) × speed_coefficient × (reputation/500) �
 
 #### #5 区块浏览器 ✅
 
-**部署在 goinmax.com（与节点服务器分离）：**
-- Otterscan 前端：http://goinmax.com:3000
-- Nginx RPC 代理（CORS）：http://goinmax.com:3001 → 转发到 43.103.2.62:8545
-- Docker Compose：`~/meritium-explorer/docker-compose.yml`
+**部署在 47.82.156.191（2026-05-07 从 goinmax.com 迁移过来,后者已清理）:**
+- Otterscan 前端：http://47.82.156.191:3000
+- Nginx RPC 代理（CORS）：http://47.82.156.191:3001 → 转发到 43.103.2.62:8545
+- Docker Compose：`/root/meritium-explorer/docker-compose.yml`(在 47)
 
 #### #7 节点安装脚本 ✅
 

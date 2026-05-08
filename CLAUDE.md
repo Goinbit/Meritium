@@ -122,7 +122,7 @@ ssh root@47.82.156.191 'systemctl status meritium-rpc.service'
 
 ---
 
-## 47 热备升级 — Hot Standby Validator (2026-05-07,Stage 1-3 已落地,Stage 4 待 04:05am UTC)
+## 47 热备升级 — Hot Standby Validator (2026-05-07 Stage 1-3 + 2026-05-08 Stage 4 全部完成 ✅)
 
 ### 一句话现状
 
@@ -178,18 +178,31 @@ ssh root@47.82.156.191 'systemctl status meritium-rpc.service'
 └── sign-name-record                   # 2.2MB,从 43 拷过来
 ```
 
-### Stage 4 (待执行) — B1 一致性 ledger sync
+### Stage 4 (2026-05-08 04:05 UTC 完成 ✅) — B1 一致性 ledger sync
 
-**Why 必要**: monad C++ 启动时遍历 ledger headers 反向验证。stale/partial ledger 会触发 abort。43 持续写,普通 rsync 永远不一致。**唯一窗口是 43 cron 04:05am UTC restart 期间的 ~12s graceful stop**。
+**实测时间表(完美命中 cron 窗口):**
 
-**协议(下次 04:05am UTC)**:
-1. 用户授权: 临时把 47 ed25519 pubkey 加到 43 `authorized_keys`(已多次执行的安全模式)
-2. 在 47 跑 `EXECUTE=1 /root/B1-ledger-sync.sh`
-3. 脚本每秒 poll 43 RPC,outage 触发 → 立即 rsync ~5.6GB ledger
-4. 43 自恢复后,验证 47 ledger 完整 + 重 dry-run promote 脚本
-5. 撤销临时 SSH key
+```
+03:59:06  attempt 1 launcher 启动 sleep 50min
+03:57:32  attempt 1 醒来 → 03:57 < 04:00 → script abort exit 3 (sleep 算错了)
+03:59:06  attempt 2 launcher 启动 sleep 90s
+04:00:34  attempt 2 醒来 → 04:00 ≥ 04:00 → script 进 polling 阶段
+04:05:02  43 cron 触发 systemctl restart → script 检测 RPC outage
+04:05:02  rsync 启动 (server-to-server)
+04:07:01  rsync 完成 (1m59s = 50MB/s)
+04:07:12  attempt 2 finished
+```
 
-**触发时间**: 北京时间次日 12:05 PM(UTC 04:05)
+**结果(链上观测):**
+- ledger 6.2GB / 1,376,391 headers(从 5.6GB / 1.23M 增长 = 含 cron stop 时刻 finalized 的最新 headers)
+- C++ 启动测试 0 错误(老版本因 missing header abort,**完全消失**)
+- promote 脚本 dry-run pre-flight 全过 + 正确 split-brain 拒绝(43 RPC 仍在线)
+- 临时 SSH key 已撤销,验证 47→43 `Permission denied`
+
+**关键工程教训:**
+- B1 脚本时间窗口 hard-coded `[04:00, 04:10] UTC`,sleep 算错 3 分钟会 abort exit 3 → 必须等 wake time ≥ 04:00 UTC
+- attempt 1 sleep 3000s + 启动 03:07:32 → 03:57:32 wake → 漏窗口
+- attempt 2 修正:sleep 90s + 启动 03:59:06 → 04:00:36 wake → 正中窗口
 
 ### 触发 failover 的步骤(仅当 43 真死)
 
@@ -220,11 +233,17 @@ EXECUTE=1 /root/promote-to-validator.sh --switch-systemd
 - `meritium-validator.service`: 已 daemon-reload,`disabled + inactive`(预期状态)
 - `meritium-rpc.service`: `active + enabled`(只读镜像不变)
 
-### 还没验证(等 Stage 4)
+### 已验证 (Stage 4 完成后)
 
-- monad C++ 能否用同步过来的 ledger 启动(需 B1 sync 后才能测)
-- failover 后链能否真正推进新块(需 EXECUTE 真跑才知道)
-- triedb.prev 备份/回退是否好使(需失败场景重现)
+- ✅ B1 ledger sync 走 cron 04:05 UTC 窗口成功 (1m59s rsync, 6.2GB/1.37M headers)
+- ✅ monad C++ 启动 0 错误 (5s 测试运行,无 missing-header abort)
+- ✅ promote-to-validator.sh dry-run 通过 + 正确 split-brain 拒绝
+- ✅ 临时 SSH key 已撤销 (`Permission denied` 验证)
+
+### 还没验证 (要等真 failover 触发)
+
+- failover 后链能否真正推进新块 (需 43 真死 + EXECUTE 真跑才知道)
+- triedb.prev 备份/回退是否好使 (需失败场景重现)
 
 ---
 

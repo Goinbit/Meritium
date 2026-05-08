@@ -460,10 +460,12 @@ ssh root@43.103.2.62 '/root/meritium-restart.sh status'
    - PR URL: https://github.com/Goinbit/Meritium/pull/new/claude/friendly-hypatia-825e8a
    - 安全 sanitize: Grafana 密码已替换为占位符;47 root 密码在全局 gitignored 的 `.claude/settings.local.json` 未泄露
    - **TODO**: rotate Grafana admin 密码(老 commit 历史含泄露字面值)
-2. **C5 — 招募 5-10 个种子验证者** — `fundraising/02-seed-validator-recruitment.md` 已就绪，需要发出去
-3. **B1 — M5 写路径 + 0x0101 precompile 实测** — Agent 状态分区在 C++ 端实际生效
-4. **C4 — ValidatorRegistry.sol + epoch 末 snapshot** — 替代 `epoch_length=1_000_000` workaround
-5. **M-02 — VRF placeholder → schnorrkel** — 主网前必做
+2. **C5 — 招募 5-10 个种子验证者** — `fundraising/02-seed-validator-recruitment.md` + `06-execution-tracker.md` 已就绪。**待发出**(占位符 `[姓名]`/`[电话]` 应急联系人需要你填),招募信内引用 https://github.com/Goinbit/monad 给技术朋友 review
+3. **B1 — M5 写路径 + 0x0101 precompile 实测** — Agent 状态分区在 C++ 端实际生效(16h 工时,未推)
+4. ✅ **B5 — 排放减半 oracle** — 源码完成 (commit `580d94d`, 2026-05-08),binary 部署延后到 mainnet build 周期
+5. ✅ **M-02 — VRF placeholder → schnorrkel** — 实施完成 (commit `140e297`, 2026-05-08),9/9 vrf tests 通过 schnorrkel 后端,等外部审计
+6. ✅ **C4 — ValidatorRegistry Phase 1+3 代码栈** — 设计 + 接口 + 合约 (~280行) + 30 forge 测试 + Rust oracle (~600行) + 集成测试,等 Phase 4 测试网切换(2026-05-08)
+7. **审计准备** — `deploy/SECURITY-AUDIT-SCOPE.md` 完整 scope + 7 家候选公司 + 阶段预算 ~$560k (2026-05-08 完成,2026-09 启动 RFP)
 
 ---
 
@@ -610,7 +612,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 1 | 多验证者支持 | ✅ | 3 个独立密钥验证者,BFT quorum 共识出块(链上块高 370k+ 可验证) |
 | 2 | PoAW 真实评分引擎 | 🚧 | `PoawAgentRewardOracle` 代码存在,但 `node_bundle.rs` 原只给创始人单钱包。**Phase A (A3/A4/A5) 已改为 5 Agent + 1% 协议费的 StaticAgentRewardOracle**。真 PoAW 4D 公式接入待 B1 完成后通过 M5 写路径激活 |
 | 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**(Rust + C++);测试网仍 20260401 |
-| 4 | epoch 边界验证者注册 | 🚧 (设计 ✅) | `epoch_length=1_000_000` 是**永久 workaround**,不是临时方案。**C4 设计稿 (2026-05-08) 完成** — 见 `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` (11 章节,含 Solidity 接口 + Rust 集成路径 + 5 阶段 9-13 天迁移计划) + `contracts/src/IValidatorRegistry.sol` 接口 stub。架构:链上 ValidatorRegistry.sol(register/exit/snapshot/slash)+ Rust epoch_manager fallback 而非 panic。**实施待 C5 招募完成 + libtriedb_driver.a 修复**。见 `deploy/MAINNET_BLOCKERS.md` M-06 |
+| 4 | epoch 边界验证者注册 | 🚧 (Phase 1+3 ✅,Phase 4 待 deploy) | C4 完整代码栈 (2026-05-08): **设计稿** `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` (11 章节) + **接口** `contracts/src/IValidatorRegistry.sol` + **主合约** `contracts/src/ValidatorRegistry.sol` (~280 行) + **30 个 forge 测试** `contracts/test/ValidatorRegistry.t.sol` (~448 行) + **部署脚本** `contracts/script/{Deploy,Bootstrap}Validators.s.sol` + **Rust oracle** `chain/meritium-node/src/validator_registry.rs` (~600 行,storage 布局 + EVM mapping/array decoder + Mock + 4 集成测试) + **E patch (待 Phase 4 应用)** `deploy/E-EPOCH-LENGTH-PATCH.md` (1_000_000 → 50_000 仅 C4 Phase 3 部署后才安全)。**剩余:Phase 4 测试网切换 + binary rebuild + epoch_length 应用**(~3-4 天)。 |
 | 5 | 区块浏览器 | ✅ | Otterscan @ http://47.82.156.191:3000 + RPC 代理 @ 47.82.156.191:3001(2026-05-07 从 goinmax 迁移过来) |
 | 6 | 安全审计 | ❌ | 需第三方审计公司(合约 + 系统交易路径)。内部已完成 5 Agent 多角色审计(Phase A 修复 10 CRITICAL + 20 HIGH) |
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |

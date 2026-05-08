@@ -693,6 +693,97 @@ impl AgentAuditOracle for VrfAgentAuditScheduler {
 }
 
 // ----------------------------------------------------------------------------
+// B1: Agent registration oracle (M5 write path → 0x1004)
+// ----------------------------------------------------------------------------
+
+/// One Agent registry mutation, emitted by the proposer as a single
+/// `0x1004 AgentRegistrationCall` system transaction. The chain-side
+/// (C++) `AgentStateTable::register_agent` consumes this and persists it
+/// into the AGENT_NIBBLE MPT subtree at block commit.
+///
+/// Calldata layout (132 bytes, ABI-encoded):
+/// ```text
+///   bytes 0-3:    selector
+///   bytes 4-35:   agent_id   (bytes32)
+///   bytes 36-67:  wallet     (address, last 20 bytes)
+///   bytes 68-99:  tier       (uint8 in last byte)
+///   bytes 100-131: reputation (uint16 in last 2 bytes)
+/// ```
+///
+/// `tier=0` is the sentinel for "Unregistered" — emit it to remove an
+/// agent from the table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRegistrationEntry {
+    pub agent_id: B256,
+    pub wallet: Address,
+    pub tier: u8,
+    pub reputation: u16,
+}
+
+/// Returns the deterministic list of agent-registration mutations to
+/// emit for a proposed block. Every validator must derive the same
+/// list from the same public inputs (AgentRegistry.sol storage at
+/// parent block height).
+///
+/// The live implementation reads `AgentRegistry.sol` storage via a
+/// `StorageReader` and computes the delta vs. the previous block's
+/// AGENT_NIBBLE root. See [`deploy/B1-M5-IMPLEMENTATION.md`] §5.4.
+pub trait AgentRegistrationOracle: Send + Sync {
+    fn registrations_for_block(
+        &self,
+        seq_num: SeqNum,
+        epoch: Epoch,
+        block_author: Address,
+    ) -> Vec<AgentRegistrationEntry>;
+}
+
+/// No-op registration oracle — emits nothing. Default for chains that
+/// have not yet deployed AgentRegistry.sol or have explicitly disabled
+/// the M5 write path via `[meritium] registrations_enabled = false`.
+#[derive(Debug, Clone, Default)]
+pub struct NoopAgentRegistrationOracle;
+
+impl AgentRegistrationOracle for NoopAgentRegistrationOracle {
+    fn registrations_for_block(
+        &self,
+        _seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRegistrationEntry> {
+        Vec::new()
+    }
+}
+
+/// Static registration oracle — returns a fixed list regardless of
+/// block context. Used in genesis bootstrap (seed validators registered
+/// at block 1) and unit tests.
+#[derive(Debug, Clone, Default)]
+pub struct StaticAgentRegistrationOracle {
+    entries: Vec<AgentRegistrationEntry>,
+}
+
+impl StaticAgentRegistrationOracle {
+    pub fn new(entries: Vec<AgentRegistrationEntry>) -> Self {
+        Self { entries }
+    }
+
+    pub fn entries(&self) -> &[AgentRegistrationEntry] {
+        &self.entries
+    }
+}
+
+impl AgentRegistrationOracle for StaticAgentRegistrationOracle {
+    fn registrations_for_block(
+        &self,
+        _seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRegistrationEntry> {
+        self.entries.clone()
+    }
+}
+
+// ----------------------------------------------------------------------------
 // Tests
 // ----------------------------------------------------------------------------
 
@@ -1359,5 +1450,61 @@ mod tests {
         let out_a = oracle_a.rewards_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         let out_b = oracle_b.rewards_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         assert_eq!(out_a, out_b);
+    }
+
+    // ------------------------------------------------------------------------
+    // B1: AgentRegistrationOracle tests
+    // ------------------------------------------------------------------------
+
+    fn sample_registration_entry(seed: u8) -> AgentRegistrationEntry {
+        AgentRegistrationEntry {
+            agent_id: B256::repeat_byte(seed),
+            wallet: Address::repeat_byte(seed),
+            tier: (seed % 4) + 1,
+            reputation: 100 + u16::from(seed),
+        }
+    }
+
+    #[test]
+    fn noop_registration_oracle_returns_empty() {
+        let oracle = NoopAgentRegistrationOracle;
+        let result = oracle.registrations_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn static_registration_oracle_returns_provided_entries() {
+        let entries = vec![sample_registration_entry(1), sample_registration_entry(2)];
+        let oracle = StaticAgentRegistrationOracle::new(entries.clone());
+        let result = oracle.registrations_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        assert_eq!(result, entries);
+    }
+
+    #[test]
+    fn static_registration_oracle_block_context_independent() {
+        // Static oracle ignores block context — same entries every time.
+        let entries = vec![sample_registration_entry(7)];
+        let oracle = StaticAgentRegistrationOracle::new(entries.clone());
+
+        let r1 = oracle.registrations_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        let r2 = oracle.registrations_for_block(SeqNum(999), Epoch(42), Address::repeat_byte(0xff));
+        assert_eq!(r1, r2);
+        assert_eq!(r1, entries);
+    }
+
+    #[test]
+    fn registration_entry_tier_zero_means_unregister() {
+        // tier=0 sentinel: emit this to remove an agent from AgentStateTable.
+        let entry = AgentRegistrationEntry {
+            agent_id: B256::repeat_byte(0xab),
+            wallet: Address::repeat_byte(0xcd),
+            tier: 0,
+            reputation: 0,
+        };
+        let oracle = StaticAgentRegistrationOracle::new(vec![entry.clone()]);
+        let result = oracle.registrations_for_block(SeqNum(0), Epoch(0), Address::ZERO);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].tier, 0);
+        assert_eq!(result[0].agent_id, entry.agent_id);
     }
 }

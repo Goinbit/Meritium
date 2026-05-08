@@ -597,7 +597,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |
 | 8 | 合约交互测试 | 🚧 | Agent 注册/授权/多签单独跑通,但 M5 写路径断链 → `0x0101` 预编译返回全 0 → AgentDAO 二次方投票实际权重=0。B1 修复(~16h) |
 | 9 | 1% 协议费真实生效 | ✅ | Phase A3 后,每块 5×0.594 MTC 给 Agent + 0.03 MTC 给 ProtocolFund(`0x3Ca55...`),3 MTC/block 不变量守恒 |
-| 10 | VRF 审计抽样 | 🚧 (调研 ✅) | A7 修复 verify/generate 一致性,合法证明可验证。但仍是 placeholder 密码学(vrf.rs 内 2 处显式承认 "not standard Schnorr"),主网前必须换 `schnorrkel`(M-02)。**M-02 调研完成 (2026-05-08)** — 见 `deploy/M02-VRF-SCHNORRKEL-DESIGN.md`(10 章节,API 映射 + 5 步实施 + 6-9 天预算 + 8 项验收)。schnorrkel v0.11 (Polkadot/Substrate 在用,RFC 9381 标准,Ristretto25519)替换 hand-rolled。byte layout 巧合一致(128 bytes),且当前 testnet `audits_enabled=false` → 迁移成本零。 |
+| 10 | VRF 审计抽样 | ✅ (实施 ✅,等外部审计) | **M-02 (2026-05-08) 实施完成**:`chain/poaw-engine/src/vrf.rs` 用 schnorrkel v0.11 (Polkadot/Substrate 在用,RFC 9381 over Ristretto25519) 完全替代 hand-rolled placeholder。`VRFEngine::generate` 调 `keypair.vrf_sign(transcript)`,`VRFEngine::verify` 调 `pk.vrf_verify(...)`。原 4-field 128-byte VRFProof 字段保留(gamma=VRFPreOut bytes / c+s=schnorrkel 64-byte proof 拆 32+32 / output=domain-separated `make_bytes("out")`)。**9/9 cargo test pass**(round-trip + determinism + sampling 全部 schnorrkel 后端验证)。dead helpers (compute_gamma / generate_schnorr_proof / hash_output) 已移除。设计稿见 `deploy/M02-VRF-SCHNORRKEL-DESIGN.md`。**剩余:外部安全审计**(进 #6 范围)。 |
 | 11 | 排放减半 | 🚧 (源码 ✅,binary 部署延后) | A8 修复 `calculate_epoch_limit` 应用 halving_count;**B5 (2026-05-08) 源码层面接入 proposer 排放路径** —— 新 `HalvingAwareRewardOracle` 在 `rewards_for_block(seq_num)` 时按 `EmissionSchedule::halve_reward_at_block` 减半,deterministic 依赖 seq_num + 全网 HALVING_INTERVAL 常量(2,000,000 块)。5 unit + 2 doctest 测试通过,commit `580d94d`。**Binary 部署被预先存在的构建基础设施问题阻塞**:`monad-triedb` crate link 时找不到 `libtriedb_driver.a` 静态库(只有 `.so` 共享库在 `/usr/local/lib/`,需要先重建 monad C++ cmake 产物)。**当前 testnet cron-daily-restart 把 seq_num 重置为 0,实际不触发减半**;mainnet 启动前必须做完整重构建,届时 B5 会自动随 binary 上线。第一次减半 ≈ 主网 23 天后。 |
 | 12 | 独立 staking_config | ✅ | A9 拆分 `MERITIUM_STAKING_CONFIG`,禁用 Monad 25 MON/epoch 幽灵发放 |
 | 13 | ProtocolFund 并发/取消 | ✅ | A10 加 `pendingAmount` 防并发提案超余额 + `cancelled` 独立标志 |
@@ -605,7 +605,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 15 | Oracle tx shape + value 上限 | ✅ | A2+A6 加 `MAX_REWARD_PER_BLOCK=100 MTC` + calldata ≥36 bytes + 非零 value 校验 |
 | 16 | 部署脚本私钥泄露 | ✅ | A11 改用 `FOUNDRY_PRIVATE_KEY` env var,不经 argv |
 
-**总体评估**: 真正链上可观测的完成度约 **60%**(9/16 ✅;B5 源码完成但 binary 部署延后到主网构建周期)。
+**总体评估**: 真正链上可观测的完成度约 **63%**(10/16 ✅;B5 源码完成 + M-02 schnorrkel 完整实施;B5 binary 部署延后到主网构建周期,M-02 等外部审计)。
 **所有主网上线阻塞项**请见 `deploy/MAINNET_BLOCKERS.md`。
 
 ### 已完成任务详细记录（2026-04-18）

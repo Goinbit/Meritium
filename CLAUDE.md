@@ -591,7 +591,7 @@ monad-rpc --ipc-path /tmp/meritium-mempool.ipc --triedb-path $NODE/triedb/ \
 | 1 | 多验证者支持 | ✅ | 3 个独立密钥验证者,BFT quorum 共识出块(链上块高 370k+ 可验证) |
 | 2 | PoAW 真实评分引擎 | 🚧 | `PoawAgentRewardOracle` 代码存在,但 `node_bundle.rs` 原只给创始人单钱包。**Phase A (A3/A4/A5) 已改为 5 Agent + 1% 协议费的 StaticAgentRewardOracle**。真 PoAW 4D 公式接入待 B1 完成后通过 M5 写路径激活 |
 | 3 | chain_id 切主网 | ✅ | 主网 chain_id = **888**(Rust + C++);测试网仍 20260401 |
-| 4 | epoch 边界验证者注册 | ❌ | `epoch_length=1_000_000` 是**永久 workaround**,不是临时方案。主网前 C4 决策落地 ValidatorRegistry.sol + epoch 末 snapshot(~2 周)。见 `deploy/MAINNET_BLOCKERS.md` M-06 |
+| 4 | epoch 边界验证者注册 | 🚧 (设计 ✅) | `epoch_length=1_000_000` 是**永久 workaround**,不是临时方案。**C4 设计稿 (2026-05-08) 完成** — 见 `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` (11 章节,含 Solidity 接口 + Rust 集成路径 + 5 阶段 9-13 天迁移计划) + `contracts/src/IValidatorRegistry.sol` 接口 stub。架构:链上 ValidatorRegistry.sol(register/exit/snapshot/slash)+ Rust epoch_manager fallback 而非 panic。**实施待 C5 招募完成 + libtriedb_driver.a 修复**。见 `deploy/MAINNET_BLOCKERS.md` M-06 |
 | 5 | 区块浏览器 | ✅ | Otterscan @ http://47.82.156.191:3000 + RPC 代理 @ 47.82.156.191:3001(2026-05-07 从 goinmax 迁移过来) |
 | 6 | 安全审计 | ❌ | 需第三方审计公司(合约 + 系统交易路径)。内部已完成 5 Agent 多角色审计(Phase A 修复 10 CRITICAL + 20 HIGH) |
 | 7 | 节点安装脚本 | ✅ | `deploy/install-meritium.sh` 一键安装依赖 + 编译指引 |

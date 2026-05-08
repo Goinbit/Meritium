@@ -46,6 +46,7 @@
 use alloy_primitives::{Address, B256, U256};
 use monad_system_calls::{
     agent_audit_contract::AgentAuditEntry,
+    agent_registration_contract::AgentRegistrationEntry,
     agent_reward_contract::AgentRewardEntry,
     agent_verification_contract::AgentVerificationEntry,
 };
@@ -698,29 +699,21 @@ impl AgentAuditOracle for VrfAgentAuditScheduler {
 // B1: Agent registration oracle (M5 write path → 0x1004)
 // ----------------------------------------------------------------------------
 
-/// One Agent registry mutation, emitted by the proposer as a single
-/// `0x1004 AgentRegistrationCall` system transaction. The chain-side
-/// (C++) `AgentStateTable::register_agent` consumes this and persists it
-/// into the AGENT_NIBBLE MPT subtree at block commit.
-///
-/// Calldata layout (132 bytes, ABI-encoded):
-/// ```text
-///   bytes 0-3:    selector
-///   bytes 4-35:   agent_id   (bytes32)
-///   bytes 36-67:  wallet     (address, last 20 bytes)
-///   bytes 68-99:  tier       (uint8 in last byte)
-///   bytes 100-131: reputation (uint16 in last 2 bytes)
-/// ```
-///
-/// `tier=0` is the sentinel for "Unregistered" — emit it to remove an
-/// agent from the table.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRegistrationEntry {
-    pub agent_id: B256,
-    pub wallet: Address,
-    pub tier: u8,
-    pub reputation: u16,
-}
+// `AgentRegistrationEntry` lives in
+// `monad_system_calls::agent_registration_contract` and is re-exported
+// at the top of this file alongside the other system-call entry types
+// (reward / audit / verification). Calldata layout for 0x1004:
+//
+// ```text
+//   bytes 0-3:    selector
+//   bytes 4-35:   agent_id   (bytes32)
+//   bytes 36-67:  wallet     (address, last 20 bytes)
+//   bytes 68-99:  tier       (uint8 in last byte)
+//   bytes 100-131: reputation (uint16 in last 2 bytes)
+// ```
+//
+// `tier=0` is the sentinel for "Unregistered" — emit it to remove an
+// agent from the table.
 
 /// Returns the deterministic list of agent-registration mutations to
 /// emit for a proposed block. Every validator must derive the same
@@ -1292,6 +1285,7 @@ mod tests {
                 std::iter::empty::<AgentRewardEntry>(),
                 std::iter::empty::<AgentAuditEntry>(),
                 verifications.into_iter(),
+                std::iter::empty::<AgentRegistrationEntry>(),
             );
 
         let verification_txs: Vec<&SystemTransaction> = txs
@@ -1355,10 +1349,12 @@ mod tests {
                 rewards,
                 audits.clone(),
                 verifications,
+                std::iter::empty::<AgentRegistrationEntry>(),
             );
 
         // Validate stream ordering: rewards first, audits second,
-        // verifications last (after any Monad staking calls).
+        // verifications third, registrations last (after any Monad
+        // staking calls).
         let kinds: Vec<&str> = txs
             .iter()
             .map(|t| match t {
@@ -1366,6 +1362,7 @@ mod tests {
                 SystemTransaction::AgentRewardTransaction(_) => "reward",
                 SystemTransaction::AgentAuditTransaction(_) => "audit",
                 SystemTransaction::AgentVerificationTransaction(_) => "verify",
+                SystemTransaction::AgentRegistrationTransaction(_) => "register",
             })
             .collect();
 

@@ -59,9 +59,11 @@ use meritium_poaw_engine::{
 
 pub mod agent_registration_oracle;
 pub mod node_bundle;
+pub mod triedb_storage;
 pub mod validator_registry;
 pub use agent_registration_oracle::ContractAgentRegistrationOracle;
 pub use node_bundle::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle};
+pub use triedb_storage::TriedbStorageReader;
 
 // ----------------------------------------------------------------------------
 // Oracle trait

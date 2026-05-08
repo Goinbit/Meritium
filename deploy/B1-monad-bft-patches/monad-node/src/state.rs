@@ -23,7 +23,7 @@ use std::{
 
 use agent::AgentBuilder;
 use clap::{error::ErrorKind, FromArgMatches};
-use meritium_node::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle};
+use meritium_node::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle, TriedbStorageReader};
 use monad_bls::BlsKeyPair;
 use monad_chain_config::MonadChainConfig;
 use monad_consensus_types::validator_data::ValidatorsConfigFile;
@@ -177,26 +177,50 @@ impl NodeState {
                     rewards = cfg.rewards_enabled,
                     audits = cfg.audits_enabled,
                     verifications = cfg.verifications_enabled,
+                    registrations = cfg.registrations_enabled,
                     threshold = format!("{}-of-{}", cfg.threshold_m, cfg.threshold_n),
                     "meritium oracles configured"
                 );
-                // B1: registrations_enabled / agent_registry_address /
-                // storage_reader pass through. Until MeritiumConfig
-                // exposes them, default to None so the bundle uses
-                // NoopAgentRegistrationOracle. When the testnet deploy
-                // path adds these fields, swap in cfg.* references and
-                // wire a TriedbStorageReader from the existing triedb
-                // handle.
+                // B1: open a dedicated TriedbStorageReader against the
+                // node's own --triedb-path so the registration oracle can
+                // read AgentRegistry.sol storage synchronously from the
+                // proposer hot path. If registrations are disabled or
+                // the handle fails to open (e.g. genesis init not yet
+                // run), pass None and fall back to Noop oracle.
+                let storage_reader = if cfg.registrations_enabled {
+                    let reader = TriedbStorageReader::open(&triedb_path);
+                    if reader.is_none() {
+                        info!(
+                            triedb_path = %triedb_path.display(),
+                            "TriedbStorageReader: open failed; \
+                             AgentRegistrationOracle will fall back to Noop"
+                        );
+                    } else {
+                        info!(
+                            triedb_path = %triedb_path.display(),
+                            "TriedbStorageReader opened for \
+                             ContractAgentRegistrationOracle"
+                        );
+                    }
+                    reader.map(|r| {
+                        std::sync::Arc::new(r)
+                            as std::sync::Arc<
+                                dyn meritium_node::validator_registry::StorageReader,
+                            >
+                    })
+                } else {
+                    None
+                };
                 build_oracle_bundle(MeritiumBundleInputs {
                     rewards_enabled: cfg.rewards_enabled,
                     audits_enabled: cfg.audits_enabled,
                     verifications_enabled: cfg.verifications_enabled,
-                    registrations_enabled: false,
+                    registrations_enabled: cfg.registrations_enabled,
                     vrf_seed: cfg.vrf_seed.as_deref(),
                     threshold_m: cfg.threshold_m,
                     threshold_n: cfg.threshold_n,
-                    agent_registry_address: None,
-                    storage_reader: None,
+                    agent_registry_address: cfg.agent_registry_address.as_deref(),
+                    storage_reader,
                 })
             }
         };

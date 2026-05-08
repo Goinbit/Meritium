@@ -15,7 +15,8 @@ copy.
 | `monad-fork/monad-bft/monad-system-calls/src/lib.rs` (modified) | `monad-system-calls/src/lib.rs` | 5.2 |
 | `monad-fork/monad-bft/monad-system-calls/src/validator.rs` (modified) | `monad-system-calls/src/validator.rs` | 5.5 |
 | `monad-fork/monad-bft/monad-eth-txpool/src/pool/mod.rs` (modified) | `monad-eth-txpool/src/pool/mod.rs` | 5.5 |
-| `monad-fork/monad-bft/monad-node/src/state.rs` (modified) | `monad-node/src/state.rs` | 5.5 |
+| `monad-fork/monad-bft/monad-node/src/state.rs` (modified) | `monad-node/src/state.rs` | 5.5 + 5.4-v2 |
+| `monad-fork/monad-bft/monad-node-config/src/meritium.rs` (modified) | `monad-node-config/src/meritium.rs` | 5.4-v2 |
 
 ## What each change does
 
@@ -77,13 +78,28 @@ self.meritium_oracles
 Comments updated from "9-arg" → "10-arg" / "3 oracle streams" → "4
 oracle streams" / mention 0x1004.
 
-### `monad-node/src/state.rs` (~6 lines diff)
+### `monad-node/src/state.rs` (~30 lines diff after v2)
 
-`MeritiumBundleInputs` constructor now passes `registrations_enabled =
-false`, `agent_registry_address = None`, `storage_reader = None` —
-the v1 default before `MeritiumConfig` exposes these fields. With
-defaults, the bundle uses `NoopAgentRegistrationOracle` and the
-0x1004 stream stays empty (byte-identical to upstream Monad).
+After Phase 5.4-v2, the `MeritiumBundleInputs` constructor:
+* Reads `cfg.registrations_enabled`, `cfg.agent_registry_address`
+  from `MeritiumConfig` (now first-class fields).
+* If `registrations_enabled = true`, opens a dedicated
+  `TriedbStorageReader` against the validator's `--triedb-path` and
+  passes it as `storage_reader`. If the open fails (e.g. fresh
+  install with no triedb yet), logs a fallback notice and the bundle
+  resolves to `NoopAgentRegistrationOracle`.
+* Logs the `registrations` flag alongside rewards/audits/verifications
+  in the existing `meritium oracles configured` info line.
+
+### `monad-node-config/src/meritium.rs` (~15 lines diff after v2)
+
+`MeritiumConfig` adds:
+* `registrations_enabled: bool` — gates the AgentRegistry → 0x1004
+  oracle path.
+* `agent_registry_address: Option<String>` — 20-byte hex (with or
+  without `0x`); validated by `MeritiumConfig::validate()` for length
+  + hex chars when `registrations_enabled = true`. Empty when
+  `registrations_enabled = false`.
 
 ## Apply order on a fresh checkout
 

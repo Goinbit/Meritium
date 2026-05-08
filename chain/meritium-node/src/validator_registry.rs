@@ -359,7 +359,7 @@ const _UNUSED_REFS: [u64; 2] = [SLOT_SECP_TO_OPERATOR, SLOT_TOTAL_SLASHED];
 ///
 /// Solidity formula: `keccak256(abi.encode(key, slot))` where both are padded
 /// to 32 bytes.
-fn mapping_slot(slot: u64, key: B256) -> B256 {
+pub(crate) fn mapping_slot(slot: u64, key: B256) -> B256 {
     let mut buf = [0u8; 64];
     buf[..32].copy_from_slice(&key.0);
     buf[32..].copy_from_slice(&{
@@ -371,7 +371,7 @@ fn mapping_slot(slot: u64, key: B256) -> B256 {
 }
 
 /// Compute starting slot for dynamic array data at `slot` (length is at slot itself).
-fn keccak256_u256(slot: u64) -> U256 {
+pub(crate) fn keccak256_u256(slot: u64) -> U256 {
     let mut buf = [0u8; 32];
     buf[24..].copy_from_slice(&slot.to_be_bytes());
     U256::from_be_bytes(keccak256(&buf))

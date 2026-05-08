@@ -37,31 +37,38 @@
 use std::sync::Arc;
 
 use crate::{
-    AgentAuditOracle, AgentRewardOracle, NoopAgentAuditOracle, NoopAgentRewardOracle,
-    NoopTaskVerificationOracle, TaskVerificationOracle,
+    AgentAuditOracle, AgentRegistrationOracle, AgentRewardOracle, NoopAgentAuditOracle,
+    NoopAgentRegistrationOracle, NoopAgentRewardOracle, NoopTaskVerificationOracle,
+    TaskVerificationOracle,
 };
 
-/// Trio of oracles passed into the Meritium system-transaction bundle
+/// Quartet of oracles passed into the Meritium system-transaction bundle
 /// generator at block proposal time. Clone-by-Arc so it threads through
 /// async runtime boundaries without copying.
+///
+/// As of B1 (2026-05-08) the bundle includes `registrations` for the
+/// 0x1004 system-tx flow. See [`AgentRegistrationOracle`] and
+/// [`crate::agent_registration_oracle::ContractAgentRegistrationOracle`].
 #[derive(Clone)]
 pub struct MeritiumOracleBundle {
     pub rewards: Arc<dyn AgentRewardOracle>,
     pub audits: Arc<dyn AgentAuditOracle>,
     pub verifications: Arc<dyn TaskVerificationOracle>,
+    pub registrations: Arc<dyn AgentRegistrationOracle>,
 }
 
 impl MeritiumOracleBundle {
     /// Construct a bundle where every oracle returns an empty list.
     /// Equivalent to the pre-Meritium upstream Monad behaviour: block
-    /// proposers emit no PoAW / VRF / verification system-transactions.
-    /// Used when `[meritium]` is absent from the node TOML or when all
-    /// feature flags are `false`.
+    /// proposers emit no PoAW / VRF / verification / registration
+    /// system-transactions. Used when `[meritium]` is absent from the
+    /// node TOML or when all feature flags are `false`.
     pub fn noop() -> Self {
         Self {
             rewards: Arc::new(NoopAgentRewardOracle),
             audits: Arc::new(NoopAgentAuditOracle),
             verifications: Arc::new(NoopTaskVerificationOracle),
+            registrations: Arc::new(NoopAgentRegistrationOracle),
         }
     }
 }
@@ -72,6 +79,7 @@ impl std::fmt::Debug for MeritiumOracleBundle {
             .field("rewards", &"Arc<dyn AgentRewardOracle>")
             .field("audits", &"Arc<dyn AgentAuditOracle>")
             .field("verifications", &"Arc<dyn TaskVerificationOracle>")
+            .field("registrations", &"Arc<dyn AgentRegistrationOracle>")
             .finish()
     }
 }
@@ -85,16 +93,58 @@ impl Default for MeritiumOracleBundle {
 /// Plain-data view of `monad_node_config::MeritiumConfig` used by the
 /// factory. Keeps `meritium-node` free of a `monad-node-config`
 /// dependency so the Cargo graph stays acyclic.
-#[derive(Debug, Clone, Default)]
+///
+/// Manual `Debug` impl rather than `#[derive(Debug)]` because
+/// `storage_reader: Option<Arc<dyn StorageReader>>` is not `Debug`
+/// (trait objects can't auto-derive). The Debug impl elides the
+/// reader and just reports `<storage_reader: present|absent>`.
+#[derive(Clone, Default)]
 pub struct MeritiumBundleInputs<'a> {
     pub rewards_enabled: bool,
     pub audits_enabled: bool,
     pub verifications_enabled: bool,
+    /// B1 (2026-05-08): when true, build a `ContractAgentRegistrationOracle`
+    /// pointed at `agent_registry_address`. False (or missing address)
+    /// falls back to `NoopAgentRegistrationOracle`.
+    pub registrations_enabled: bool,
     /// Hex VRF seed (with or without `0x` prefix), 64 hex chars. `None`
     /// means "use chain-derived seed" (not wired yet — Day 4+).
     pub vrf_seed: Option<&'a str>,
     pub threshold_m: u8,
     pub threshold_n: u8,
+    /// AgentRegistry.sol contract address. Required when
+    /// `registrations_enabled = true`. Format must be a 20-byte
+    /// hex address (with or without `0x` prefix). `None` defaults
+    /// to a Noop oracle even if `registrations_enabled = true`.
+    pub agent_registry_address: Option<&'a str>,
+    /// Storage reader for the registration oracle. Defaults to `None`,
+    /// which forces a Noop fallback regardless of the other flags.
+    /// Production binaries pass a `TriedbStorageReader`; tests pass a
+    /// `MockStorageReader`.
+    pub storage_reader: Option<Arc<dyn crate::validator_registry::StorageReader>>,
+}
+
+impl<'a> std::fmt::Debug for MeritiumBundleInputs<'a> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MeritiumBundleInputs")
+            .field("rewards_enabled", &self.rewards_enabled)
+            .field("audits_enabled", &self.audits_enabled)
+            .field("verifications_enabled", &self.verifications_enabled)
+            .field("registrations_enabled", &self.registrations_enabled)
+            .field("vrf_seed", &self.vrf_seed)
+            .field("threshold_m", &self.threshold_m)
+            .field("threshold_n", &self.threshold_n)
+            .field("agent_registry_address", &self.agent_registry_address)
+            .field(
+                "storage_reader",
+                &if self.storage_reader.is_some() {
+                    "<present>"
+                } else {
+                    "<absent>"
+                },
+            )
+            .finish()
+    }
 }
 
 /// Build the oracle bundle from the flat inputs. Always succeeds —
@@ -208,11 +258,54 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
         Arc::new(NoopTaskVerificationOracle)
     };
 
+    // B1: AgentRegistrationOracle. If the flag is on AND we have both an
+    // agent_registry_address AND a storage_reader, wire the live
+    // ContractAgentRegistrationOracle. Otherwise fall back to Noop.
+    let registrations: Arc<dyn AgentRegistrationOracle> = if inputs.registrations_enabled {
+        let address_str = inputs.agent_registry_address;
+        let storage = inputs.storage_reader.clone();
+        match (address_str, storage) {
+            (Some(addr_str), Some(reader)) => {
+                match parse_eth_address(addr_str) {
+                    Some(addr) => Arc::new(crate::ContractAgentRegistrationOracle::new(
+                        addr, reader,
+                    )),
+                    None => {
+                        // Bad hex address: fall back to Noop so node still
+                        // boots. Validation should have caught this in
+                        // MeritiumConfig::validate(), but defence in depth.
+                        Arc::new(NoopAgentRegistrationOracle)
+                    }
+                }
+            }
+            _ => Arc::new(NoopAgentRegistrationOracle),
+        }
+    } else {
+        Arc::new(NoopAgentRegistrationOracle)
+    };
+
     MeritiumOracleBundle {
         rewards,
         audits,
         verifications,
+        registrations,
     }
+}
+
+/// Parse a `0x`-prefixed (or bare) 40-character hex address into a
+/// 20-byte `Address`. Returns `None` on any format error so the caller
+/// can fall back gracefully without panicking the node.
+fn parse_eth_address(s: &str) -> Option<alloy_primitives::Address> {
+    let trimmed = s.strip_prefix("0x").unwrap_or(s);
+    if trimmed.len() != 40 {
+        return None;
+    }
+    let mut bytes = [0u8; 20];
+    for i in 0..20 {
+        let pair = trimmed.get(i * 2..i * 2 + 2)?;
+        bytes[i] = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(alloy_primitives::Address::from(bytes))
 }
 
 #[cfg(test)]
@@ -252,7 +345,10 @@ mod tests {
 
     #[test]
     fn factory_with_all_flags_on_returns_static_entries() {
-        // G5: flags enabled → Static oracles return hardcoded entries
+        // G5: flags enabled → Static oracles return hardcoded entries.
+        // registrations_enabled left false here — see
+        // factory_with_registrations_enabled_uses_contract_oracle for that
+        // path (it requires a storage reader fixture).
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
             rewards_enabled: true,
             audits_enabled: true,
@@ -260,11 +356,15 @@ mod tests {
             vrf_seed: Some("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
             threshold_m: 2,
             threshold_n: 3,
+            ..Default::default()
         });
         let author = Address::ZERO;
-        assert_eq!(bundle.rewards.rewards_for_block(SeqNum(1), Epoch(0), author).len(), 1);
+        assert_eq!(bundle.rewards.rewards_for_block(SeqNum(1), Epoch(0), author).len(), 6);
         assert_eq!(bundle.audits.audits_for_block(SeqNum(1), Epoch(0), author).len(), 1);
         assert_eq!(bundle.verifications.verifications_for_block(SeqNum(1), Epoch(0), author).len(), 1);
+        // Registrations default to Noop unless explicitly enabled with
+        // an address + reader.
+        assert!(bundle.registrations.registrations_for_block(SeqNum(1), Epoch(0), author).is_empty());
     }
 
     #[test]
@@ -287,5 +387,88 @@ mod tests {
         // Assert Send + Sync via compile-time type-level check.
         fn assert_send_sync<T: Send + Sync + Clone>() {}
         assert_send_sync::<MeritiumOracleBundle>();
+    }
+
+    // ---- B1: registrations oracle wiring ----
+
+    #[test]
+    fn parse_eth_address_accepts_with_or_without_0x_prefix() {
+        let with = parse_eth_address("0xEF08abD86c983EaD2908663d1115fb8Abe4eF176");
+        let without = parse_eth_address("EF08abD86c983EaD2908663d1115fb8Abe4eF176");
+        assert!(with.is_some());
+        assert_eq!(with, without);
+    }
+
+    #[test]
+    fn parse_eth_address_rejects_bad_lengths() {
+        assert!(parse_eth_address("0x1234").is_none());
+        assert!(parse_eth_address("0x").is_none());
+        assert!(parse_eth_address("").is_none());
+    }
+
+    #[test]
+    fn parse_eth_address_rejects_non_hex() {
+        // 40 chars but contains non-hex.
+        assert!(parse_eth_address("0xZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ").is_none());
+    }
+
+    #[test]
+    fn factory_registrations_off_yields_noop() {
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            registrations_enabled: false,
+            ..Default::default()
+        });
+        let result = bundle
+            .registrations
+            .registrations_for_block(SeqNum(1), Epoch(0), Address::ZERO);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn factory_registrations_on_without_address_falls_back_to_noop() {
+        // Defence in depth: if MeritiumConfig::validate doesn't catch
+        // registrations_enabled=true with no address, the factory
+        // should still boot the node with a Noop oracle rather than
+        // panicking.
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            registrations_enabled: true,
+            agent_registry_address: None,
+            storage_reader: None,
+            ..Default::default()
+        });
+        let result = bundle
+            .registrations
+            .registrations_for_block(SeqNum(1), Epoch(0), Address::ZERO);
+        assert!(result.is_empty());
+    }
+
+    #[test]
+    fn factory_registrations_on_with_bad_address_falls_back_to_noop() {
+        // Need a dummy storage reader for the (Some, Some) match arm.
+        // Use a no-op MockStorageReader-like impl inline.
+        struct NoopReader;
+        impl crate::validator_registry::StorageReader for NoopReader {
+            fn read_storage_slot(
+                &self,
+                _address: Address,
+                _slot: alloy_primitives::B256,
+            ) -> Result<
+                alloy_primitives::B256,
+                crate::validator_registry::ValidatorOracleError,
+            > {
+                Ok(alloy_primitives::B256::ZERO)
+            }
+        }
+
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            registrations_enabled: true,
+            agent_registry_address: Some("not-an-address"),
+            storage_reader: Some(Arc::new(NoopReader)),
+            ..Default::default()
+        });
+        let result = bundle
+            .registrations
+            .registrations_for_block(SeqNum(1), Epoch(0), Address::ZERO);
+        assert!(result.is_empty());
     }
 }

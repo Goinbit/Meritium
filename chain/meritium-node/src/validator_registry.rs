@@ -143,7 +143,13 @@ impl std::error::Error for ValidatorOracleError {}
 ///
 /// Production impl reads from monad-triedb (`TriedbStorageReader` below).
 /// Tests use [`MockStorageReader`].
-pub trait StorageReader: Send + Sync {
+// C4 Phase 4.1 option B: dropped `Send + Sync` from the StorageReader
+// trait so `&dyn StorageReader` can be borrowed transiently from
+// non-Send/non-Sync sources (e.g. an in-call adapter wrapping a
+// `&dyn ValsetTriedbAccess` that holds a raw FFI ptr). Existing
+// `Arc<dyn StorageReader + Send + Sync>` usages add `+ Send + Sync` explicitly to
+// retain shared-state semantics.
+pub trait StorageReader {
     /// Read 32 bytes of storage at `(address, slot)`.
     fn read_storage_slot(
         &self,
@@ -162,37 +168,53 @@ pub struct MeritiumValidatorOracle {
     registry_address: Address,
 
     /// State storage backend.
-    storage: Arc<dyn StorageReader>,
+    storage: Arc<dyn StorageReader + Send + Sync>,
 }
 
 impl MeritiumValidatorOracle {
-    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader>) -> Self {
+    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader + Send + Sync>) -> Self {
         Self {
             registry_address,
             storage,
         }
     }
 
-    /// Build the validator set active at `current_epoch`.
-    ///
-    /// `current_epoch` is supplied by the caller (BFT epoch_manager) so that
-    /// validators all agree on the same epoch number — we don't ask the
-    /// contract for "now" because contract `block.number / EPOCH_LENGTH`
-    /// could lag if Rust queries a stale state root.
-    ///
-    /// Returns entries sorted deterministically by `node_id` for BFT
-    /// repeatability across nodes.
+    /// Build the validator set active at `current_epoch`, using the
+    /// `Arc<dyn StorageReader + Send + Sync>` held in `self.storage`. Convenience
+    /// wrapper around `validator_set_at_epoch_with` for callers that
+    /// constructed the oracle with a persistent storage Arc.
     pub fn validator_set_at_epoch(
         &self,
         current_epoch: u64,
     ) -> Result<Vec<ValidatorEntry>, ValidatorOracleError> {
-        let operators = self.read_active_operators()?;
+        Self::validator_set_at_epoch_with(self.storage.as_ref(), self.registry_address, current_epoch)
+    }
+
+    /// Build the validator set active at `current_epoch`, using the
+    /// caller-provided `&dyn StorageReader`. Stateless — the oracle
+    /// itself doesn't need to be alive for this; callers that don't
+    /// have an Arc can still query.
+    ///
+    /// `current_epoch` is supplied by the caller (BFT epoch_manager)
+    /// so that validators all agree on the same epoch number — we
+    /// don't ask the contract for "now" because contract
+    /// `block.number / EPOCH_LENGTH` could lag if Rust queries a
+    /// stale state root.
+    ///
+    /// Returns entries sorted deterministically by `node_id` for BFT
+    /// repeatability across nodes.
+    pub fn validator_set_at_epoch_with(
+        storage: &dyn StorageReader,
+        registry_address: Address,
+        current_epoch: u64,
+    ) -> Result<Vec<ValidatorEntry>, ValidatorOracleError> {
+        let operators = read_active_operators(storage, registry_address)?;
 
         // Use BTreeMap to ensure stable ordering across all validators.
         let mut active: BTreeMap<[u8; 32], ValidatorEntry> = BTreeMap::new();
 
         for operator in operators {
-            let raw = self.read_validator_struct(operator)?;
+            let raw = read_validator_struct(storage, registry_address, operator)?;
             // Filter:已注册生效 + 未退出
             if raw.registered_at_epoch <= current_epoch
                 && (raw.exits_at_epoch == 0 || raw.exits_at_epoch > current_epoch)
@@ -216,116 +238,110 @@ impl MeritiumValidatorOracle {
         }
         Ok(active.into_values().collect())
     }
+}
 
-    // ------------------------------------------------------------------------
-    // Internal storage read helpers
-    // ------------------------------------------------------------------------
+// ============================================================================
+// Internal storage read helpers (free functions — take storage as
+// parameter so both `validator_set_at_epoch` (Arc-held) and
+// `validator_set_at_epoch_with` (per-call ref) can share them).
+// ============================================================================
 
-    /// Read `address[] activeOperators` (slot 2).
-    fn read_active_operators(&self) -> Result<Vec<Address>, ValidatorOracleError> {
-        let length_slot = B256::from(U256::from(SLOT_ACTIVE_OPERATORS));
-        let length_word = self
-            .storage
-            .read_storage_slot(self.registry_address, length_slot)?;
-        let length = U256::from_be_bytes(length_word.0).try_into().unwrap_or(0u64) as usize;
+/// Read `address[] activeOperators` (slot 2).
+fn read_active_operators(
+    storage: &dyn StorageReader,
+    registry_address: Address,
+) -> Result<Vec<Address>, ValidatorOracleError> {
+    let length_slot = B256::from(U256::from(SLOT_ACTIVE_OPERATORS));
+    let length_word = storage.read_storage_slot(registry_address, length_slot)?;
+    let length = U256::from_be_bytes(length_word.0).try_into().unwrap_or(0u64) as usize;
 
-        if length == 0 {
-            return Ok(Vec::new());
-        }
-
-        // Dynamic array data starts at keccak256(slot).
-        let data_base = keccak256_u256(SLOT_ACTIVE_OPERATORS);
-
-        let mut operators = Vec::with_capacity(length);
-        for i in 0..length {
-            let slot = u256_add(data_base, U256::from(i));
-            let word = self
-                .storage
-                .read_storage_slot(self.registry_address, B256::from(slot))?;
-            // Address is rightmost 20 bytes of the 32-byte word.
-            let addr = Address::from_slice(&word.0[12..32]);
-            operators.push(addr);
-        }
-        Ok(operators)
+    if length == 0 {
+        return Ok(Vec::new());
     }
 
-    /// Read the `Validator` struct at `_validators[operator]`.
-    fn read_validator_struct(
-        &self,
-        operator: Address,
-    ) -> Result<RawValidator, ValidatorOracleError> {
-        // Mapping value slot = keccak256(left_pad(key) || left_pad(mapping_slot))
-        let base = mapping_slot(SLOT_VALIDATORS, B256::from_slice(&{
-            let mut buf = [0u8; 32];
-            buf[12..].copy_from_slice(operator.as_slice());
-            buf
-        }));
+    // Dynamic array data starts at keccak256(slot).
+    let data_base = keccak256_u256(SLOT_ACTIVE_OPERATORS);
 
-        // +0: secpPubkey (bytes32)
-        let secp_pubkey = self
-            .storage
-            .read_storage_slot(self.registry_address, base)?;
-
-        // +1: blsPubkey (dynamic bytes header)
-        let bls_slot = u256_add_b256(base, 1);
-        let bls_pubkey = read_dynamic_bytes(
-            self.storage.as_ref(),
-            self.registry_address,
-            B256::from(bls_slot),
-        )?;
-        if bls_pubkey.len() != 48 {
-            return Err(ValidatorOracleError::InvalidBlsLength(bls_pubkey.len()));
-        }
-
-        // +2: nameRecordSig (dynamic bytes)
-        let sig_slot = u256_add_b256(base, 2);
-        let name_record_sig = read_dynamic_bytes(
-            self.storage.as_ref(),
-            self.registry_address,
-            B256::from(sig_slot),
-        )?;
-        if name_record_sig.len() != 64 {
-            return Err(ValidatorOracleError::InvalidSigLength(name_record_sig.len()));
-        }
-
-        // +3: packed: stake (lo 128) + registeredAtEpoch (next 64) + exitsAtEpoch (next 64)
-        let packed_slot = u256_add_b256(base, 3);
-        let packed = self
-            .storage
-            .read_storage_slot(self.registry_address, B256::from(packed_slot))?;
-        // Solidity packs from low end: bytes [0..16] = lo 128, [16..24] = next 64, [24..32] = next 64.
-        // But Solidity packed-storage layout for `uint128 a; uint64 b; uint64 c;` declared in this
-        // order goes: slot[0..16] = a, slot[16..24] = b, slot[24..32] = c (little-endian 在 slot 内逆序).
-        // Use big-endian read of the 32-byte word + extract via U256 shifts to be safe.
-        let packed_u256 = U256::from_be_bytes(packed.0);
-        let stake_mask = U256::from(u128::MAX);
-        let stake_u256 = packed_u256 & stake_mask;
-        let stake: u128 = stake_u256.try_into().unwrap_or(0);
-        let reg_u256: U256 = (packed_u256 >> 128) & U256::from(u64::MAX);
-        let registered_at_epoch: u64 = reg_u256.try_into().unwrap_or(0);
-        let exit_u256: U256 = (packed_u256 >> 192) & U256::from(u64::MAX);
-        let exits_at_epoch: u64 = exit_u256.try_into().unwrap_or(0);
-
-        // +4: operator (address) — we already know this, skip read.
-        // +5: ipPort (string)
-        let ip_slot = u256_add_b256(base, 5);
-        let ip_bytes = read_dynamic_bytes(
-            self.storage.as_ref(),
-            self.registry_address,
-            B256::from(ip_slot),
-        )?;
-        let ip_port = String::from_utf8(ip_bytes)
-            .map_err(|e| ValidatorOracleError::AbiDecode(format!("ipPort utf8: {e}")))?;
-
-        Ok(RawValidator {
-            secp_pubkey,
-            bls_pubkey,
-            stake,
-            registered_at_epoch,
-            exits_at_epoch,
-            ip_port,
-        })
+    let mut operators = Vec::with_capacity(length);
+    for i in 0..length {
+        let slot = u256_add(data_base, U256::from(i));
+        let word = storage.read_storage_slot(registry_address, B256::from(slot))?;
+        // Address is rightmost 20 bytes of the 32-byte word.
+        let addr = Address::from_slice(&word.0[12..32]);
+        operators.push(addr);
     }
+    Ok(operators)
+}
+
+/// Read the `Validator` struct at `_validators[operator]`.
+fn read_validator_struct(
+    storage: &dyn StorageReader,
+    registry_address: Address,
+    operator: Address,
+) -> Result<RawValidator, ValidatorOracleError> {
+    // Mapping value slot = keccak256(left_pad(key) || left_pad(mapping_slot))
+    let base = mapping_slot(SLOT_VALIDATORS, B256::from_slice(&{
+        let mut buf = [0u8; 32];
+        buf[12..].copy_from_slice(operator.as_slice());
+        buf
+    }));
+
+    // +0: secpPubkey (bytes32)
+    let secp_pubkey = storage.read_storage_slot(registry_address, base)?;
+
+    // +1: blsPubkey (dynamic bytes header)
+    let bls_slot = u256_add_b256(base, 1);
+    let bls_pubkey = read_dynamic_bytes(
+        storage,
+        registry_address,
+        B256::from(bls_slot),
+    )?;
+    if bls_pubkey.len() != 48 {
+        return Err(ValidatorOracleError::InvalidBlsLength(bls_pubkey.len()));
+    }
+
+    // +2: nameRecordSig (dynamic bytes)
+    let sig_slot = u256_add_b256(base, 2);
+    let name_record_sig = read_dynamic_bytes(
+        storage,
+        registry_address,
+        B256::from(sig_slot),
+    )?;
+    if name_record_sig.len() != 64 {
+        return Err(ValidatorOracleError::InvalidSigLength(name_record_sig.len()));
+    }
+
+    // +3: packed: stake (lo 128) + registeredAtEpoch (next 64) + exitsAtEpoch (next 64)
+    let packed_slot = u256_add_b256(base, 3);
+    let packed = storage.read_storage_slot(registry_address, B256::from(packed_slot))?;
+    let packed_u256 = U256::from_be_bytes(packed.0);
+    let stake_mask = U256::from(u128::MAX);
+    let stake_u256 = packed_u256 & stake_mask;
+    let stake: u128 = stake_u256.try_into().unwrap_or(0);
+    let reg_u256: U256 = (packed_u256 >> 128) & U256::from(u64::MAX);
+    let registered_at_epoch: u64 = reg_u256.try_into().unwrap_or(0);
+    let exit_u256: U256 = (packed_u256 >> 192) & U256::from(u64::MAX);
+    let exits_at_epoch: u64 = exit_u256.try_into().unwrap_or(0);
+
+    // +4: operator (address) — we already know this, skip read.
+    // +5: ipPort (string)
+    let ip_slot = u256_add_b256(base, 5);
+    let ip_bytes = read_dynamic_bytes(
+        storage,
+        registry_address,
+        B256::from(ip_slot),
+    )?;
+    let ip_port = String::from_utf8(ip_bytes)
+        .map_err(|e| ValidatorOracleError::AbiDecode(format!("ipPort utf8: {e}")))?;
+
+    Ok(RawValidator {
+        secp_pubkey,
+        bls_pubkey,
+        stake,
+        registered_at_epoch,
+        exits_at_epoch,
+        ip_port,
+    })
 }
 
 /// Internal raw decoded Validator struct (before active filter).

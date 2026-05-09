@@ -88,8 +88,8 @@ impl TriedbStorageReader {
 
     /// Convenience: open from an owned `PathBuf`. Mirrors how
     /// `node_bundle.rs` will pass the path through.
-    pub fn open_owned(triedb_path: PathBuf) -> Option<Arc<dyn StorageReader>> {
-        Self::open(&triedb_path).map(|r| Arc::new(r) as Arc<dyn StorageReader>)
+    pub fn open_owned(triedb_path: PathBuf) -> Option<Arc<dyn StorageReader + Send + Sync>> {
+        Self::open(&triedb_path).map(|r| Arc::new(r) as Arc<dyn StorageReader + Send + Sync>)
     }
 
     /// Returns the latest finalized block number observable through

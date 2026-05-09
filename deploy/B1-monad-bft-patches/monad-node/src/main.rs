@@ -246,7 +246,11 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
         let cfg: ValidatorsConfig<SignatureCollectionType> =
             ValidatorsConfig::read_from_path(&node_state.validators_path)
                 .expect("validators.toml should be parseable");
-        let vset = cfg.get_validator_set(&Epoch(0));
+        // C4 Phase 4.7 fix: use Epoch(u64::MAX) to pick the highest
+        // epoch entry available. BFT runtime auto-rewrites validators.toml
+        // with new epoch entries; hardcoding Epoch(0) breaks after BFT
+        // overwrites the file (e.g. after first boundary write).
+        let vset = cfg.get_validator_set(&Epoch(u64::MAX));
         let fallback: Vec<_> = vset
             .0
             .iter()
@@ -270,10 +274,12 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
 
     // C4 Phase 4.1 option B: build a closure that the TriedbReader
     // calls per epoch boundary. The closure reads on-chain
-    // ValidatorRegistry storage via `MeritiumValidatorOracle`, then
-    // recovers full secp pubkeys via `secp_pubkey_lookup`. Configured
-    // only when `[meritium] validator_registry_address` is set in
-    // node.toml; otherwise None and the existing fallback path is used.
+    // ValidatorRegistry storage via the EXISTING TriedbHandle (no
+    // second AsyncIO instance — see ValsetTriedbAccess docs in
+    // monad-triedb-utils). Recovers full secp pubkeys via
+    // `secp_pubkey_lookup`. Configured only when
+    // `[meritium] validator_registry_address` is set in node.toml;
+    // otherwise None and the existing fallback path is used.
     let triedb_valset_fn: Option<monad_triedb_utils::ValsetFn> = node_state
         .node_config
         .meritium
@@ -294,50 +300,74 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
                 bytes[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
             }
             let registry_addr = alloy_primitives::Address::from(bytes);
-            let storage_reader = Arc::new(
-                meritium_node::TriedbStorageReader::open(&node_state.triedb_path)?,
-            )
-                as Arc<dyn meritium_node::validator_registry::StorageReader>;
-            let oracle = Arc::new(meritium_node::validator_registry::MeritiumValidatorOracle::new(
-                registry_addr,
-                storage_reader,
-            ));
             let lookup = secp_pubkey_lookup.clone();
             info!(
                 registry = %registry_addr,
                 "C4 option B oracle wired: validator set will be sourced from on-chain ValidatorRegistry"
             );
-            let f: monad_triedb_utils::ValsetFn = Arc::new(move |epoch: Epoch| {
-                let entries = match oracle.validator_set_at_epoch(epoch.0) {
-                    Ok(v) if !v.is_empty() => v,
-                    Ok(_) => return None,
-                    Err(_) => return None,
-                };
-                let mut out = Vec::new();
-                for entry in entries {
-                    let secp = match lookup.get(&entry.node_id) {
-                        Some(pk) => pk.clone(),
-                        None => {
-                            tracing::warn!(
-                                node_id = ?entry.node_id,
-                                "C4 oracle returned operator not in validators.toml lookup; skipping"
-                            );
-                            continue;
+            let f: monad_triedb_utils::ValsetFn = Arc::new(
+                move |access: &dyn monad_triedb_utils::ValsetTriedbAccess,
+                      block_num: SeqNum,
+                      epoch: Epoch| {
+                    // Build a per-call StorageReader adapter that
+                    // delegates to the shared TriedbHandle inside the
+                    // TriedbReader. Avoids opening a second AsyncIO.
+                    struct AccessAdapter<'a> {
+                        access: &'a dyn monad_triedb_utils::ValsetTriedbAccess,
+                        block_num: SeqNum,
+                    }
+                    impl<'a> meritium_node::validator_registry::StorageReader for AccessAdapter<'a> {
+                        fn read_storage_slot(
+                            &self,
+                            address: alloy_primitives::Address,
+                            slot: alloy_primitives::B256,
+                        ) -> Result<
+                            alloy_primitives::B256,
+                            meritium_node::validator_registry::ValidatorOracleError,
+                        > {
+                            let addr_bytes: [u8; 20] = address.0.into();
+                            let slot_bytes: [u8; 32] = slot.0;
+                            let value = self
+                                .access
+                                .read_storage_slot_finalized(self.block_num, &addr_bytes, &slot_bytes)
+                                .unwrap_or([0u8; 32]);
+                            Ok(alloy_primitives::B256::from(value))
                         }
+                    }
+                    let adapter = AccessAdapter { access, block_num };
+                    let entries = match meritium_node::validator_registry::MeritiumValidatorOracle
+                        ::validator_set_at_epoch_with(&adapter, registry_addr, epoch.0)
+                    {
+                        Ok(v) if !v.is_empty() => v,
+                        Ok(_) => return None,
+                        Err(_) => return None,
                     };
-                    let bls = match BlsPubKey::from_bytes(&entry.cert_pubkey) {
-                        Ok(pk) => pk,
-                        Err(_) => continue,
-                    };
-                    let stake = Stake::from(alloy_primitives::U256::from(entry.stake));
-                    out.push((secp, bls, stake));
-                }
-                if out.is_empty() {
-                    None
-                } else {
-                    Some(out)
-                }
-            });
+                    let mut out = Vec::new();
+                    for entry in entries {
+                        let secp = match lookup.get(&entry.node_id) {
+                            Some(pk) => pk.clone(),
+                            None => {
+                                tracing::warn!(
+                                    node_id = ?entry.node_id,
+                                    "C4 oracle returned operator not in validators.toml lookup; skipping"
+                                );
+                                continue;
+                            }
+                        };
+                        let bls = match BlsPubKey::from_bytes(&entry.cert_pubkey) {
+                            Ok(pk) => pk,
+                            Err(_) => continue,
+                        };
+                        let stake = Stake::from(alloy_primitives::U256::from(entry.stake));
+                        out.push((secp, bls, stake));
+                    }
+                    if out.is_empty() {
+                        None
+                    } else {
+                        Some(out)
+                    }
+                },
+            );
             Some(f)
         });
 

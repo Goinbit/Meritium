@@ -205,7 +205,8 @@ impl NodeState {
                     reader.map(|r| {
                         std::sync::Arc::new(r)
                             as std::sync::Arc<
-                                dyn meritium_node::validator_registry::StorageReader,
+                                dyn meritium_node::validator_registry::StorageReader
+                                    + Send + Sync,
                             >
                     })
                 } else {

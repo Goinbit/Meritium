@@ -91,11 +91,11 @@ const AGENT_OFFSET_WALLET_PACKED: u64 = 1;
 /// module docs for the v2 plan.
 pub struct ContractAgentRegistrationOracle {
     registry_address: Address,
-    storage: Arc<dyn StorageReader>,
+    storage: Arc<dyn StorageReader + Send + Sync>,
 }
 
 impl ContractAgentRegistrationOracle {
-    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader>) -> Self {
+    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader + Send + Sync>) -> Self {
         Self {
             registry_address,
             storage,

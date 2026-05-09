@@ -121,7 +121,7 @@ pub struct MeritiumBundleInputs<'a> {
     /// which forces a Noop fallback regardless of the other flags.
     /// Production binaries pass a `TriedbStorageReader`; tests pass a
     /// `MockStorageReader`.
-    pub storage_reader: Option<Arc<dyn crate::validator_registry::StorageReader>>,
+    pub storage_reader: Option<Arc<dyn crate::validator_registry::StorageReader + Send + Sync>>,
 }
 
 impl<'a> std::fmt::Debug for MeritiumBundleInputs<'a> {

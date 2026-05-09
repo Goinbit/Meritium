@@ -37,7 +37,7 @@ use monad_types::{BlockId, Epoch, Hash, SeqNum, Stake};
 use tracing::{debug, trace, warn};
 
 use crate::{
-    decode::rlp_decode_account,
+    decode::{rlp_decode_account, rlp_decode_storage_slot},
     key::{create_triedb_key, KeyInput},
 };
 
@@ -56,14 +56,50 @@ const RODB_NODE_LRU_MAX_MEM: u64 = 50 << 20; // 50 MB
 /// and will NOT fall through (use sparingly — typically only when an
 /// authoritative source confirms there are no active validators).
 ///
+/// **Important**: the closure receives a `&dyn ValsetTriedbAccess`
+/// providing storage reads against the *existing* `TriedbHandle` (the
+/// one held by `TriedbReader`). It must NOT open a fresh `TriedbHandle`
+/// of its own — `monad::async::AsyncIO` is a per-thread singleton, so
+/// a second handle on the same thread aborts with
+/// `Assertion 'ts.instance == nullptr' failed`.
+///
 /// The implementation is provided by `meritium-node` (which constructs
 /// a closure wrapping `MeritiumValidatorOracle` + the validators.toml
 /// secp-pubkey lookup table). Keeping the type as a closure avoids
 /// adding a `meritium-node` dependency to `monad-triedb-utils` and
 /// dodges the otherwise-circular Cargo graph.
 pub type ValsetFn = Arc<
-    dyn Fn(Epoch) -> Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>> + Send + Sync,
+    dyn Fn(&dyn ValsetTriedbAccess, SeqNum, Epoch)
+            -> Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>>
+        + Send
+        + Sync,
 >;
+
+/// C4 Phase 4.1 option B: storage-read access to the running triedb,
+/// exposed for `ValsetFn` closures so they can query on-chain
+/// `ValidatorRegistry.sol` storage WITHOUT opening a second
+/// `TriedbHandle` (which would trip the AsyncIO per-thread assertion).
+///
+/// Implemented by `TriedbReader` (the StateBackend impl that already
+/// owns a `TriedbHandle`). Returns `None` when the slot has never been
+/// written (EVM semantics map this to a 32-byte zero word).
+///
+/// No `Send + Sync` bound — the trait is only ever consulted via a
+/// `&dyn ValsetTriedbAccess` reference borrowed at call time, never
+/// shared across threads as an owned value. `TriedbHandle`'s underlying
+/// FFI pointer is not `Send`/`Sync`, so adding the bound here would
+/// require `unsafe impl`.
+pub trait ValsetTriedbAccess {
+    /// Read the 32-byte storage value at `(address, slot)` against the
+    /// finalized state at `block_num`. Equivalent to `eth_getStorageAt`
+    /// on the JSON-RPC layer, but bypasses RPC entirely.
+    fn read_storage_slot_finalized(
+        &self,
+        block_num: SeqNum,
+        address: &[u8; 20],
+        slot: &[u8; 32],
+    ) -> Option<[u8; 32]>;
+}
 
 pub struct TriedbReader {
     handle: TriedbHandle,
@@ -303,6 +339,27 @@ impl TriedbReader {
     }
 }
 
+// C4 Phase 4.1 option B: expose storage reads via the existing
+// `TriedbHandle` so `ValsetFn` closures can query on-chain
+// `ValidatorRegistry.sol` without opening a second handle (which
+// would trip the `monad::async::AsyncIO` per-thread assertion).
+impl ValsetTriedbAccess for TriedbReader {
+    fn read_storage_slot_finalized(
+        &self,
+        block_num: SeqNum,
+        address: &[u8; 20],
+        slot: &[u8; 32],
+    ) -> Option<[u8; 32]> {
+        let (key, key_len_nibbles) = create_triedb_key(
+            Version::Finalized,
+            KeyInput::Storage(address, slot),
+        );
+        let raw = self.handle.read(&key, key_len_nibbles, block_num.0)?;
+        // Storage values are RLP-encoded `[storage_key, storage_value]`.
+        rlp_decode_storage_slot(raw)
+    }
+}
+
 impl StateBackend<SecpSignature, BlsSignatureCollection<monad_secp::PubKey>> for TriedbReader {
     fn get_account_statuses<'a>(
         &self,
@@ -406,7 +463,9 @@ impl StateBackend<SecpSignature, BlsSignatureCollection<monad_secp::PubKey>> for
         // explicitly stated "this epoch has no validators" (rare but
         // valid). On `None` fall through to FFI / boot fallback below.
         if let Some(valset_fn) = &self.valset_fn {
-            if let Some(set) = valset_fn(requested_epoch) {
+            // Pass `self` as the `&dyn ValsetTriedbAccess` — the closure
+            // re-uses the existing TriedbHandle for storage reads.
+            if let Some(set) = valset_fn(self, block_num, requested_epoch) {
                 tracing::info!(
                     block_num = ?block_num,
                     requested_epoch = ?requested_epoch,

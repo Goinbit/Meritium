@@ -1,0 +1,13 @@
+# Foundry build artifacts
+contracts/cache/
+contracts/out/
+contracts/foundry.lock
+out/
+cache/
+
+# Foundry deploys to lib/ via `forge install` — keep submodule references but
+# not the cloned source (forge-std is already a submodule)
+contracts/lib/openzeppelin-contracts/
+
+# misc
+.DS_Store

@@ -72,6 +72,15 @@ pub struct MeritiumConfig {
     /// `registrations_enabled = true`. Validated at startup by
     /// `MeritiumConfig::validate`.
     pub agent_registry_address: Option<String>,
+
+    /// C4 Phase 4.1 option B: 20-byte hex address of the on-chain
+    /// `ValidatorRegistry.sol`. When set, monad-node wires
+    /// `TriedbReader::valset_fn` to read the per-epoch validator set
+    /// from this contract via `MeritiumValidatorOracle`. When `None`,
+    /// BFT falls through to the existing FFI + boot-time
+    /// validators.toml fallback. Validated at startup by
+    /// `MeritiumConfig::validate`.
+    pub validator_registry_address: Option<String>,
 }
 
 impl MeritiumConfig {
@@ -127,6 +136,26 @@ impl MeritiumConfig {
             if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
                 return Err(
                     "meritium.agent_registry_address contains non-hex characters"
+                        .to_string(),
+                );
+            }
+        }
+        // C4 Phase 4.1 option B: validate validator_registry_address
+        // format if set. Empty == "use FFI/fallback only" (legacy
+        // behaviour, valid). Non-empty must be 40 hex chars.
+        if let Some(addr) = &self.validator_registry_address {
+            let trimmed = addr.strip_prefix("0x").unwrap_or(addr);
+            if trimmed.len() != 40 {
+                return Err(format!(
+                    "meritium.validator_registry_address must be a 20-byte \
+                     hex address (40 hex chars, optional 0x prefix); \
+                     got {} chars",
+                    trimmed.len()
+                ));
+            }
+            if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(
+                    "meritium.validator_registry_address contains non-hex characters"
                         .to_string(),
                 );
             }

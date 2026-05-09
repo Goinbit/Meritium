@@ -49,6 +49,22 @@ pub mod triedb_env;
 const MAX_TRIEDB_ASYNC_POLLS: usize = 640_000;
 const RODB_NODE_LRU_MAX_MEM: u64 = 50 << 20; // 50 MB
 
+/// C4 Phase 4.1 option B: per-epoch validator-set provider.
+///
+/// Returns `None` to indicate "no opinion" (fall through to FFI / boot
+/// fallback). Returning `Some(empty)` is treated as "valid empty result"
+/// and will NOT fall through (use sparingly — typically only when an
+/// authoritative source confirms there are no active validators).
+///
+/// The implementation is provided by `meritium-node` (which constructs
+/// a closure wrapping `MeritiumValidatorOracle` + the validators.toml
+/// secp-pubkey lookup table). Keeping the type as a closure avoids
+/// adding a `meritium-node` dependency to `monad-triedb-utils` and
+/// dodges the otherwise-circular Cargo graph.
+pub type ValsetFn = Arc<
+    dyn Fn(Epoch) -> Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>> + Send + Sync,
+>;
+
 pub struct TriedbReader {
     handle: TriedbHandle,
     state_backend_total_lookups: Arc<AtomicU64>,
@@ -59,6 +75,10 @@ pub struct TriedbReader {
     /// `None` and rely entirely on the on-chain ValidatorRegistry +
     /// staking contract.
     testnet_fallback_valset: Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>>,
+    /// C4 Phase 4.1 option B: dynamic per-epoch validator-set source
+    /// (e.g. on-chain ValidatorRegistry oracle). Tried first; on
+    /// `None`/empty falls through to FFI then to `testnet_fallback_valset`.
+    valset_fn: Option<ValsetFn>,
 }
 
 impl TriedbReader {
@@ -73,6 +93,7 @@ impl TriedbReader {
             handle,
             state_backend_total_lookups: Default::default(),
             testnet_fallback_valset: None,
+            valset_fn: None,
         })
     }
 
@@ -89,6 +110,24 @@ impl TriedbReader {
             handle,
             state_backend_total_lookups: Default::default(),
             testnet_fallback_valset: Some(fallback),
+            valset_fn: None,
+        })
+    }
+
+    /// C4 Phase 4.1 option B: open a TriedbReader with both a dynamic
+    /// per-epoch valset source (e.g. on-chain ValidatorRegistry oracle)
+    /// and a boot-time toml fallback. Read priority is
+    /// `valset_fn` → triedb FFI → `fallback`.
+    pub fn try_new_with_meritium(
+        triedb_path: &Path,
+        fallback: Vec<(monad_secp::PubKey, BlsPubKey, Stake)>,
+        valset_fn: ValsetFn,
+    ) -> Option<Self> {
+        TriedbHandle::try_new(triedb_path, RODB_NODE_LRU_MAX_MEM).map(|handle| Self {
+            handle,
+            state_backend_total_lookups: Default::default(),
+            testnet_fallback_valset: Some(fallback),
+            valset_fn: Some(valset_fn),
         })
     }
 
@@ -361,6 +400,28 @@ impl StateBackend<SecpSignature, BlsSignatureCollection<monad_secp::PubKey>> for
         block_num: SeqNum,
         requested_epoch: Epoch,
     ) -> Vec<(monad_secp::PubKey, BlsPubKey, Stake)> {
+        // C4 Phase 4.1 option B: try the dynamic valset source first
+        // (e.g. on-chain ValidatorRegistry oracle). On `Some(non-empty)`
+        // return immediately. On `Some(empty)` also return — caller has
+        // explicitly stated "this epoch has no validators" (rare but
+        // valid). On `None` fall through to FFI / boot fallback below.
+        if let Some(valset_fn) = &self.valset_fn {
+            if let Some(set) = valset_fn(requested_epoch) {
+                tracing::info!(
+                    block_num = ?block_num,
+                    requested_epoch = ?requested_epoch,
+                    valset_len = set.len(),
+                    "valset sourced from C4 oracle (option B)"
+                );
+                return set;
+            }
+            tracing::debug!(
+                block_num = ?block_num,
+                requested_epoch = ?requested_epoch,
+                "C4 oracle returned None; falling through to FFI"
+            );
+        }
+
         // C4 Phase 4.1 (testnet): if the FFI returns None or empty,
         // fall back to the boot-time set loaded from validators.toml.
         // This prevents the EmptyValidatorSet panic at epoch boundary

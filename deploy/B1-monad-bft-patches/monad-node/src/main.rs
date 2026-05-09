@@ -229,32 +229,135 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
     // validator set from validators.toml so TriedbReader can return it
     // when the on-chain staking contract is empty (single-validator
     // testnet at epoch boundary). Mainnet has staked validators on
-    // chain, so this fallback path is never hit.
-    let triedb_fallback_valset: Vec<(monad_secp::PubKey, BlsPubKey, Stake)> = {
+    // chain, so this fallback path is never hit (it's superseded by
+    // the option-B oracle below).
+    //
+    // Also build a `secp_pubkey_lookup` from stripped 32-byte node_id
+    // → full monad_secp::PubKey. Used by the option-B oracle path
+    // because the on-chain ValidatorRegistry stores secpPubkey as
+    // bytes32 (prefix-stripped), so we need the boot toml to recover
+    // the full compressed key when converting oracle entries back to
+    // monad_secp::PubKey.
+    let (triedb_fallback_valset, secp_pubkey_lookup): (
+        Vec<(monad_secp::PubKey, BlsPubKey, Stake)>,
+        std::collections::HashMap<[u8; 32], monad_secp::PubKey>,
+    ) = {
         use monad_consensus_types::validator_data::ValidatorsConfig;
         let cfg: ValidatorsConfig<SignatureCollectionType> =
             ValidatorsConfig::read_from_path(&node_state.validators_path)
                 .expect("validators.toml should be parseable");
         let vset = cfg.get_validator_set(&Epoch(0));
-        vset.0
+        let fallback: Vec<_> = vset
+            .0
             .iter()
             .map(|d| (d.node_id.pubkey().clone(), d.cert_pubkey.clone(), d.stake))
-            .collect()
+            .collect();
+        let mut lookup = std::collections::HashMap::new();
+        for d in vset.0.iter() {
+            let full = d.node_id.pubkey();
+            let compressed = full.bytes_compressed();
+            let mut stripped = [0u8; 32];
+            stripped.copy_from_slice(&compressed[1..]);
+            lookup.insert(stripped, full.clone());
+        }
+        (fallback, lookup)
     };
     info!(
         fallback_len = triedb_fallback_valset.len(),
-        "TriedbReader testnet fallback valset prepared from validators.toml"
+        lookup_len = secp_pubkey_lookup.len(),
+        "TriedbReader fallback + secp lookup prepared from validators.toml"
     );
+
+    // C4 Phase 4.1 option B: build a closure that the TriedbReader
+    // calls per epoch boundary. The closure reads on-chain
+    // ValidatorRegistry storage via `MeritiumValidatorOracle`, then
+    // recovers full secp pubkeys via `secp_pubkey_lookup`. Configured
+    // only when `[meritium] validator_registry_address` is set in
+    // node.toml; otherwise None and the existing fallback path is used.
+    let triedb_valset_fn: Option<monad_triedb_utils::ValsetFn> = node_state
+        .node_config
+        .meritium
+        .as_ref()
+        .and_then(|m| m.validator_registry_address.as_deref())
+        .and_then(|addr_str| {
+            use std::sync::Arc;
+            let trimmed = addr_str.strip_prefix("0x").unwrap_or(addr_str);
+            if trimmed.len() != 40 {
+                warn!(
+                    addr = %addr_str,
+                    "C4 option B: validator_registry_address not 40 hex chars; falling back"
+                );
+                return None;
+            }
+            let mut bytes = [0u8; 20];
+            for i in 0..20 {
+                bytes[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
+            }
+            let registry_addr = alloy_primitives::Address::from(bytes);
+            let storage_reader = Arc::new(
+                meritium_node::TriedbStorageReader::open(&node_state.triedb_path)?,
+            )
+                as Arc<dyn meritium_node::validator_registry::StorageReader>;
+            let oracle = Arc::new(meritium_node::validator_registry::MeritiumValidatorOracle::new(
+                registry_addr,
+                storage_reader,
+            ));
+            let lookup = secp_pubkey_lookup.clone();
+            info!(
+                registry = %registry_addr,
+                "C4 option B oracle wired: validator set will be sourced from on-chain ValidatorRegistry"
+            );
+            let f: monad_triedb_utils::ValsetFn = Arc::new(move |epoch: Epoch| {
+                let entries = match oracle.validator_set_at_epoch(epoch.0) {
+                    Ok(v) if !v.is_empty() => v,
+                    Ok(_) => return None,
+                    Err(_) => return None,
+                };
+                let mut out = Vec::new();
+                for entry in entries {
+                    let secp = match lookup.get(&entry.node_id) {
+                        Some(pk) => pk.clone(),
+                        None => {
+                            tracing::warn!(
+                                node_id = ?entry.node_id,
+                                "C4 oracle returned operator not in validators.toml lookup; skipping"
+                            );
+                            continue;
+                        }
+                    };
+                    let bls = match BlsPubKey::from_bytes(&entry.cert_pubkey) {
+                        Ok(pk) => pk,
+                        Err(_) => continue,
+                    };
+                    let stake = Stake::from(alloy_primitives::U256::from(entry.stake));
+                    out.push((secp, bls, stake));
+                }
+                if out.is_empty() {
+                    None
+                } else {
+                    Some(out)
+                }
+            });
+            Some(f)
+        });
 
     let state_backend = StateBackendThreadClient::new({
         let triedb_path = node_state.triedb_path.clone();
         let fallback_valset = triedb_fallback_valset.clone();
+        let valset_fn = triedb_valset_fn.clone();
 
         move || {
-            let triedb_handle = TriedbReader::try_new_with_fallback(
-                triedb_path.as_path(),
-                fallback_valset,
-            )
+            let triedb_handle = match valset_fn {
+                Some(vf) => TriedbReader::try_new_with_meritium(
+                    triedb_path.as_path(),
+                    fallback_valset,
+                    vf,
+                ),
+                None => TriedbReader::try_new_with_fallback(
+                    triedb_path.as_path(),
+                    fallback_valset,
+                ),
+            }
             .expect("triedb should exist in path");
 
             StateBackendCache::new(triedb_handle, SeqNum(EXECUTION_DELAY))

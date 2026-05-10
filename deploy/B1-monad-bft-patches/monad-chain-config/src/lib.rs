@@ -20,7 +20,7 @@ use revision::{
 };
 use serde::Deserialize;
 use staking_config::{
-    MonadStakingConfig, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
+    MonadStakingConfig, MERITIUM_STAKING_CONFIG, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
     MONAD_TESTNET_STAKING_CONFIG,
 };
 use thiserror::Error;
@@ -242,20 +242,26 @@ const MONAD_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
 
 const MERITIUM_DEVNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     chain_id: MERITIUM_DEVNET_CHAIN_ID,
-    // 1M blocks per epoch (~11.6 days at 1 block/sec) to avoid
-    // EmptyValidatorSet panic at epoch boundary. Meritium validators
-    // are config-file based, not staking-contract registered.
+    // 50K blocks per epoch (Phase 4.4). Meritium validators are sourced
+    // from on-chain ValidatorRegistry via C4 option B oracle (mainnet)
+    // or validators.toml fallback (testnet) — never from Monad's staking
+    // contract. MERITIUM_STAKING_CONFIG (A9) disables Monad's staking
+    // subsystem so BFT does not generate snapshot()/epoch_change() system
+    // txs that route through the unused staking_contract.
     epoch_length: SeqNum(50_000),
+    staking_config: MERITIUM_STAKING_CONFIG,
     ..MONAD_DEVNET_CHAIN_CONFIG
 };
 
 const MERITIUM_TESTNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     chain_id: MERITIUM_TESTNET_CHAIN_ID,
+    staking_config: MERITIUM_STAKING_CONFIG,
     ..MONAD_TESTNET_CHAIN_CONFIG
 };
 
 const MERITIUM_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     chain_id: MERITIUM_MAINNET_CHAIN_ID,
+    staking_config: MERITIUM_STAKING_CONFIG,
     ..MONAD_MAINNET_CHAIN_CONFIG
 };
 

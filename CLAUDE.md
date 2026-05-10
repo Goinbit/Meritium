@@ -247,6 +247,58 @@ EXECUTE=1 /root/promote-to-validator.sh --switch-systemd
 
 ---
 
+## 47 Co-Validator 迁移尝试 (2026-05-10 凌晨,~1h chain downtime + 回退)
+
+### 一句话现状
+
+co-validator 设计部分实现:V2 在 ValidatorRegistry 上链注册 + 撤回(`requestExit()`),P2P discovery + raptorcast publisher 路径打通,但 statesync 在 43↔47 之间持续失败 (`received SyncDone with failure`),boundary 299,999 前主动 `requestExit()` deregister V2 防止链 stall。**当前链回到单 validator (43) 状态,V2 stake 15K MTC 锁定到 epoch 9 后可 `claimExit()` 回收**。
+
+### 流程实跑(执行顺序)
+
+| Step | 操作 | 结果 |
+|------|------|------|
+| **B1** | 43→47 临时 SSH key bootstrap;rsync today-built monad-node + monad-rpc + monad C++ 到 47 | ✅ 3 binary 同步成功 |
+| **B3** | 用 wallet `0x7b6c478D17412d6263cc08c441243E52Be166a96` 调 `ValidatorRegistry.register(V2_secp, V2_BLS, V2_NameRecordSig, "47.82.156.191:8000")` 入 15K MTC stake | ✅ 链上 effectiveAtEpoch=6, activeOperators=[V1, V2] |
+| **B4a** | 在 43 用 `sign-name-record` 重签 NameRecord 为 `43.103.2.62:8000`,seq=1 | ✅ sig=`42e8f271...8b400` |
+| **B4b** | 改 43 + 47 standby `node.toml`(`bootstrap.peers` 互引 + `[meritium].validator_registry_address` 加 47 standby) | ✅ |
+| **B4c** | **协调 cutover**:43 graceful stop → rsync 43 triedb (sparse, --inplace --no-whole-file) + ledger + forkpoint → 47 standby → 43 重启 → 47 启 `meritium-co-validator.service` | 实际 ~52min downtime,远超预期 (sparse rsync 太慢) |
+| **B4d** | 47 boot 失败,storage_pool.cpp 报 "Storage pool source ... initialised with a configuration different to this storage pool" | 47 chunk 配置 = 600G,43 = 549G(512G chunk_capacity),raw rsync 不能跨 storage pool 配置 |
+| **B4d 修复** | rm rsynced triedb,truncate -s 644245094400 + `monad-mpt --restore <May 3 snapshot> --root-offsets-chunk-count=2 --yes` (16.9s) | ✅ triedb 重建到 block 189,602 (May 3 状态) |
+| **B4d v2** | 47 启动后立即 BFT panic — `Err(InvalidQC)`(forkpoint @ round 307K 是 43-only QC,但 validators.toml=[43, 47] 期望 2 sigs) | 改 47 validators.toml 退回 [43 only],47 boot 通过 ✓ |
+| **B4d v3** | 47 boot 后 `raptorcast: unknown address for node 026fd708...`,blocksync `header request timed out, but no peers` | 43 `fullnode_raptorcast.enable_publisher = false`,根本不给 fullnode 广播 |
+| **B4e** | 改 43 `node.toml`:`enable_publisher=true` + `enable_client=true` + `[fullnode_dedicated]` 和 `[fullnode_raptorcast.full_nodes_prioritized]` 加 47 secp pubkey;PRESERVE_FORKPOINT=1 重启 43 | ✅ 43 boot log: `RaptorCastSecondary initializing Publisher num_prio_full_nodes=1` |
+| **B4e v2** | 改 47 standby `node.toml`:`blocksync_override.peers` + `statesync.init_peers` 加 43 secp(注意 schema 只接受 `secp256k1_pubkey` 不接受 `address`),`fullnode_raptorcast.enable_client=true`;重启 47 co-validator | ✅ 47 boot 显示 `Starting peer discovery as FullNodeClient`、`setting new statesync target consensus_tip=265588` |
+| **B4e v3 阻塞** | 实际 P2P 通了,47 向 43 发 StateSyncRequest,但 43 持续返回 `received SyncDone with failure`,triedb 永远 stay at 189,602 | 根因待查(可能是 43 C++ 把老 state pruned,或 statesync version mismatch);耗时 hours 调 statesync 不现实 |
+| **回退决定** | 距 boundary 299,999 还有 ~5h。如不 deregister V2,届时 BFT 期望 [V1, V2] 双签 quorum=2/2,V2 离线 → 链 stall | 立即调 `requestExit()` |
+| **回退执行** | `cast send ... requestExit()` 用 V2 operator wallet → tx confirmed block 266,394, event `exitsAtEpoch=7`;V2 在 epoch 7 (boundary 299,999 后) 自动从 active set 排除 | ✅ 链安全 |
+| **47 回收** | 停 `meritium-co-validator.service`,启 `meritium-rpc.service`(回 RPC mirror 角色) | ✅ 47 现是 read-only RPC,frozen at block 189,602(快照状态) |
+
+### 数据迁移技术细节
+
+- **rsync triedb 太慢**:43's `test.db` 是 549GB sparse(actual data ~5GB)。直接 `rsync -avzS` 需要扫描整个 549GB,实测耗时 ~45min。优化:先用 47 自己的 May 3 snapshot 做 base seed (`cp --sparse=auto`,27s),再用 `rsync --inplace --no-whole-file --partial` 做 delta(实测仍 ~25min,因为 65K 块的状态变更触及大量 trie 节点)
+- **chunk 配置不兼容**:即使 rsync 完整复制 file content,`storage_pool.cpp` 在 boot 时检测 file metadata 与 runtime 期望的 chunk 配置不匹配 → 必须用 `monad-mpt --restore` 走标准 portable snapshot 路径
+- **P2P discovery 三层依赖**:(1) `bootstrap.peers` 让节点找到对方;(2) `fullnode_raptorcast.enable_publisher` 让 validator 把块广播给 fullnode;(3) `blocksync_override.peers` + `statesync.init_peers` 让 fullnode 知道哪个 validator 可发 sync 请求。**三层缺一不可**
+
+### 教训(写给下次)
+
+1. **statesync 路径需要先排查**:写 ARCH 设计前先在 testnet 跑一次 47 fullnode + statesync 全流程,确认 43 C++ 能 serve 历史 state,再做 co-validator
+2. **chunk_capacity 必须统一**:节点初始化时 `monad-mpt --create` 的参数(`--chunk-capacity`、`--root-offsets-chunk-count`)必须在所有节点一致,否则 raw rsync 永远不能跨节点
+3. **co-validator activation lead time**:V2 register 到 effectiveAtEpoch 是 +1,但 BFT 真正在边界处加入 active set 还要等 oracle 在 boundary block 触发 — 期间 V2 必须已 fully synced + online + 在 P2P 网络里。低估这个 lead time 风险高
+4. **2-validator BFT 单点风险翻倍**:quorum=2/2 后任一节点 outage = 链 stall。生产前应该至少 3-validator(quorum=2/3 容 1 故障)
+5. **graceful 回退路径**:V2 register 后随时可调 `requestExit()`,2 epoch 后自动从 active set 移除。当 boundary 即将触发但 47 没 ready 时,这个机制救了一命
+6. **临时 SSH key 必须有 expiration**:43→47 临时 key (`43-to-47-meritium-co-validator-2026-05-10`) 已部署,完成后需手动撤销(grep+sed `/root/.ssh/authorized_keys`)
+
+### 当前后果 / 待办
+
+- ✅ 链当前单 validator (43) 健康运行,block 266K+,继续按 2 b/s 推进
+- ✅ 47 RPC mirror 恢复(查询历史块 ≤ 189,602)
+- 🔒 V2 stake 15K MTC 锁定在 ValidatorRegistry,epoch 9 后可调 `claimExit()` 回收 (operator wallet `0x7b6c...6a96`)
+- 📝 监测 boundary 299,999:oracle 应返回 [V1] (因 V2.exitsAtEpoch=7 ≤ 7),无 quorum 问题
+- 🔧 待查 statesync 失败根因 — 在 43 C++ 增加 statesync 错误日志,或测试在 47 直接 P2P 启动新 fullnode 看是否能 statesync
+- 🧹 撤销 43→47 临时 SSH key:`ssh root@43.103.2.62 'sed -i "/43-to-47-meritium-co-validator-2026-05-10/d" ~/.ssh/known_hosts'` + 在 47 删 authorized_keys 对应行
+
+---
+
 ## Phase A 上链 + 单节点精简 + 运维硬化（2026-04-22 ~ 04-24）
 
 > 本轮关键转折：把 **Phase A 经济模型从代码 → 链上 live 数据**，证据是 24 小时数学守恒误差 < 0.001%。

@@ -294,7 +294,7 @@ co-validator 设计部分实现:V2 在 ValidatorRegistry 上链注册 + 撤回(`
 - ✅ 47 RPC mirror 恢复(查询历史块 ≤ 189,602)
 - 🔒 V2 stake 15K MTC 锁定在 ValidatorRegistry,epoch 9 后可调 `claimExit()` 回收 (operator wallet `0x7b6c...6a96`)
 - 📝 监测 boundary 299,999:oracle 应返回 [V1] (因 V2.exitsAtEpoch=7 ≤ 7),无 quorum 问题
-- 🔧 待查 statesync 失败根因 — 在 43 C++ 增加 statesync 错误日志,或测试在 47 直接 P2P 启动新 fullnode 看是否能 statesync
+- ✅ statesync 失败根因已查清(2026-05-10):`monad/category/statesync/statesync_server.cpp:165-175` `send_deletion()` 遍历 `rq.old_target+1` → `rq.target` 每块的 in-memory deletion cache,任一块 `ctx.deletions.for_each(i, fn)` 返回 false 即整个 sync request fail。43 重启后 cache 只覆盖 ~250K 之后的块;47 请求 189,603-261,219 范围内大部分块的 deletion data 已 evicted。**这是 Monad statesync 设计限制 — 只能服务 source 节点 cache 范围内的 state 变更**。修复路径(未来):(a) 47 从更近 snapshot 起 ≤ 数千块 gap;(b) 改 C++ 增加 deletion persistence 窗口(需 monad C++ patch + 更多内存);(c) 配置允许跨 30K+ 块走 blocksync(目前 hardcoded fallback 阈值)。**结论**:co-validator 加入新节点必须用 fresh snapshot(几小时内)同步,不能从一周前的 snapshot 起步
 - 🧹 撤销 43→47 临时 SSH key:`ssh root@43.103.2.62 'sed -i "/43-to-47-meritium-co-validator-2026-05-10/d" ~/.ssh/known_hosts'` + 在 47 删 authorized_keys 对应行
 
 ---

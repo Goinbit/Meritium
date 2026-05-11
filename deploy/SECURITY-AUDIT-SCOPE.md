@@ -2,8 +2,20 @@
 
 > 主网清单 #6 — 第三方安全审计准备稿
 >
-> 版本 1.0 · 2026-05-08
-> 状态: 招标准备阶段(主网启动 Q4 2026 前必须完成)
+> 版本 1.1 · 2026-05-11(2026-05-10 大量更新)
+> 状态: **招标 ready** — RFP 模板 + 内部 self-review 完成,等创始人 fill 占位符发送
+>
+> **2026-05-10/11 关键更新:**
+> - ✅ Phase 4.7 epoch boundary 验证(3 个边界全过,Option B oracle 实跑)
+> - ✅ A9 `MERITIUM_STAKING_CONFIG` 真实落地(此前 doc drift,现在 staking_config 独立)
+> - ✅ B5 排放减半 binary 部署完成(`HalvingAwareRewardOracle` 在跑着的 binary)
+> - ✅ C4 ValidatorRegistry 端到端实测(V2 register → requestExit → claimExit 完整 lifecycle)
+> - ✅ C++ idempotent snapshot patch (`staking_contract.cpp:1748`) — testnet 韧性
+> - ✅ statesync 失败 RCA 文档化(deletion cache window limit)
+> - 📄 新文档:`deploy/AUDIT-FIRM-PACKAGE/` (内部 self-review + RFP 模板)
+> - 📄 新文档:`deploy/RUNBOOK-NEW-VALIDATOR.md` (运维实操经验)
+> - 📄 新文档:`deploy/RUNBOOK-DISASTER-RECOVERY.md` (灾难恢复)
+> - 📄 新文档:`deploy/M5-READ-PATH-RFC.md` (audit-period work 设计稿)
 
 ---
 
@@ -210,11 +222,15 @@ Meritium 是 EVM Layer-1,主网上线后:
 
 ---
 
-## 10. 行动项(本周内)
+## 10. 行动项(2026-05-11 状态)
 
-1. **找 3 家公司发询价** — Trail of Bits / OpenZeppelin / Halborn
-2. **写 RFP 1-pager** — scope 抓 Tier 1
-3. **创建 audit-only branch** — 私 GitHub repo 给审计员只读访问
-4. **Threat model 自查** — 写 `docs/threat-model.md`
+| 项 | 状态 | 备注 |
+|----|------|------|
+| 1. RFP 模板 | ✅ 完成 | `deploy/AUDIT-FIRM-PACKAGE/02-RFP-TEMPLATE-{CN,EN}.md` |
+| 2. 内部 self-review | ✅ 完成 | `deploy/AUDIT-FIRM-PACKAGE/01-CONTRACTS-SELF-REVIEW.md` (4 合约 ~20 个 finding) |
+| 3. C4 ValidatorRegistry 端到端实测 | ✅ 完成 | V2 lifecycle commit `b583208` |
+| 4. Threat model 自查 | ⏳ 部分 | self-review 含 implicit threat model;explicit STRIDE 文档可加 |
+| 5. 创建 audit-only branch | ⏳ 待发 RFP 时执行 | `claude/audit-2026-09-baseline` 临时分支 |
+| 6. 选 ≥3 家公司发送 | 🔴 阻塞 — 等创始人 | fill RFP 占位符 + 选公司 + 决定预算 |
 
-(以上 4 项在 C5 招募完成 + B1/C4 实施之后启动)
+**下一步:创始人填 RFP 占位符,发送给 ≥3 家公司,1 周内汇总 quotes。**

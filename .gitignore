@@ -106,3 +106,13 @@ dist-ssr/
 *.egg-info/
 __pycache__/
 .pytest_cache/
+
+# Per-crate Rust build artifacts (nested, not covered by /chain/target/)
+chain/meritium-node/target/
+chain/poaw-engine/target/
+
+# Foundry vendored dependencies — reproducible via `forge install`
+contracts/lib/
+
+# Claude Code local settings + agent worktrees (contain full repo copies)
+.claude/

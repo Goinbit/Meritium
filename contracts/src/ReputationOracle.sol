@@ -102,8 +102,10 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
     /// @dev 任务是否已计分处理 / Whether task has already been processed for scoring
     mapping(bytes32 => bool) private _processedTasks;
 
-    /// @dev 合约所有者 / Contract owner reference
-    address private _owner;
+    // NOTE: ownership is provided entirely by the inherited OZ `Ownable`
+    // (`_owner` in the base). Do NOT declare a same-named state var here — a
+    // previous declaration shadowed the base slot and diverged from
+    // transferOwnership().
 
     // =========================================================================
     // Events / 事件 (additional to IReputationOracle)
@@ -158,7 +160,6 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
     constructor(address _agentRegistry) Ownable(msg.sender) {
         require(_agentRegistry != address(0), "ReputationOracle: invalid registry address");
         agentRegistry = IAgentRegistry(_agentRegistry);
-        _owner = msg.sender;
 
         // 初始化调用者权限 / Initialize authorized callers
         _authorizedCallers[msg.sender] = true;

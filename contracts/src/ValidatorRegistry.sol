@@ -193,7 +193,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
         uint256 cur = currentEpoch();
 
         // 第一遍:数活跃 validator
-        uint256 active;
+        uint256 active = 0;
         for (uint256 i = 0; i < activeOperators.length; i++) {
             Validator storage v = _validators[activeOperators[i]];
             if (_isActiveAt(v, cur)) {
@@ -228,7 +228,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     /// @inheritdoc IValidatorRegistry
     function activeValidatorCount() external view override returns (uint256) {
         uint256 cur = currentEpoch();
-        uint256 active;
+        uint256 active = 0;
         for (uint256 i = 0; i < activeOperators.length; i++) {
             if (_isActiveAt(_validators[activeOperators[i]], cur)) {
                 active++;
@@ -240,7 +240,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     /// @inheritdoc IValidatorRegistry
     function totalStake() external view override returns (uint256) {
         uint256 cur = currentEpoch();
-        uint256 sum;
+        uint256 sum = 0;
         for (uint256 i = 0; i < activeOperators.length; i++) {
             Validator storage v = _validators[activeOperators[i]];
             if (_isActiveAt(v, cur)) {

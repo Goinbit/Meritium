@@ -1,7 +1,7 @@
 # M5 Read Path Implementation RFC
 ## (For audit-period implementation — closes #8 99% → 100%)
 
-**Status:** Design RFC. Defer implementation to security audit period (post-2026-09 RFP per `deploy/SECURITY-AUDIT-SCOPE.md`).
+**Status:** ✅ SUPERSEDED BY IMPLEMENTATION (2026-09-15 复核). 本 RFC 的架构分析仍然准确，但其§3 的核心障碍（RODb 无法构造 TrieDb）已被后续 B1 工作以新 `TrieRODb` 包装类解决；§5 推荐的 warm 方案已被更优的"per-call block-scoped warm"取代（见 `monad_executor.cpp:261` / `agent_state.cpp:214` / `trie_rodb.hpp`）。单元测试见 `test/test_agent_sync.cpp`。剩余工作仅: Linux 重编 + 测试网 E2E 验证（见 MAINNET_BLOCKERS.md M-08）。RFC 其余内容（决策日志、风险表、E2E 步骤）保留作为审计期参考。
 
 **Owner:** Auditor + C++/EVM specialist.
 

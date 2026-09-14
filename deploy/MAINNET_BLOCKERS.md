@@ -57,6 +57,16 @@
   - 节点启动时先 `warm_from_triedb`，每块提交时 `export_to_commit` 持久化到 AGENT 分区。
   - precompile 读取走同一 block-scoped table，上下文一致。
 
+### M-08. M5 Read Path: monad-rpc 进程 0x0101 查询返回空 🟡 CODE COMPLETE (2026-09-15 复核)
+- **背景**: `M5-READ-PATH-RFC.md`（2026-05-10）判定需要 ~13h C++ 基础设施（RODb vs Db 不匹配）。
+- **复核结论（2026-09-15 逐文件核实）**: RFC 所述架构问题已被后续 B1 工作解决，**实现已完整落地**，RFC 文档状态过时：
+  - `category/execution/ethereum/db/trie_rodb.hpp` — 新建 `TrieRODb` 只读包装（RFC §3 担心的 "Cannot construct TrieDb(RODb&)" 已绕开）
+  - `agent_state.cpp:214` — `warm_from_triedb(TrieRODb&)` 已实现（enumerate + 锁内 swap + version bump）
+  - `monad_executor.cpp:261-263`（eth_call）与 `:1235-1237`（trace 路径）— **每次调用**构造块作用域 table 并按查询块热加载，优于 RFC 推荐的 R1/R2/R3（块精确、永远新鲜、无缓存失效窗口）
+  - `main.cpp:355` — daemon 启动 warm 保持不变
+- **单元测试**: `test/test_agent_sync.cpp` 8 个 fixture（含 RoundTrip fingerprint 等价、wallet 反查索引重建）— 需 Linux 构建运行
+- **剩余**: Linux x86 机器重编 C++ → 单测跑绿 → 测试网 E2E（`cast call 0x0101 verifyAgent` 返回 0x01 + 新注册 Agent 无需重启 RPC 即可查到）→ 本条目转 ✅。**阻塞在服务器可用性**，与 H-05/H-07 同批处理。
+
 ### M-05. 1% 协议费在 C++ 执行层未校验 ✅ RESOLVED (2026-05-22)
 - **修复位置**:
   - `monad-fork/monad/category/execution/monad/validate_monad_block.cpp:93-148`

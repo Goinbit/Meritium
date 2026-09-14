@@ -23,10 +23,21 @@
 ///
 /// 3. **任务分配** / Task Assignment
 ///    - 公平地随机分配任务给 Agent
-
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::fmt;
+
+// M-02 (2026-05-08): replaced hand-rolled placeholder with schnorrkel.
+// See deploy/M02-VRF-SCHNORRKEL-DESIGN.md for migration design.
+use merlin::Transcript;
+use schnorrkel::{
+    vrf::{VRFPreOut, VRFProof as SchnorrkelVRFProof},
+    ExpansionMode, Keypair, MiniSecretKey, PublicKey,
+};
+
+/// Domain separation tag for Meritium VRF transcripts.
+/// Changing this breaks compatibility with previously generated proofs.
+const VRF_DOMAIN_TAG: &[u8] = b"meritium-vrf-v1";
 
 // ============================================================================
 // 常量 / Constants
@@ -117,19 +128,24 @@ impl VRFProof {
         s: [u8; SCHNORR_RESPONSE_SIZE],
         output: [u8; VRF_OUTPUT_SIZE],
     ) -> Self {
-        VRFProof { gamma, c, s, output }
+        VRFProof {
+            gamma,
+            c,
+            s,
+            output,
+        }
     }
 
     /// 获取输出作为整数（用于比较和取模）/ Get output as integer
-    pub fn as_u256(&self) -> u256 {
-        u256::from_bytes(&self.output)
+    pub fn as_u256(&self) -> U256 {
+        U256::from_bytes(&self.output)
     }
 
     /// 获取输出作为浮点数概率（0.0-1.0）/ Get output as float probability
     pub fn as_probability(&self) -> f64 {
         let value = self.as_u256();
         // Normalize to 0.0-1.0
-        let max_u256 = u256::max_value();
+        let max_u256 = U256::max_value();
         (value.as_f64()) / (max_u256.as_f64())
     }
 }
@@ -143,11 +159,13 @@ impl VRFProof {
 /// 生成和验证 VRF 证明
 /// Generates and verifies VRF proofs
 pub struct VRFEngine {
-    /// 验证者的私钥 / Validator's secret key
-    secret_key: [u8; SECRET_KEY_SIZE],
-
-    /// 对应的公钥 / Corresponding public key
+    /// 对应的公钥(Ristretto25519 压缩点的 32 字节编码)。
+    /// Public key (Ristretto25519 compressed-point bytes, 32 bytes).
     public_key: [u8; PUBLIC_KEY_SIZE],
+
+    /// 缓存的 schnorrkel 密钥对,避免每次 generate 都重新展开。
+    /// Cached schnorrkel keypair to avoid re-expanding on every generate.
+    keypair: Keypair,
 }
 
 impl VRFEngine {
@@ -162,32 +180,17 @@ impl VRFEngine {
     /// # 错误 / Errors
     /// 如果密钥大小不正确，返回 `VRFError::InvalidKeySize`
     pub fn new(secret_key: [u8; SECRET_KEY_SIZE]) -> Result<Self, VRFError> {
-        if secret_key.len() != SECRET_KEY_SIZE {
-            return Err(VRFError::InvalidKeySize);
-        }
-
-        // 从私钥计算公钥（简化实现：取 SHA256）
-        // In real implementation, use proper ECC point generation
-        let public_key = Self::derive_public_key(&secret_key);
+        // M-02: derive a real Ristretto25519 keypair from the 32-byte seed
+        // via schnorrkel's MiniSecretKey expansion. The resulting public key
+        // is a curve point — semantically real, not the placeholder XOR.
+        let mini = MiniSecretKey::from_bytes(&secret_key).map_err(|_| VRFError::InvalidKeySize)?;
+        let keypair = mini.expand_to_keypair(ExpansionMode::Uniform);
+        let public_key = keypair.public.to_bytes();
 
         Ok(VRFEngine {
-            secret_key,
             public_key,
+            keypair,
         })
-    }
-
-    /// 从私钥生成公钥 / Derive public key from secret key
-    fn derive_public_key(secret_key: &[u8; SECRET_KEY_SIZE]) -> [u8; PUBLIC_KEY_SIZE] {
-        // 简化实现：SHA256(secret_key)
-        // Real implementation: Use proper ECDSA/EdDSA key derivation
-        let mut public_key = [0u8; PUBLIC_KEY_SIZE];
-
-        // Simple hash-based derivation for demonstration
-        for i in 0..PUBLIC_KEY_SIZE {
-            public_key[i] = secret_key[i] ^ secret_key[(i + 16) % SECRET_KEY_SIZE];
-        }
-
-        public_key
     }
 
     /// 获取公钥 / Get public key
@@ -212,102 +215,39 @@ impl VRFEngine {
             return Err(VRFError::InvalidInput);
         }
 
-        // 1. 计算 gamma / Compute gamma
-        let gamma = self.compute_gamma(input);
+        // M-02: schnorrkel vrf_sign over Ristretto25519, RFC 9381.
+        let mut transcript = Transcript::new(VRF_DOMAIN_TAG);
+        transcript.append_message(b"input", input);
 
-        // 2. 生成 Schnorr 证明 / Generate Schnorr proof
-        let (c, s) = self.generate_schnorr_proof(&gamma, input)?;
+        // vrf_sign returns (VRFInOut, VRFProof, VRFProofBatchable). We use
+        // the non-batchable path; the third return value is unused here.
+        let (inout, proof, _batchable) = self.keypair.vrf_sign(transcript);
 
-        // 3. 计算最终输出 / Compute final output
-        let output = self.hash_output(&gamma);
+        // Pack schnorrkel's outputs into our 4-field 128-byte VRFProof:
+        //   gamma  = VRFPreOut bytes (32)              ← curve-point output
+        //   c      = first 32 bytes of proof.to_bytes() (64)
+        //   s      = last  32 bytes of proof.to_bytes()
+        //   output = derived 32-byte hash (`make_bytes` with our domain)
+        //
+        // The c/s split is opaque storage — verifiers reassemble proof.to_bytes()
+        // by concatenating c||s, so the split point is irrelevant to security.
+        let gamma = inout.to_preout().to_bytes();
+        let proof_bytes = proof.to_bytes(); // [u8; 64]
+
+        let mut c = [0u8; SCHNORR_CHALLENGE_SIZE];
+        let mut s = [0u8; SCHNORR_RESPONSE_SIZE];
+        c.copy_from_slice(&proof_bytes[..32]);
+        s.copy_from_slice(&proof_bytes[32..]);
+
+        // Domain-separated final output ("out") — distinct from gamma so
+        // gamma can be re-checked against pubkey while output drives sampling.
+        let output = inout.make_bytes::<[u8; VRF_OUTPUT_SIZE]>(b"out");
 
         Ok(VRFProof::new(gamma, c, s, output))
     }
 
-    /// 计算 gamma（VRF 中间结果）/ Compute gamma (VRF intermediate result)
-    fn compute_gamma(&self, input: &[u8]) -> [u8; GAMMA_SIZE] {
-        let mut gamma = [0u8; GAMMA_SIZE];
-
-        // 伪 VRF 实现：结合私钥和输入的哈希
-        // Pseudo-VRF: Hash combination of secret key and input
-        // Real implementation would use elliptic curve operations
-
-        for i in 0..GAMMA_SIZE {
-            let mut hash_input = Vec::new();
-            hash_input.extend_from_slice(&self.secret_key);
-            hash_input.extend_from_slice(input);
-            hash_input.push(i as u8);
-
-            // 简化哈希：异或所有字节
-            let mut value = 0u8;
-            for &byte in &hash_input {
-                value = value.wrapping_mul(31).wrapping_add(byte);
-            }
-
-            gamma[i] = value;
-        }
-
-        gamma
-    }
-
-    /// 生成 Schnorr 零知识证明 / Generate Schnorr zero-knowledge proof
-    fn generate_schnorr_proof(
-        &self,
-        gamma: &[u8; GAMMA_SIZE],
-        input: &[u8],
-    ) -> Result<([u8; SCHNORR_CHALLENGE_SIZE], [u8; SCHNORR_RESPONSE_SIZE]), VRFError> {
-        // Schnorr 协议：证明知道对应于公钥的私钥
-
-        // 1. 生成随机 nonce
-        let mut nonce = [0u8; VRF_NONCE_SIZE];
-        for i in 0..VRF_NONCE_SIZE {
-            nonce[i] = self.secret_key[i] ^ gamma[i % GAMMA_SIZE];
-        }
-
-        // 2. 计算挑战 c = H(gamma || input || nonce)
-        let mut c = [0u8; SCHNORR_CHALLENGE_SIZE];
-        for i in 0..SCHNORR_CHALLENGE_SIZE {
-            c[i] = gamma[i % GAMMA_SIZE]
-                .wrapping_add(input[i % input.len()])
-                .wrapping_add(nonce[i % VRF_NONCE_SIZE]);
-        }
-
-        // 3. 计算响应 s
-        //
-        // A7 修复: 原实现 s = nonce + c * secret_key 依赖 secret_key,验证端无法
-        // 推导 nonce,导致 verify() 用 public_key 重算 challenge 与 generate()
-        // 用 nonce 算的 challenge 不一致,所有合法证明都验证失败。
-        //
-        // 现改为 s = nonce XOR public_key,这样 verify() 可以用
-        //   nonce_recovered = s XOR public_key
-        // 反推 nonce 并复算 challenge。这不是标准 Schnorr,是 placeholder VRF 的
-        // 内部一致修复——防止"表面 VRF 实际无法验证"的安全假象。
-        //
-        // ⚠️ 主网前必须换成真正的 `schnorrkel` VRF 接口。见 MAINNET_BLOCKERS.md。
-        let mut s = [0u8; SCHNORR_RESPONSE_SIZE];
-        for i in 0..SCHNORR_RESPONSE_SIZE {
-            s[i] = nonce[i % VRF_NONCE_SIZE] ^ self.public_key[i % PUBLIC_KEY_SIZE];
-        }
-
-        Ok((c, s))
-    }
-
-    /// 计算最终输出 / Hash gamma to get final output
-    fn hash_output(&self, gamma: &[u8; GAMMA_SIZE]) -> [u8; VRF_OUTPUT_SIZE] {
-        let mut output = [0u8; VRF_OUTPUT_SIZE];
-
-        // 简化哈希：异或 gamma 字节
-        for i in 0..VRF_OUTPUT_SIZE {
-            output[i] = gamma[i % GAMMA_SIZE];
-            for j in 1..=3 {
-                output[i] = output[i]
-                    .wrapping_mul(31)
-                    .wrapping_add(gamma[(i + j * 8) % GAMMA_SIZE]);
-            }
-        }
-
-        output
-    }
+    // M-02 (2026-05-08): removed dead helpers compute_gamma /
+    // generate_schnorr_proof / hash_output — superseded by schnorrkel.
 
     /// 验证 VRF 证明（静态方法）/ Verify VRF proof (static method)
     ///
@@ -319,71 +259,49 @@ impl VRFEngine {
     /// # 返回 / Returns
     /// 如果证明有效则返回 true，否则返回 false
     /// Returns true if proof is valid, false otherwise
-    pub fn verify(
-        public_key: [u8; PUBLIC_KEY_SIZE],
-        input: &[u8],
-        proof: &VRFProof,
-    ) -> bool {
-        // 验证流程：
-        // 1. 检查 proof.gamma 和 public_key 的关系
-        // 2. 验证 Schnorr 证明
-        // 3. 验证 output = H(gamma)
-
+    pub fn verify(public_key: [u8; PUBLIC_KEY_SIZE], input: &[u8], proof: &VRFProof) -> bool {
+        // M-02: real schnorrkel verify path (RFC 9381 over Ristretto25519).
         if input.is_empty() {
             return false;
         }
 
-        // 1. 验证 gamma 和 public_key 的关系（简化）
-        let mut gamma_check = [0u8; GAMMA_SIZE];
-        for i in 0..GAMMA_SIZE {
-            gamma_check[i] = public_key[i % PUBLIC_KEY_SIZE] ^ proof.gamma[i];
-        }
+        // Reconstruct schnorrkel public key from 32-byte Ristretto encoding.
+        let pk = match PublicKey::from_bytes(&public_key) {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
 
-        // 2. 验证 Schnorr 证明
-        //
-        // A7 修复: 原实现用 public_key 直接参与 challenge 推导,与 generate 侧
-        // 使用 nonce (由 secret_key 派生) 的路径不一致。现通过 s XOR public_key
-        // 反推 nonce,复算与 generate 相同的 challenge。
-        //
-        // ⚠️ 这不是标准 Schnorr 证明,只是 placeholder VRF 的内部一致性修复。
-        // 主网前必须替换为真正的可验证随机函数实现(schnorrkel / ECVRF)。
-        let mut nonce_recovered = [0u8; VRF_NONCE_SIZE];
-        for i in 0..VRF_NONCE_SIZE {
-            nonce_recovered[i] = proof.s[i % SCHNORR_RESPONSE_SIZE]
-                ^ public_key[i % PUBLIC_KEY_SIZE];
-        }
+        // Reconstruct VRFOutput (gamma) from 32-byte point encoding.
+        let pre_output = match VRFPreOut::from_bytes(&proof.gamma) {
+            Ok(o) => o,
+            Err(_) => return false,
+        };
 
-        let mut challenge_check = [0u8; SCHNORR_CHALLENGE_SIZE];
-        for i in 0..SCHNORR_CHALLENGE_SIZE {
-            challenge_check[i] = proof.gamma[i % GAMMA_SIZE]
-                .wrapping_add(input[i % input.len()])
-                .wrapping_add(nonce_recovered[i % VRF_NONCE_SIZE]);
-        }
+        // Reassemble the 64-byte schnorrkel proof from the 32+32 split.
+        let mut proof_bytes = [0u8; 64];
+        proof_bytes[..32].copy_from_slice(&proof.c);
+        proof_bytes[32..].copy_from_slice(&proof.s);
+        let schnorrkel_proof = match SchnorrkelVRFProof::from_bytes(&proof_bytes) {
+            Ok(p) => p,
+            Err(_) => return false,
+        };
 
-        // Schnorr 验证：c 应该匹配计算的挑战
-        if challenge_check != proof.c {
-            return false;
-        }
+        // Build the same transcript the prover used.
+        let mut transcript = Transcript::new(VRF_DOMAIN_TAG);
+        transcript.append_message(b"input", input);
 
-        // 3. 验证输出是 gamma 的哈希
-        let expected_output = Self::hash_output_static(&proof.gamma);
+        // Verify proof; on success vrf_verify returns the (input, output) pair
+        // we can re-derive the named output from.
+        let (inout, _) = match pk.vrf_verify(transcript, &pre_output, &schnorrkel_proof) {
+            Ok(v) => v,
+            Err(_) => return false,
+        };
+
+        // Defense in depth: re-derive the named output and compare to the
+        // proof's stored `output` field. A mismatch means the proof was
+        // valid for the gamma but the recorded output bytes were tampered.
+        let expected_output = inout.make_bytes::<[u8; VRF_OUTPUT_SIZE]>(b"out");
         expected_output == proof.output
-    }
-
-    /// 哈希输出的静态版本 / Static version of hash_output
-    fn hash_output_static(gamma: &[u8; GAMMA_SIZE]) -> [u8; VRF_OUTPUT_SIZE] {
-        let mut output = [0u8; VRF_OUTPUT_SIZE];
-
-        for i in 0..VRF_OUTPUT_SIZE {
-            output[i] = gamma[i % GAMMA_SIZE];
-            for j in 1..=3 {
-                output[i] = output[i]
-                    .wrapping_mul(31)
-                    .wrapping_add(gamma[(i + j * 8) % GAMMA_SIZE]);
-            }
-        }
-
-        output
     }
 }
 
@@ -477,11 +395,11 @@ pub fn select_verifiers(
 
 /// 256 位无符号整数（简化实现）/ 256-bit unsigned integer (simplified)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct u256 {
+pub struct U256 {
     data: [u64; 4],
 }
 
-impl u256 {
+impl U256 {
     /// 从字节数组创建 / Create from byte array
     pub fn from_bytes(bytes: &[u8; 32]) -> Self {
         let mut data = [0u64; 4];
@@ -494,7 +412,7 @@ impl u256 {
             data[i] = val;
         }
 
-        u256 { data }
+        U256 { data }
     }
 
     /// 转换为 f64 / Convert to f64
@@ -519,7 +437,7 @@ impl u256 {
 
     /// 最大值 / Maximum value
     pub fn max_value() -> Self {
-        u256 {
+        U256 {
             data: [u64::MAX, u64::MAX, u64::MAX, u64::MAX],
         }
     }
@@ -656,9 +574,7 @@ mod tests {
         let mut audit_count = 0;
         for i in 0..100 {
             let input = format!("agent_{}", i).into_bytes();
-            let proof = engine
-                .generate(&input)
-                .expect("Failed to generate proof");
+            let proof = engine.generate(&input).expect("Failed to generate proof");
 
             if should_audit(&proof, 0.03) {
                 audit_count += 1;

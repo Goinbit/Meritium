@@ -1,0 +1,71 @@
+{
+  "config": {
+    "chainId": 888,
+    "chainIdHex": "0x378",
+    "chainName": "Meritium",
+    "homesteadBlock": 0,
+    "daoForkBlock": null,
+    "daoForkSupport": true,
+    "eip150Block": 0,
+    "eip150Hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+    "eip155Block": 0,
+    "eip158Block": 0,
+    "byzantiumBlock": 0,
+    "constantinopleBlock": 0,
+    "petersburgBlock": 0,
+    "istanbulBlock": 0,
+    "muirGlacierBlock": 0,
+    "berlinBlock": 0,
+    "londonBlock": 0,
+    "arrowGlacierBlock": 0,
+    "grayGlacierBlock": 0,
+    "mergeNetsplitBlock": null,
+    "engineType": "monad-bft",
+    "consensusType": "MonadBFT",
+    "minValidators": 15,
+    "maxValidators": 128,
+    "blockTime": 2,
+    "epochLength": 1024
+  },
+  "nonce": "0x0",
+  "timestamp": "0x67001c63",
+  "extraData": "0x4d6572697469756d204765656e6573697320426c6f636b",
+  "gasLimit": "0x1c9c380",
+  "difficulty": "0x0",
+  "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "coinbase": "0x0000000000000000000000000000000000000000",
+  "alloc": {
+    "0x0000000000000000000000000000000000000000": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000000004": {
+      "code": "0x",
+      "storage": {},
+      "balance": "0x0"
+    }
+  },
+  "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "genesisValidators": [
+    {
+      "address": "0x0000000000000000000000000000000000000001",
+      "stake": "0x56bc75e2d630eb20000",
+      "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  ],
+  "agent": {
+    "precompileAddress": "0x0000000000000000000000000000000000000010",
+    "enableAgentStatePartition": true,
+    "maxAgentsPerBlock": 1000,
+    "minAgentStake": "0x56bc75e2d630eb20000"
+  },
+  "comment": {
+    "chainId": "888 = 0x378 (Meritium mainnet)",
+    "blockTime": "2 seconds for fast finality",
+    "epochLength": "1024 blocks per epoch",
+    "minValidators": "Minimum 15 validators required for network launch",
+    "maxValidators": "Maximum 128 validators to maintain decentralization",
+    "alloc": "Zero pre-allocation (no pre-mine) - all MTC minted via PoAW",
+    "consensusType": "MonadBFT (improved HotStuff BFT)",
+    "agentPrecompile": "Address 0x10 reserved for Agent identity verification"
+  }
+}

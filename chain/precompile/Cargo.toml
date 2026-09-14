@@ -1,0 +1,24 @@
+[package]
+name = "meritium-precompile"
+version = "0.1.0"
+edition = "2021"
+description = "Meritium Agent Precompile (0x0101) - EVM precompiled contract for Agent identity verification"
+authors = ["Meritium Team"]
+license = "Apache-2.0"
+
+[dependencies]
+# Core dependencies
+hex = "0.4"
+sha2 = "0.10"
+tiny-keccak = { version = "2.0", features = ["keccak"], optional = true }
+
+[features]
+default = ["keccak"]
+keccak = ["tiny-keccak"]
+
+[dev-dependencies]
+# Development and testing dependencies
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

@@ -6,7 +6,6 @@
 /// 硬顶：10 亿 MTC / Hard cap: 1 billion MTC
 /// 预挖：0 / Pre-mine: 0
 /// 铸造机制：仅通过 PoAW / Minting: PoAW only
-
 use crate::types::EmissionError;
 use serde::{Deserialize, Serialize};
 
@@ -22,9 +21,9 @@ const MAX_SUPPLY: u128 = 1_000_000_000 * 1_000_000_000_000_000_000u128; // 1e18 
 /// Halving interval: every 2 million blocks
 const HALVING_INTERVAL: u64 = 2_000_000;
 
-/// epoch 长度：100000 块
-/// Epoch length: 100,000 blocks
-const EPOCH_LENGTH: u64 = 100_000;
+/// epoch 长度：50,000 块（与 monad-chain-config 对齐）
+/// Epoch length: 50,000 blocks (aligned with monad-chain-config)
+const EPOCH_LENGTH: u64 = 50_000;
 
 // ============================================================================
 // Emission Phase / 排放阶段
@@ -108,21 +107,15 @@ impl EmissionPhase {
     /// 获取该阶段的每块排放率（wei）
     /// Get emission rate per block for this phase (wei)
     pub fn emission_rate_per_block(&self) -> u128 {
-        // 基于 epoch 长度的动态计算
-        // 假设总供应 1e27，分配到各阶段
+        // 与当前链上运行值对齐：基础排放 3 MTC/块。
+        // 细粒度阶段调节通过 PoAW 权重与 halving 路径体现。
         match self {
-            // Genesis: 100M MTC over first 1M blocks ≈ 100 MTC/block
-            EmissionPhase::Genesis => 100_000_000_000_000_000_000u128,
-            // ColdStart: 100M MTC over next 1M blocks ≈ 100 MTC/block
-            EmissionPhase::ColdStart => 100_000_000_000_000_000_000u128,
-            // Growth: 300M MTC over 3M blocks ≈ 100 MTC/block (with bonuses)
-            EmissionPhase::Growth => 75_000_000_000_000_000_000u128,
-            // Maturity: 200M MTC over 2M blocks ≈ 100 MTC/block (reduced)
-            EmissionPhase::Maturity => 50_000_000_000_000_000_000u128,
-            // Stable: 150M MTC over 1.5M blocks with halving
-            EmissionPhase::Stable => 25_000_000_000_000_000_000u128,
-            // Deflation: 100M MTC over 1M blocks
-            EmissionPhase::Deflation => 10_000_000_000_000_000_000u128,
+            EmissionPhase::Genesis => 3_000_000_000_000_000_000u128,
+            EmissionPhase::ColdStart => 3_000_000_000_000_000_000u128,
+            EmissionPhase::Growth => 3_000_000_000_000_000_000u128,
+            EmissionPhase::Maturity => 3_000_000_000_000_000_000u128,
+            EmissionPhase::Stable => 3_000_000_000_000_000_000u128,
+            EmissionPhase::Deflation => 3_000_000_000_000_000_000u128,
             // Equilibrium: 0 (only fees)
             EmissionPhase::Equilibrium => 0,
         }
@@ -259,16 +252,23 @@ impl EmissionSchedule {
         let new_total = self
             .total_minted
             .checked_add(amount)
-            .ok_or(EmissionError::Generic("Overflow in total_minted".to_string()))?;
+            .ok_or(EmissionError::Generic(
+                "Overflow in total_minted".to_string(),
+            ))?;
 
         if new_total > self.max_supply {
-            return Err(EmissionError::ExceedsMaxSupply(amount, self.max_supply - self.total_minted));
+            return Err(EmissionError::ExceedsMaxSupply(
+                amount,
+                self.max_supply - self.total_minted,
+            ));
         }
 
-        let new_epoch_emission = self
-            .current_epoch_emission
-            .checked_add(amount)
-            .ok_or(EmissionError::Generic("Overflow in epoch_emission".to_string()))?;
+        let new_epoch_emission =
+            self.current_epoch_emission
+                .checked_add(amount)
+                .ok_or(EmissionError::Generic(
+                    "Overflow in epoch_emission".to_string(),
+                ))?;
 
         if new_epoch_emission > self.epoch_limit {
             return Err(EmissionError::ExceedsEpochLimit(
@@ -348,7 +348,10 @@ impl EmissionSchedule {
 
     /// 手动转移到特定阶段（用于测试或治理）
     /// Manually transition to a phase (for testing or governance)
-    pub fn force_phase_transition(&mut self, new_phase: EmissionPhase) -> Result<(), EmissionError> {
+    pub fn force_phase_transition(
+        &mut self,
+        new_phase: EmissionPhase,
+    ) -> Result<(), EmissionError> {
         let (lower, upper) = new_phase.supply_range();
         let supply_percentage = (self.total_minted * 100) / self.max_supply;
 
@@ -429,6 +432,59 @@ impl EmissionSchedule {
     pub fn halving_interval(&self) -> u64 {
         self.halving_interval_blocks
     }
+
+    // ========================================================================
+    // B5: Stateless halving helpers — for proposer-path oracle integration.
+    //
+    // 这些是 stateless 的(不需要持有 EmissionSchedule 实例),只依赖 block_num
+    // 和 HALVING_INTERVAL 常量。供 chain/meritium-node 的 oracle 使用,在
+    // 每个 block proposal 时计算 halving 后的 per-block reward。
+    // ========================================================================
+
+    /// 按 block 高度计算 halving 次数(stateless,deterministic)。
+    /// Calculate halving count at a given block height (stateless, deterministic).
+    ///
+    /// 公式:`halving_count = block_num / HALVING_INTERVAL`。
+    /// 同一 block_num 在所有 validator 上必须返回相同值,这是 BFT 共识必需。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use meritium_poaw_engine::EmissionSchedule;
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(0), 0);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(1_999_999), 0);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(2_000_000), 1);
+    /// assert_eq!(EmissionSchedule::halving_count_at_block(4_000_000), 2);
+    /// ```
+    pub const fn halving_count_at_block(block_num: u64) -> u64 {
+        block_num / HALVING_INTERVAL
+    }
+
+    /// 把 base reward(wei)按指定 block 的 halving 次数缩减。
+    /// Apply halving factor to a base reward amount at the given block.
+    ///
+    /// 用 `>>` shift 实现,halving_count >= 128 时返回 0(防止 UB)。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use meritium_poaw_engine::EmissionSchedule;
+    /// let base = 3_000_000_000_000_000_000u128; // 3 MTC in wei
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 0), base);
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 2_000_000), base / 2);
+    /// assert_eq!(EmissionSchedule::halve_reward_at_block(base, 4_000_000), base / 4);
+    /// ```
+    pub fn halve_reward_at_block(base_reward_wei: u128, block_num: u64) -> u128 {
+        let halving = Self::halving_count_at_block(block_num);
+        let shift = halving.min(127) as u32;
+        base_reward_wei.checked_shr(shift).unwrap_or(0)
+    }
+
+    /// 公开 HALVING_INTERVAL 常量(用于 oracle 配置文档化)。
+    /// Expose HALVING_INTERVAL constant for oracle wiring (block count between halvings).
+    pub const fn halving_interval_blocks_const() -> u64 {
+        HALVING_INTERVAL
+    }
 }
 
 impl Default for EmissionSchedule {
@@ -440,6 +496,29 @@ impl Default for EmissionSchedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mint_to_percentage(schedule: &mut EmissionSchedule, target_percent: u64) {
+        let target_amount = (MAX_SUPPLY / 100) * target_percent as u128;
+
+        while schedule.total_minted() < target_amount {
+            if schedule.get_max_epoch_emission() == 0 {
+                schedule.advance_epoch();
+                continue;
+            }
+
+            let remaining = target_amount.saturating_sub(schedule.total_minted());
+            let chunk = remaining.min(schedule.get_max_epoch_emission());
+            assert!(
+                chunk > 0,
+                "expected positive mint chunk before reaching target"
+            );
+            schedule.record_mint(chunk).unwrap();
+
+            if schedule.total_minted() < target_amount {
+                schedule.advance_epoch();
+            }
+        }
+    }
 
     #[test]
     fn test_emission_phase_sequence() {
@@ -549,8 +628,7 @@ mod tests {
         assert_eq!(schedule.get_progress_percentage(), 0);
 
         // Mint 10% of supply
-        let amount = MAX_SUPPLY / 10;
-        schedule.record_mint(amount).unwrap();
+        mint_to_percentage(&mut schedule, 10);
         assert_eq!(schedule.get_progress_percentage(), 10);
     }
 
@@ -560,8 +638,7 @@ mod tests {
         assert_eq!(schedule.current_phase(), EmissionPhase::Genesis);
 
         // Mint enough to reach 15%
-        let amount = (MAX_SUPPLY / 100) * 15;
-        schedule.record_mint(amount).unwrap();
+        mint_to_percentage(&mut schedule, 15);
         assert_eq!(schedule.current_phase(), EmissionPhase::ColdStart);
     }
 
@@ -569,29 +646,20 @@ mod tests {
     fn test_phase_transition_through_all_phases() {
         let mut schedule = EmissionSchedule::new();
 
-        // Genesis -> ColdStart (10%)
-        let step = MAX_SUPPLY / 100;
-        for _ in 0..15 {
-            schedule.record_mint(step).ok();
-        }
+        // Genesis -> ColdStart (15%)
+        mint_to_percentage(&mut schedule, 15);
         assert_eq!(schedule.current_phase(), EmissionPhase::ColdStart);
 
         // Advance to Growth (25%)
-        for _ in 0..10 {
-            schedule.record_mint(step).ok();
-        }
+        mint_to_percentage(&mut schedule, 25);
         assert_eq!(schedule.current_phase(), EmissionPhase::Growth);
 
         // Advance to Maturity (60%)
-        for _ in 0..35 {
-            schedule.record_mint(step).ok();
-        }
+        mint_to_percentage(&mut schedule, 60);
         assert_eq!(schedule.current_phase(), EmissionPhase::Maturity);
 
         // Advance to Stable (80%)
-        for _ in 0..20 {
-            schedule.record_mint(step).ok();
-        }
+        mint_to_percentage(&mut schedule, 80);
         assert_eq!(schedule.current_phase(), EmissionPhase::Stable);
     }
 
@@ -617,7 +685,8 @@ mod tests {
     #[test]
     fn test_halving_factor() {
         let schedule = EmissionSchedule::new();
-        assert_eq!(schedule.get_halving_factor(), 1_000_000_000_000_000_000u128); // 1.0
+        assert_eq!(schedule.get_halving_factor(), 1_000_000_000_000_000_000u128);
+        // 1.0
     }
 
     #[test]
@@ -659,8 +728,7 @@ mod tests {
         let mut schedule = EmissionSchedule::new();
 
         // Mint to reach 15% (within ColdStart range)
-        let amount = (MAX_SUPPLY / 100) * 15;
-        schedule.record_mint(amount).unwrap();
+        mint_to_percentage(&mut schedule, 15);
 
         // Force transition to ColdStart
         assert!(schedule
@@ -683,10 +751,9 @@ mod tests {
     fn test_large_mint_operations() {
         let mut schedule = EmissionSchedule::new();
 
-        // Large mint within limits
-        let amount = MAX_SUPPLY / 2;
-        assert!(schedule.record_mint(amount).is_ok());
-        assert_eq!(schedule.total_minted(), amount);
+        // Large aggregate mint should succeed when split by epoch limits
+        mint_to_percentage(&mut schedule, 50);
+        assert_eq!(schedule.total_minted(), MAX_SUPPLY / 2);
     }
 
     #[test]
@@ -720,5 +787,82 @@ mod tests {
         assert!(EmissionPhase::Genesis.emission_rate_per_block() > 0);
         assert!(EmissionPhase::Growth.emission_rate_per_block() > 0);
         assert_eq!(EmissionPhase::Equilibrium.emission_rate_per_block(), 0);
+    }
+
+    // ========================================================================
+    // B5: stateless halving helpers (proposer-path integration)
+    // ========================================================================
+
+    #[test]
+    fn b5_halving_count_at_block_boundaries() {
+        assert_eq!(EmissionSchedule::halving_count_at_block(0), 0);
+        assert_eq!(EmissionSchedule::halving_count_at_block(1), 0);
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL - 1),
+            0
+        );
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL),
+            1
+        );
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL * 2),
+            2
+        );
+        assert_eq!(
+            EmissionSchedule::halving_count_at_block(HALVING_INTERVAL * 64),
+            64
+        );
+    }
+
+    #[test]
+    fn b5_halve_reward_at_block_geometric() {
+        let base = 3_000_000_000_000_000_000u128; // 3 MTC in wei
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, 0), base);
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL - 1),
+            base
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL),
+            base / 2
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL * 2),
+            base / 4
+        );
+        assert_eq!(
+            EmissionSchedule::halve_reward_at_block(base, HALVING_INTERVAL * 10),
+            base / 1024
+        );
+    }
+
+    #[test]
+    fn b5_halve_reward_saturates_to_zero_far_future() {
+        let base = 3_000_000_000_000_000_000u128;
+        // 远超 128 次减半 → 应安全返回 0 (不 panic)
+        let far = HALVING_INTERVAL * 200;
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, far), 0);
+        // 边界:正好 128 次
+        let edge = HALVING_INTERVAL * 128;
+        assert_eq!(EmissionSchedule::halve_reward_at_block(base, edge), 0);
+    }
+
+    #[test]
+    fn b5_halving_interval_const_matches_instance() {
+        // 常量 fn 必须跟实例方法返回值一致(防止漂移)
+        let schedule = EmissionSchedule::new();
+        assert_eq!(
+            EmissionSchedule::halving_interval_blocks_const(),
+            schedule.halving_interval()
+        );
+    }
+
+    #[test]
+    fn b5_per_agent_phase_a_reward_at_first_halving() {
+        // Phase A 每 Agent 0.594 MTC,第一次减半后应是 0.297 MTC (wei 级精确)
+        let per_agent_wei: u128 = 594_000_000_000_000_000;
+        let halved = EmissionSchedule::halve_reward_at_block(per_agent_wei, HALVING_INTERVAL);
+        assert_eq!(halved, 297_000_000_000_000_000);
     }
 }

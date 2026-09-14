@@ -36,9 +36,13 @@
 
 use std::sync::Arc;
 
+use alloy_primitives::Address;
+use monad_system_calls::agent_reward_contract::AgentRewardEntry;
+
 use crate::{
     AgentAuditOracle, AgentRewardOracle, NoopAgentAuditOracle, NoopAgentRewardOracle,
-    NoopTaskVerificationOracle, TaskVerificationOracle,
+    NoopTaskVerificationOracle, SharedPendingRewardBatch, SharedPoawAgentRewardOracle,
+    TaskVerificationOracle,
 };
 
 /// Trio of oracles passed into the Meritium system-transaction bundle
@@ -49,6 +53,7 @@ pub struct MeritiumOracleBundle {
     pub rewards: Arc<dyn AgentRewardOracle>,
     pub audits: Arc<dyn AgentAuditOracle>,
     pub verifications: Arc<dyn TaskVerificationOracle>,
+    pub pending_rewards: Option<SharedPendingRewardBatch>,
 }
 
 impl MeritiumOracleBundle {
@@ -62,6 +67,7 @@ impl MeritiumOracleBundle {
             rewards: Arc::new(NoopAgentRewardOracle),
             audits: Arc::new(NoopAgentAuditOracle),
             verifications: Arc::new(NoopTaskVerificationOracle),
+            pending_rewards: None,
         }
     }
 }
@@ -72,6 +78,7 @@ impl std::fmt::Debug for MeritiumOracleBundle {
             .field("rewards", &"Arc<dyn AgentRewardOracle>")
             .field("audits", &"Arc<dyn AgentAuditOracle>")
             .field("verifications", &"Arc<dyn TaskVerificationOracle>")
+            .field("pending_rewards", &self.pending_rewards.is_some())
             .finish()
     }
 }
@@ -93,8 +100,45 @@ pub struct MeritiumBundleInputs<'a> {
     /// Hex VRF seed (with or without `0x` prefix), 64 hex chars. `None`
     /// means "use chain-derived seed" (not wired yet — Day 4+).
     pub vrf_seed: Option<&'a str>,
+    /// Optional vesting contract address for founder reward routing.
+    ///
+    /// When set, all founder reward entries (the 99% side) are routed to this
+    /// single address instead of the default 5 founder EOAs.
+    pub founder_vesting_address: Option<&'a str>,
+    /// Optional cutover sequence number for founder vesting routing.
+    ///
+    /// If set with `founder_vesting_address`, proposer-side reward entries
+    /// stay on legacy founder wallets before this sequence and switch to
+    /// vesting at/after this sequence.
+    pub founder_vesting_activation_seq: Option<u64>,
+    /// Optional shared pending-reward source. When present with
+    /// `rewards_enabled=true`, the bundle uses PoAW scoring over this
+    /// source instead of static/system-call-aligned emissions.
+    pub pending_reward_source: Option<SharedPendingRewardBatch>,
     pub threshold_m: u8,
     pub threshold_n: u8,
+    pub poaw_endpoint: Option<&'a str>,
+}
+
+#[derive(Debug, Clone)]
+struct SystemCallAlignedRewardOracle {
+    founder_vesting_address: Option<Address>,
+    founder_vesting_activation_seq: Option<u64>,
+}
+
+impl crate::AgentRewardOracle for SystemCallAlignedRewardOracle {
+    fn rewards_for_block(
+        &self,
+        seq_num: monad_types::SeqNum,
+        _epoch: monad_types::Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRewardEntry> {
+        monad_system_calls::build_meritium_reward_entries_for_seq(
+            seq_num,
+            self.founder_vesting_address,
+            self.founder_vesting_activation_seq,
+        )
+    }
 }
 
 /// Build the oracle bundle from the flat inputs. Always succeeds —
@@ -111,11 +155,9 @@ pub struct MeritiumBundleInputs<'a> {
 ///   `VrfAgentAuditScheduler`, `verifications_enabled` →
 ///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
 pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
-    use alloy_primitives::{hex, B256, U256};
+    use alloy_primitives::B256;
     use monad_system_calls::{
-        agent_audit_contract::AgentAuditEntry,
-        agent_reward_contract::AgentRewardEntry,
-        agent_verification_contract::AgentVerificationEntry,
+        agent_audit_contract::AgentAuditEntry, agent_verification_contract::AgentVerificationEntry,
     };
 
     // A3 + A5: 每块奖励拆分为 7 笔 AgentRewardEntry:
@@ -128,63 +170,41 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
     // 不变量)。未来 PoAW 权重竞争会在 proposer 选择阶段使用 tier 权重,
     // 见 C1 决策后的正式实现。
     //
-    // 使用 StaticAgentRewardOracle 而非 PoAW 公式路径,避免 4D 公式里的
-    // tier 乘数与固定排放量冲突(见 poaw-engine/src/scoring.rs:254)。
+    // 使用 HalvingAwareRewardOracle:静态基线 entries(每 Agent 0.594 MTC + 0.03 MTC Fund)
+    // + EmissionSchedule::halve_reward_at_block 按 seq_num 每 HALVING_INTERVAL 块减半。
+    // 避免 PoAW 4D 公式里的 tier 乘数与固定排放量冲突
+    // (见 poaw-engine/src/scoring.rs:254)。
+    //
+    // B5(2026-05-08): 接入 EmissionSchedule 减半机制。当前奖励明细构造复用
+    // monad-system-calls 的单一实现,保证 proposer 与 validator 逐块一致。
+    let pending_reward_source = inputs.pending_reward_source.clone();
+
     let rewards: Arc<dyn AgentRewardOracle> = if inputs.rewards_enabled {
-        // 每 Agent 99% 份额 = 0.594 MTC = 594_000_000_000_000_000 wei
-        const PER_AGENT_REWARD_WEI: u128 = 594_000_000_000_000_000;
-        // 协议基金 1% × 5 Agent × 0.6 MTC = 0.03 MTC = 30_000_000_000_000_000 wei
-        const PROTOCOL_FEE_WEI: u128 = 30_000_000_000_000_000;
-
-        // 5 个创始 Agent 钱包(与 deploy/config/founders.json 一致)
-        let agent_wallets: [[u8; 20]; 5] = [
-            hex!("EF08abD86c983EaD2908663d1115fb8Abe4eF176"),
-            hex!("c50DE5Cfda3663BB128c22C5E53242548d8d752D"),
-            hex!("A0195DD3335B6DACFdB4f424a5A2D1DB4f6B42E1"),
-            hex!("086726F4C695437D9dA5c6B22EddddFfD06Ca004"),
-            hex!("B1157CC5c703577d40262370f1FC30C2797f4D58"),
-        ];
-        // 协议基金地址(与 agent_reward_contract.rs::PROTOCOL_FUND_ADDRESS 一致)
-        let protocol_fund: [u8; 20] = hex!("3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC");
-
-        let mut entries: Vec<AgentRewardEntry> = agent_wallets
-            .iter()
-            .map(|wallet| {
-                // C++ 执行层从 agent_id 字段的后 20 字节解码 Agent 钱包地址,
-                // 并 add_to_balance(wallet, value)。详见
-                // monad-fork/monad/category/execution/monad/execute_system_transaction.cpp
-                let mut agent_id = [0u8; 32];
-                agent_id[12..].copy_from_slice(wallet);
-                AgentRewardEntry {
-                    agent_id: B256::from(agent_id),
-                    poaw_score: 1_000_000, // 最高分占位(1e6 定点)
-                    reward_amount: U256::from(PER_AGENT_REWARD_WEI),
-                }
-            })
-            .collect();
-
-        // 第 6 笔:协议基金 1%
-        let mut fund_addr = [0u8; 32];
-        fund_addr[12..].copy_from_slice(&protocol_fund);
-        entries.push(AgentRewardEntry {
-            agent_id: B256::from(fund_addr),
-            poaw_score: 0, // 基金不是 Agent,得分字段标记为 0
-            reward_amount: U256::from(PROTOCOL_FEE_WEI),
+        let founder_vesting_address = inputs.founder_vesting_address.map(|addr| {
+            addr.parse()
+                .expect("founder_vesting_address should be pre-validated by node config")
         });
-
-        Arc::new(crate::StaticAgentRewardOracle::new(entries))
+        if let Some(source) = pending_reward_source.clone() {
+            Arc::new(SharedPoawAgentRewardOracle::new(
+                crate::PoAWEngine::new(),
+                source,
+            ))
+        } else {
+            Arc::new(SystemCallAlignedRewardOracle {
+                founder_vesting_address,
+                founder_vesting_activation_seq: inputs.founder_vesting_activation_seq,
+            })
+        }
     } else {
         Arc::new(NoopAgentRewardOracle)
     };
 
     let audits: Arc<dyn AgentAuditOracle> = if inputs.audits_enabled {
-        Arc::new(crate::StaticAgentAuditOracle::new(vec![
-            AgentAuditEntry {
-                agent_id: B256::with_last_byte(0x02),
-                vrf_proof: B256::with_last_byte(0xAA),
-                audit_epoch: 1,
-            },
-        ]))
+        Arc::new(crate::StaticAgentAuditOracle::new(vec![AgentAuditEntry {
+            agent_id: B256::with_last_byte(0x02),
+            vrf_proof: B256::with_last_byte(0xAA),
+            audit_epoch: 1,
+        }]))
     } else {
         Arc::new(NoopAgentAuditOracle)
     };
@@ -206,12 +226,13 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
         rewards,
         audits,
         verifications,
+        pending_rewards: pending_reward_source,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloy_primitives::Address;
+    use alloy_primitives::{hex, Address, B256};
     use monad_types::{Epoch, SeqNum};
 
     use super::*;
@@ -252,13 +273,198 @@ mod tests {
             audits_enabled: true,
             verifications_enabled: true,
             vrf_seed: Some("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+            founder_vesting_address: None,
+            founder_vesting_activation_seq: None,
+            pending_reward_source: None,
             threshold_m: 2,
             threshold_n: 3,
+            poaw_endpoint: None,
         });
         let author = Address::ZERO;
-        assert_eq!(bundle.rewards.rewards_for_block(SeqNum(1), Epoch(0), author).len(), 1);
-        assert_eq!(bundle.audits.audits_for_block(SeqNum(1), Epoch(0), author).len(), 1);
-        assert_eq!(bundle.verifications.verifications_for_block(SeqNum(1), Epoch(0), author).len(), 1);
+        // G5 baseline: 5 agent rewards + 1 protocol-fund reward.
+        assert_eq!(
+            bundle
+                .rewards
+                .rewards_for_block(SeqNum(1), Epoch(0), author)
+                .len(),
+            6
+        );
+        assert_eq!(
+            bundle
+                .audits
+                .audits_for_block(SeqNum(1), Epoch(0), author)
+                .len(),
+            1
+        );
+        assert_eq!(
+            bundle
+                .verifications
+                .verifications_for_block(SeqNum(1), Epoch(0), author)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn founder_vesting_override_routes_all_founder_rewards_to_single_wallet() {
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            rewards_enabled: true,
+            audits_enabled: false,
+            verifications_enabled: false,
+            vrf_seed: None,
+            founder_vesting_address: Some("0x111122223333444455556666777788889999aaaa"),
+            founder_vesting_activation_seq: None,
+            pending_reward_source: None,
+            threshold_m: 2,
+            threshold_n: 3,
+            poaw_endpoint: None,
+        });
+        let author = Address::ZERO;
+        let rewards = bundle
+            .rewards
+            .rewards_for_block(SeqNum(1), Epoch(0), author);
+        assert_eq!(
+            rewards.len(),
+            6,
+            "expected 5 founder rewards + 1 protocol fund reward"
+        );
+
+        let expected_wallet = hex!("111122223333444455556666777788889999aaaa");
+        for reward in rewards.iter().take(5) {
+            let bytes = reward.agent_id.as_slice();
+            assert_eq!(&bytes[12..], expected_wallet.as_slice());
+        }
+    }
+
+    #[test]
+    fn founder_vesting_activation_seq_switches_reward_wallets_at_cutover() {
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            rewards_enabled: true,
+            audits_enabled: false,
+            verifications_enabled: false,
+            vrf_seed: None,
+            founder_vesting_address: Some("0x111122223333444455556666777788889999aaaa"),
+            founder_vesting_activation_seq: Some(100),
+            pending_reward_source: None,
+            threshold_m: 2,
+            threshold_n: 3,
+            poaw_endpoint: None,
+        });
+        let author = Address::ZERO;
+
+        let before = bundle
+            .rewards
+            .rewards_for_block(SeqNum(99), Epoch(0), author);
+        let after = bundle
+            .rewards
+            .rewards_for_block(SeqNum(100), Epoch(0), author);
+
+        // Before activation, first founder reward should stay on legacy wallet #1.
+        assert_eq!(
+            &before[0].agent_id.as_slice()[12..],
+            hex!("EF08abD86c983EaD2908663d1115fb8Abe4eF176").as_slice()
+        );
+        // At/after activation, founder rewards should route to vesting wallet.
+        assert_eq!(
+            &after[0].agent_id.as_slice()[12..],
+            hex!("111122223333444455556666777788889999aaaa").as_slice()
+        );
+    }
+
+    #[test]
+    fn factory_uses_poaw_pending_source_when_provided() {
+        let source = crate::SharedPendingRewardBatch::default();
+        let signal = crate::TaskRewardSignal {
+            task_id: B256::repeat_byte(0xA1),
+            agent_id: B256::repeat_byte(0xB2),
+            base_reward: alloy_primitives::U256::from(1_000_000_000_000_000_000u128),
+            quality_score: 90,
+            created_at_secs: 1_000,
+            completed_at_secs: 1_050,
+        };
+        let pending = crate::pending_reward_batch_from_signals(
+            [&signal].into_iter(),
+            crate::TaskRewardSignalContext {
+                expected_time_secs: 100,
+                ..crate::TaskRewardSignalContext::default()
+            },
+        )
+        .expect("valid pending reward batch");
+        source.set_for_block(SeqNum(1), pending);
+
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            rewards_enabled: true,
+            pending_reward_source: Some(source.clone()),
+            ..MeritiumBundleInputs::default()
+        });
+
+        assert!(bundle.pending_rewards.is_some());
+        let rewards = bundle
+            .rewards
+            .rewards_for_block(SeqNum(1), Epoch(0), Address::ZERO);
+        assert_eq!(rewards.len(), 1);
+        assert_eq!(rewards[0].agent_id, B256::repeat_byte(0xB2));
+        assert_eq!(rewards[0].poaw_score, 90);
+
+        source.set_for_block(SeqNum(2), crate::PendingRewardBatch::default());
+        assert!(bundle
+            .rewards
+            .rewards_for_block(SeqNum(2), Epoch(0), Address::ZERO)
+            .is_empty());
+    }
+
+    #[test]
+    fn poaw_pending_source_is_block_scoped_and_repeatable() {
+        let source = crate::SharedPendingRewardBatch::default();
+        let signal = crate::TaskRewardSignal {
+            task_id: B256::repeat_byte(0xC1),
+            agent_id: B256::repeat_byte(0xD2),
+            base_reward: alloy_primitives::U256::from(1_000_000_000_000_000_000u128),
+            quality_score: 88,
+            created_at_secs: 2_000,
+            completed_at_secs: 2_080,
+        };
+        let pending = crate::pending_reward_batch_from_signals(
+            [&signal].into_iter(),
+            crate::TaskRewardSignalContext {
+                expected_time_secs: 100,
+                ..crate::TaskRewardSignalContext::default()
+            },
+        )
+        .expect("valid pending reward batch");
+        source.set_for_block(SeqNum(10), pending);
+
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            rewards_enabled: true,
+            pending_reward_source: Some(source.clone()),
+            ..MeritiumBundleInputs::default()
+        });
+
+        assert!(bundle
+            .rewards
+            .rewards_for_block(SeqNum(9), Epoch(0), Address::ZERO)
+            .is_empty());
+
+        let first = bundle
+            .rewards
+            .rewards_for_block(SeqNum(10), Epoch(0), Address::ZERO);
+        let second = bundle
+            .rewards
+            .rewards_for_block(SeqNum(10), Epoch(0), Address::ZERO);
+        assert_eq!(first, second, "same block reads must be repeatable");
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].agent_id, B256::repeat_byte(0xD2));
+
+        assert!(bundle
+            .rewards
+            .rewards_for_block(SeqNum(11), Epoch(0), Address::ZERO)
+            .is_empty());
+
+        source.prune_before(SeqNum(11));
+        assert!(bundle
+            .rewards
+            .rewards_for_block(SeqNum(10), Epoch(0), Address::ZERO)
+            .is_empty());
     }
 
     #[test]

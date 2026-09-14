@@ -43,20 +43,26 @@
 //! Tests and dry-run binaries can use [`NoopAgentRewardOracle`] or
 //! [`StaticAgentRewardOracle`] to bypass scoring.
 
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::Path,
+    sync::{Arc, RwLock},
+};
+
 use alloy_primitives::{Address, B256, U256};
 use monad_system_calls::{
-    agent_audit_contract::AgentAuditEntry,
-    agent_reward_contract::AgentRewardEntry,
+    agent_audit_contract::AgentAuditEntry, agent_reward_contract::AgentRewardEntry,
     agent_verification_contract::AgentVerificationEntry,
 };
 use monad_types::{Epoch, SeqNum};
 
 use meritium_poaw_engine::{
-    PoAWEngine, RewardResult, TaskSubmission, TaskValueTable, VRFEngine, VRFProof,
-    select_verifiers,
+    select_verifiers, AgentTier, PoAWEngine, RewardResult, TaskSubmission, TaskType, VRFEngine,
 };
 
 pub mod node_bundle;
+pub mod validator_registry;
 pub use node_bundle::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle};
 
 // ----------------------------------------------------------------------------
@@ -131,6 +137,104 @@ impl AgentRewardOracle for StaticAgentRewardOracle {
 }
 
 // ----------------------------------------------------------------------------
+// B5: HalvingAwareRewardOracle — Static base entries with per-block halving.
+// ----------------------------------------------------------------------------
+
+/// Static reward entries (e.g. Phase A 5 Agent + 1% Fund) with halving
+/// applied per block via `EmissionSchedule::halve_reward_at_block`.
+///
+/// Determinism contract: given identical `seq_num`, all validators must
+/// derive identical halving factor and identical scaled `reward_amount`.
+/// We satisfy this by depending only on `seq_num.0` and the chain-wide
+/// `HALVING_INTERVAL` constant from `meritium_poaw_engine::EmissionSchedule`.
+///
+/// # When does an entry get dropped?
+///
+/// If the per-entry `reward_amount` shifts to zero (block_num is far
+/// enough into the future that the smallest tracked unit halves to 0),
+/// the entry is omitted from the returned vec rather than emitted as a
+/// zero-value system transaction. C++ system-tx validation rejects
+/// zero-value reward txs (see validate_system_transaction.cpp).
+///
+/// # Example
+///
+/// ```ignore
+/// // Doctest is `ignore`d because monad-system-calls is a path dep that
+/// // requires monad-bft Meritium fork to be checked out (agent_*_contract
+/// // modules). The unit tests in `meritium-node/tests/oracle_test.rs` cover
+/// // the same scenarios at compile time when the full source tree is present.
+/// use alloy_primitives::{Address, B256, U256};
+/// use meritium_node::{AgentRewardOracle, HalvingAwareRewardOracle};
+/// use monad_system_calls::agent_reward_contract::AgentRewardEntry;
+/// use monad_types::{Epoch, SeqNum};
+///
+/// let entries = vec![AgentRewardEntry {
+///     agent_id: B256::ZERO,
+///     poaw_score: 0,
+///     reward_amount: U256::from(594_000_000_000_000_000u128),
+/// }];
+/// let oracle = HalvingAwareRewardOracle::new(entries);
+///
+/// // Block 0 → no halving
+/// assert_eq!(
+///     oracle.rewards_for_block(SeqNum(0), Epoch(1), Address::ZERO)[0].reward_amount,
+///     U256::from(594_000_000_000_000_000u128)
+/// );
+/// // Block at first halving boundary → /2
+/// assert_eq!(
+///     oracle.rewards_for_block(SeqNum(2_000_000), Epoch(1), Address::ZERO)[0].reward_amount,
+///     U256::from(297_000_000_000_000_000u128)
+/// );
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct HalvingAwareRewardOracle {
+    base_entries: Vec<AgentRewardEntry>,
+}
+
+impl HalvingAwareRewardOracle {
+    pub fn new(base_entries: Vec<AgentRewardEntry>) -> Self {
+        Self { base_entries }
+    }
+
+    /// Borrow the unscaled base entries (for test/audit).
+    pub fn base_entries(&self) -> &[AgentRewardEntry] {
+        &self.base_entries
+    }
+}
+
+impl AgentRewardOracle for HalvingAwareRewardOracle {
+    fn rewards_for_block(
+        &self,
+        seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRewardEntry> {
+        use meritium_poaw_engine::EmissionSchedule;
+
+        let halving_count = EmissionSchedule::halving_count_at_block(seq_num.0);
+        let shift = halving_count.min(127) as usize;
+
+        self.base_entries
+            .iter()
+            .filter_map(|entry| {
+                // U256 right-shift by usize is safe for shift < 256.
+                // We've already capped at 127 above to avoid undefined behaviour.
+                let scaled = entry.reward_amount >> shift;
+                if scaled.is_zero() {
+                    None
+                } else {
+                    Some(AgentRewardEntry {
+                        agent_id: entry.agent_id,
+                        poaw_score: entry.poaw_score,
+                        reward_amount: scaled,
+                    })
+                }
+            })
+            .collect()
+    }
+}
+
+// ----------------------------------------------------------------------------
 // PoAW-driven oracle
 // ----------------------------------------------------------------------------
 
@@ -176,6 +280,805 @@ pub struct PendingRewardItem {
     pub submission: TaskSubmission,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SharedPendingRewardBatch {
+    inner: Arc<RwLock<BTreeMap<u64, PendingRewardBatch>>>,
+}
+
+impl SharedPendingRewardBatch {
+    pub fn new(pending: PendingRewardBatch) -> Self {
+        let source = Self::default();
+        source.set(pending);
+        source
+    }
+
+    /// Compatibility helper for tests/tools that do not need block scoping.
+    /// Runtime reward production should prefer [`Self::set_for_block`].
+    pub fn set(&self, pending: PendingRewardBatch) {
+        self.set_for_block(SeqNum(0), pending);
+    }
+
+    /// Compatibility helper for tests/tools that do not need block scoping.
+    /// Runtime reward production should prefer [`Self::snapshot_for_block`].
+    pub fn snapshot(&self) -> PendingRewardBatch {
+        self.snapshot_for_block(SeqNum(0))
+    }
+
+    pub fn set_for_block(&self, seq_num: SeqNum, pending: PendingRewardBatch) {
+        self.inner
+            .write()
+            .expect("pending reward batch lock poisoned")
+            .insert(seq_num.0, pending);
+    }
+
+    pub fn snapshot_for_block(&self, seq_num: SeqNum) -> PendingRewardBatch {
+        self.inner
+            .read()
+            .expect("pending reward batch lock poisoned")
+            .get(&seq_num.0)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub fn prune_before(&self, seq_num: SeqNum) {
+        self.inner
+            .write()
+            .expect("pending reward batch lock poisoned")
+            .retain(|block_num, _| *block_num >= seq_num.0);
+    }
+}
+
+/// MVP default used when TaskMarket does not emit a task-specific
+/// expected-time field. It matches the TaskMarket deadline constant.
+pub const TASK_REWARD_SIGNAL_DEFAULT_EXPECTED_TIME_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Chain event shape emitted by `TaskMarket.TaskRewardSignal`.
+///
+/// This is intentionally storage/event-shaped, not PoAW-engine-shaped:
+/// the bridge converts it into [`TaskSubmission`] only after applying the
+/// deterministic context below.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignal {
+    pub task_id: B256,
+    pub agent_id: B256,
+    pub base_reward: U256,
+    pub quality_score: u64,
+    pub created_at_secs: u64,
+    pub completed_at_secs: u64,
+}
+
+/// Deterministic defaults needed to convert a TaskMarket reward signal
+/// into a PoAW [`TaskSubmission`].
+///
+/// Later event-indexer wiring can fill these from AgentRegistry,
+/// ReputationOracle, and the event block number. Keeping them explicit
+/// prevents hidden RPC reads inside the consensus reward oracle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignalContext {
+    pub task_type: TaskType,
+    pub expected_time_secs: u64,
+    pub agent_tier: AgentTier,
+    pub agent_reputation: u64,
+    pub submission_block: u64,
+    pub completion_block: u64,
+}
+
+impl Default for TaskRewardSignalContext {
+    fn default() -> Self {
+        Self {
+            task_type: TaskType::Compute,
+            expected_time_secs: TASK_REWARD_SIGNAL_DEFAULT_EXPECTED_TIME_SECS,
+            agent_tier: AgentTier::Tier1,
+            agent_reputation: 500,
+            submission_block: 0,
+            completion_block: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRewardSignalError {
+    InvalidQualityScore(u64),
+    ZeroBaseReward,
+    BaseRewardTooLarge(U256),
+    CompletedBeforeCreated {
+        created_at_secs: u64,
+        completed_at_secs: u64,
+    },
+    ZeroExpectedTime,
+}
+
+pub fn pending_reward_item_from_signal(
+    signal: &TaskRewardSignal,
+    context: TaskRewardSignalContext,
+) -> Result<PendingRewardItem, TaskRewardSignalError> {
+    if signal.quality_score > 100 {
+        return Err(TaskRewardSignalError::InvalidQualityScore(
+            signal.quality_score,
+        ));
+    }
+
+    if signal.completed_at_secs < signal.created_at_secs {
+        return Err(TaskRewardSignalError::CompletedBeforeCreated {
+            created_at_secs: signal.created_at_secs,
+            completed_at_secs: signal.completed_at_secs,
+        });
+    }
+
+    if context.expected_time_secs == 0 {
+        return Err(TaskRewardSignalError::ZeroExpectedTime);
+    }
+
+    let base_reward = signal
+        .base_reward
+        .try_into()
+        .map_err(|_| TaskRewardSignalError::BaseRewardTooLarge(signal.base_reward))?;
+    if base_reward == 0 {
+        return Err(TaskRewardSignalError::ZeroBaseReward);
+    }
+
+    let completion_time_secs = signal.completed_at_secs - signal.created_at_secs;
+
+    Ok(PendingRewardItem {
+        agent_id: signal.agent_id,
+        submission: TaskSubmission::new(
+            signal.agent_id.0,
+            signal.task_id.0,
+            context.task_type,
+            base_reward,
+            signal.quality_score as u8,
+            completion_time_secs,
+            context.expected_time_secs,
+            context.agent_tier,
+            context.agent_reputation,
+            context.submission_block,
+            context.completion_block,
+        ),
+    })
+}
+
+pub fn pending_reward_batch_from_signals<'a>(
+    signals: impl IntoIterator<Item = &'a TaskRewardSignal>,
+    context: TaskRewardSignalContext,
+) -> Result<PendingRewardBatch, TaskRewardSignalError> {
+    let entries = signals
+        .into_iter()
+        .map(|signal| pending_reward_item_from_signal(signal, context))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(PendingRewardBatch { entries })
+}
+
+pub const TASK_REWARD_SIGNAL_EVENT_SIGNATURE: &str =
+    "TaskRewardSignal(bytes32,bytes32,uint256,uint256,uint64,uint64,bytes32,string)";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRewardSignalLogError {
+    InvalidTopicCount { expected: usize, actual: usize },
+    WrongTopic0,
+    DataTooShort { min_len: usize, actual_len: usize },
+    IntegerTooLarge { field: &'static str, value: U256 },
+}
+
+pub fn task_reward_signal_topic0() -> B256 {
+    B256::from(alloy_primitives::keccak256(
+        TASK_REWARD_SIGNAL_EVENT_SIGNATURE.as_bytes(),
+    ))
+}
+
+pub fn decode_task_reward_signal_log(
+    topics: &[B256],
+    data: &[u8],
+) -> Result<TaskRewardSignal, TaskRewardSignalLogError> {
+    if topics.len() != 3 {
+        return Err(TaskRewardSignalLogError::InvalidTopicCount {
+            expected: 3,
+            actual: topics.len(),
+        });
+    }
+    if topics[0] != task_reward_signal_topic0() {
+        return Err(TaskRewardSignalLogError::WrongTopic0);
+    }
+
+    // Non-indexed event data head:
+    // baseReward, qualityScore, createdAt, completedAt, resultHash, resultURI offset.
+    const HEAD_WORDS: usize = 6;
+    const WORD_BYTES: usize = 32;
+    let min_len = HEAD_WORDS * WORD_BYTES;
+    if data.len() < min_len {
+        return Err(TaskRewardSignalLogError::DataTooShort {
+            min_len,
+            actual_len: data.len(),
+        });
+    }
+
+    let base_reward = abi_word_u256(data, 0)?;
+    let quality_score = abi_word_u64(data, 1, "quality_score")?;
+    let created_at_secs = abi_word_u64(data, 2, "created_at_secs")?;
+    let completed_at_secs = abi_word_u64(data, 3, "completed_at_secs")?;
+
+    Ok(TaskRewardSignal {
+        task_id: topics[1],
+        agent_id: topics[2],
+        base_reward,
+        quality_score,
+        created_at_secs,
+        completed_at_secs,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TaskRewardSignalLogRef<'a> {
+    pub topics: &'a [B256],
+    pub data: &'a [u8],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRewardSignalOwnedLog {
+    pub topics: Vec<B256>,
+    pub data: Vec<u8>,
+}
+
+impl TaskRewardSignalOwnedLog {
+    pub fn as_ref(&self) -> TaskRewardSignalLogRef<'_> {
+        TaskRewardSignalLogRef {
+            topics: &self.topics,
+            data: &self.data,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRewardSignalIngestError {
+    Log(TaskRewardSignalLogError),
+    Signal(TaskRewardSignalError),
+}
+
+pub fn ingest_task_reward_signal_logs_for_block<'a>(
+    source: &SharedPendingRewardBatch,
+    seq_num: SeqNum,
+    logs: impl IntoIterator<Item = TaskRewardSignalLogRef<'a>>,
+    context: TaskRewardSignalContext,
+) -> Result<usize, TaskRewardSignalIngestError> {
+    let signals = logs
+        .into_iter()
+        .map(|log| decode_task_reward_signal_log(log.topics, log.data))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(TaskRewardSignalIngestError::Log)?;
+
+    let batch = pending_reward_batch_from_signals(signals.iter(), context)
+        .map_err(TaskRewardSignalIngestError::Signal)?;
+    let count = batch.entries.len();
+    source.set_for_block(seq_num, batch);
+    Ok(count)
+}
+
+pub trait TaskRewardSignalLogProvider {
+    type Error;
+
+    fn task_reward_signal_logs(
+        &self,
+        source_block: SeqNum,
+    ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error>;
+}
+
+#[derive(Debug, Clone)]
+pub struct TaskRewardSignalRpcLogProvider {
+    rpc_url: String,
+    task_market_address: Address,
+    client: reqwest::blocking::Client,
+}
+
+impl TaskRewardSignalRpcLogProvider {
+    pub fn new(rpc_url: impl Into<String>, task_market_address: Address) -> Self {
+        Self {
+            rpc_url: rpc_url.into(),
+            task_market_address,
+            client: reqwest::blocking::Client::new(),
+        }
+    }
+
+    pub fn rpc_url(&self) -> &str {
+        &self.rpc_url
+    }
+
+    pub fn task_market_address(&self) -> Address {
+        self.task_market_address
+    }
+
+    pub fn latest_block_number(&self) -> Result<SeqNum, TaskRewardSignalRpcLogProviderError> {
+        let response = self
+            .client
+            .post(&self.rpc_url)
+            .json(&build_eth_block_number_request())
+            .send()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+            .json::<serde_json::Value>()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
+
+        decode_eth_block_number_response(&response)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskRewardSignalRpcLogProviderError {
+    Http(String),
+    JsonRpc(String),
+    InvalidResponse(&'static str),
+    InvalidHex {
+        field: &'static str,
+        value: String,
+        reason: String,
+    },
+    InvalidFixedBytesLength {
+        field: &'static str,
+        expected: usize,
+        actual: usize,
+    },
+}
+
+impl TaskRewardSignalLogProvider for TaskRewardSignalRpcLogProvider {
+    type Error = TaskRewardSignalRpcLogProviderError;
+
+    fn task_reward_signal_logs(
+        &self,
+        source_block: SeqNum,
+    ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
+        let request =
+            build_task_reward_signal_get_logs_request(self.task_market_address, source_block);
+        let response = self
+            .client
+            .post(&self.rpc_url)
+            .json(&request)
+            .send()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+            .error_for_status()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+            .json::<serde_json::Value>()
+            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
+
+        decode_task_reward_signal_get_logs_response(&response)
+    }
+}
+
+pub fn build_task_reward_signal_get_logs_request(
+    task_market_address: Address,
+    source_block: SeqNum,
+) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "eth_getLogs",
+        "params": [{
+            "fromBlock": rpc_quantity(source_block.0),
+            "toBlock": rpc_quantity(source_block.0),
+            "address": rpc_fixed_hex(task_market_address),
+            "topics": [rpc_fixed_hex(task_reward_signal_topic0())],
+        }],
+        "id": 1,
+    })
+}
+
+pub fn build_eth_block_number_request() -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "eth_blockNumber",
+        "params": [],
+        "id": 1,
+    })
+}
+
+pub fn decode_eth_block_number_response(
+    response: &serde_json::Value,
+) -> Result<SeqNum, TaskRewardSignalRpcLogProviderError> {
+    if let Some(error) = response.get("error") {
+        return Err(TaskRewardSignalRpcLogProviderError::JsonRpc(
+            error.to_string(),
+        ));
+    }
+
+    let raw = response
+        .get("result")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(TaskRewardSignalRpcLogProviderError::InvalidResponse(
+            "missing block number result",
+        ))?;
+    let raw = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .unwrap_or(raw);
+    u64::from_str_radix(raw, 16).map(SeqNum).map_err(|err| {
+        TaskRewardSignalRpcLogProviderError::InvalidHex {
+            field: "blockNumber",
+            value: raw.to_owned(),
+            reason: err.to_string(),
+        }
+    })
+}
+
+pub fn decode_task_reward_signal_get_logs_response(
+    response: &serde_json::Value,
+) -> Result<Vec<TaskRewardSignalOwnedLog>, TaskRewardSignalRpcLogProviderError> {
+    if let Some(error) = response.get("error") {
+        return Err(TaskRewardSignalRpcLogProviderError::JsonRpc(
+            error.to_string(),
+        ));
+    }
+
+    let result = response
+        .get("result")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(TaskRewardSignalRpcLogProviderError::InvalidResponse(
+            "missing result array",
+        ))?;
+
+    result
+        .iter()
+        .map(decode_task_reward_signal_rpc_log)
+        .collect()
+}
+
+fn decode_task_reward_signal_rpc_log(
+    value: &serde_json::Value,
+) -> Result<TaskRewardSignalOwnedLog, TaskRewardSignalRpcLogProviderError> {
+    let topics = value
+        .get("topics")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(TaskRewardSignalRpcLogProviderError::InvalidResponse(
+            "missing log topics",
+        ))?
+        .iter()
+        .map(|topic| {
+            let topic =
+                topic
+                    .as_str()
+                    .ok_or(TaskRewardSignalRpcLogProviderError::InvalidResponse(
+                        "log topic is not a string",
+                    ))?;
+            decode_rpc_b256(topic, "topic")
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let data = value
+        .get("data")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(TaskRewardSignalRpcLogProviderError::InvalidResponse(
+            "missing log data",
+        ))
+        .and_then(|data| decode_rpc_hex_bytes(data, "data"))?;
+
+    Ok(TaskRewardSignalOwnedLog { topics, data })
+}
+
+fn rpc_quantity(value: u64) -> String {
+    format!("0x{value:x}")
+}
+
+fn rpc_fixed_hex(bytes: impl AsRef<[u8]>) -> String {
+    format!("0x{}", alloy_primitives::hex::encode(bytes))
+}
+
+fn decode_rpc_b256(
+    value: &str,
+    field: &'static str,
+) -> Result<B256, TaskRewardSignalRpcLogProviderError> {
+    let bytes = decode_rpc_hex_bytes(value, field)?;
+    let actual = bytes.len();
+    let bytes: [u8; 32] = bytes.try_into().map_err(|_| {
+        TaskRewardSignalRpcLogProviderError::InvalidFixedBytesLength {
+            field,
+            expected: 32,
+            actual,
+        }
+    })?;
+    Ok(B256::from(bytes))
+}
+
+fn decode_rpc_hex_bytes(
+    value: &str,
+    field: &'static str,
+) -> Result<Vec<u8>, TaskRewardSignalRpcLogProviderError> {
+    let raw = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    alloy_primitives::hex::decode(raw).map_err(|err| {
+        TaskRewardSignalRpcLogProviderError::InvalidHex {
+            field,
+            value: value.to_owned(),
+            reason: err.to_string(),
+        }
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignalIndexRequest {
+    pub source_block: SeqNum,
+    pub reward_block: SeqNum,
+    pub prune_before: Option<SeqNum>,
+    pub context: TaskRewardSignalContext,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRewardSignalIndexPolicyError {
+    ZeroRewardDelay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignalIndexPolicy {
+    /// Number of blocks between observing a TaskMarket signal and emitting
+    /// the corresponding system reward. Must be non-zero to avoid same-block
+    /// self-reference in proposal construction.
+    pub reward_delay_blocks: u64,
+    /// Retain indexed pending batches at or after `source_block - depth`.
+    pub prune_depth_blocks: u64,
+    pub context: TaskRewardSignalContext,
+}
+
+impl Default for TaskRewardSignalIndexPolicy {
+    fn default() -> Self {
+        Self {
+            reward_delay_blocks: 1,
+            prune_depth_blocks: 4_096,
+            context: TaskRewardSignalContext::default(),
+        }
+    }
+}
+
+impl TaskRewardSignalIndexPolicy {
+    pub fn request_for_source_block(
+        &self,
+        source_block: SeqNum,
+    ) -> Result<TaskRewardSignalIndexRequest, TaskRewardSignalIndexPolicyError> {
+        if self.reward_delay_blocks == 0 {
+            return Err(TaskRewardSignalIndexPolicyError::ZeroRewardDelay);
+        }
+
+        let reward_block = SeqNum(source_block.0.saturating_add(self.reward_delay_blocks));
+        let prune_before = Some(SeqNum(
+            source_block.0.saturating_sub(self.prune_depth_blocks),
+        ));
+
+        Ok(TaskRewardSignalIndexRequest {
+            source_block,
+            reward_block,
+            prune_before,
+            context: self.context,
+        })
+    }
+
+    pub fn request_for_reward_block(
+        &self,
+        reward_block: SeqNum,
+    ) -> Result<Option<TaskRewardSignalIndexRequest>, TaskRewardSignalIndexPolicyError> {
+        if self.reward_delay_blocks == 0 {
+            return Err(TaskRewardSignalIndexPolicyError::ZeroRewardDelay);
+        }
+
+        if reward_block.0 < self.reward_delay_blocks {
+            return Ok(None);
+        }
+
+        let source_block = SeqNum(reward_block.0 - self.reward_delay_blocks);
+        let prune_before = Some(SeqNum(
+            source_block.0.saturating_sub(self.prune_depth_blocks),
+        ));
+
+        Ok(Some(TaskRewardSignalIndexRequest {
+            source_block,
+            reward_block,
+            prune_before,
+            context: self.context,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignalIndexReport {
+    pub source_block: SeqNum,
+    pub reward_block: SeqNum,
+    pub log_count: usize,
+    pub pending_count: usize,
+    pub pruned_before: Option<SeqNum>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskRewardSignalIndexError<E> {
+    Policy(TaskRewardSignalIndexPolicyError),
+    Provider(E),
+    Ingest(TaskRewardSignalIngestError),
+}
+
+pub fn index_task_reward_signal_logs_for_block<P>(
+    provider: &P,
+    source: &SharedPendingRewardBatch,
+    request: TaskRewardSignalIndexRequest,
+) -> Result<TaskRewardSignalIndexReport, TaskRewardSignalIndexError<P::Error>>
+where
+    P: TaskRewardSignalLogProvider,
+{
+    let logs = provider
+        .task_reward_signal_logs(request.source_block)
+        .map_err(TaskRewardSignalIndexError::Provider)?;
+    let log_count = logs.len();
+    let refs = logs.iter().map(TaskRewardSignalOwnedLog::as_ref);
+    let pending_count = ingest_task_reward_signal_logs_for_block(
+        source,
+        request.reward_block,
+        refs,
+        request.context,
+    )
+    .map_err(TaskRewardSignalIndexError::Ingest)?;
+
+    if let Some(prune_before) = request.prune_before {
+        source.prune_before(prune_before);
+    }
+
+    Ok(TaskRewardSignalIndexReport {
+        source_block: request.source_block,
+        reward_block: request.reward_block,
+        log_count,
+        pending_count,
+        pruned_before: request.prune_before,
+    })
+}
+
+pub struct TaskRewardSignalIndexer<P> {
+    provider: P,
+    source: SharedPendingRewardBatch,
+    policy: TaskRewardSignalIndexPolicy,
+    next_source_block: SeqNum,
+}
+
+impl<P> TaskRewardSignalIndexer<P>
+where
+    P: TaskRewardSignalLogProvider,
+{
+    pub fn new(
+        provider: P,
+        source: SharedPendingRewardBatch,
+        policy: TaskRewardSignalIndexPolicy,
+        next_source_block: SeqNum,
+    ) -> Self {
+        Self {
+            provider,
+            source,
+            policy,
+            next_source_block,
+        }
+    }
+
+    pub fn next_source_block(&self) -> SeqNum {
+        self.next_source_block
+    }
+
+    pub fn tick_to_latest_source_block(
+        &mut self,
+        latest_source_block: SeqNum,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        let mut reports = Vec::new();
+        let mut source_block = self.next_source_block;
+
+        while source_block <= latest_source_block {
+            let request = self
+                .policy
+                .request_for_source_block(source_block)
+                .map_err(TaskRewardSignalIndexError::Policy)?;
+            reports.push(index_task_reward_signal_logs_for_block(
+                &self.provider,
+                &self.source,
+                request,
+            )?);
+
+            if source_block.0 == u64::MAX {
+                break;
+            }
+            source_block = SeqNum(source_block.0 + 1);
+        }
+
+        self.next_source_block = source_block;
+        Ok(reports)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskRewardSignalCursorError {
+    Io {
+        operation: &'static str,
+        path: String,
+        reason: String,
+    },
+    InvalidCursor {
+        path: String,
+        value: String,
+        reason: String,
+    },
+}
+
+pub fn load_task_reward_signal_next_source_block(
+    path: &Path,
+) -> Result<Option<SeqNum>, TaskRewardSignalCursorError> {
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(TaskRewardSignalCursorError::Io {
+                operation: "read",
+                path: path.display().to_string(),
+                reason: err.to_string(),
+            });
+        }
+    };
+
+    let value = contents.trim();
+    let block = value
+        .parse::<u64>()
+        .map_err(|err| TaskRewardSignalCursorError::InvalidCursor {
+            path: path.display().to_string(),
+            value: value.to_owned(),
+            reason: err.to_string(),
+        })?;
+
+    Ok(Some(SeqNum(block)))
+}
+
+pub fn store_task_reward_signal_next_source_block(
+    path: &Path,
+    next_source_block: SeqNum,
+) -> Result<(), TaskRewardSignalCursorError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| TaskRewardSignalCursorError::Io {
+                operation: "create_dir_all",
+                path: parent.display().to_string(),
+                reason: err.to_string(),
+            })?;
+        }
+    }
+
+    let tmp_path = path.with_extension("tmp");
+    fs::write(&tmp_path, format!("{}\n", next_source_block.0)).map_err(|err| {
+        TaskRewardSignalCursorError::Io {
+            operation: "write",
+            path: tmp_path.display().to_string(),
+            reason: err.to_string(),
+        }
+    })?;
+    fs::rename(&tmp_path, path).map_err(|err| TaskRewardSignalCursorError::Io {
+        operation: "rename",
+        path: format!("{} -> {}", tmp_path.display(), path.display()),
+        reason: err.to_string(),
+    })?;
+
+    Ok(())
+}
+
+fn abi_word_u256(data: &[u8], word_index: usize) -> Result<U256, TaskRewardSignalLogError> {
+    const WORD_BYTES: usize = 32;
+    let start = word_index * WORD_BYTES;
+    let end = start + WORD_BYTES;
+    if data.len() < end {
+        return Err(TaskRewardSignalLogError::DataTooShort {
+            min_len: end,
+            actual_len: data.len(),
+        });
+    }
+    let mut word = [0u8; WORD_BYTES];
+    word.copy_from_slice(&data[start..end]);
+    Ok(U256::from_be_bytes(word))
+}
+
+fn abi_word_u64(
+    data: &[u8],
+    word_index: usize,
+    field: &'static str,
+) -> Result<u64, TaskRewardSignalLogError> {
+    let value = abi_word_u256(data, word_index)?;
+    value
+        .try_into()
+        .map_err(|_| TaskRewardSignalLogError::IntegerTooLarge { field, value })
+}
+
 /// Oracle that scores each pending submission via the PoAW engine and
 /// emits an [`AgentRewardEntry`] per success. Failing submissions are
 /// dropped silently — validators that see a dropped submission will
@@ -213,23 +1116,59 @@ impl AgentRewardOracle for PoawAgentRewardOracle {
         _epoch: Epoch,
         _block_author: Address,
     ) -> Vec<AgentRewardEntry> {
-        self.pending
-            .entries
-            .iter()
-            .filter_map(|item| {
-                self.engine
-                    .calculate_reward(&item.submission)
-                    .ok()
-                    .map(|result| {
-                        reward_entry_from_result(
-                            item.agent_id,
-                            u64::from(item.submission.quality_score),
-                            &result,
-                        )
-                    })
-            })
-            .collect()
+        rewards_from_pending_batch(&self.engine, &self.pending)
     }
+}
+
+/// PoAW oracle variant backed by a shared pending-reward source.
+///
+/// `monad-node` can clone the [`SharedPendingRewardBatch`] into an event
+/// indexer while the txpool/proposal path keeps only the oracle trait
+/// object. Each block proposal snapshots the latest batch and scores it
+/// deterministically.
+pub struct SharedPoawAgentRewardOracle {
+    engine: PoAWEngine,
+    pending: SharedPendingRewardBatch,
+}
+
+impl SharedPoawAgentRewardOracle {
+    pub fn new(engine: PoAWEngine, pending: SharedPendingRewardBatch) -> Self {
+        Self { engine, pending }
+    }
+}
+
+impl AgentRewardOracle for SharedPoawAgentRewardOracle {
+    fn rewards_for_block(
+        &self,
+        seq_num: SeqNum,
+        _epoch: Epoch,
+        _block_author: Address,
+    ) -> Vec<AgentRewardEntry> {
+        let pending = self.pending.snapshot_for_block(seq_num);
+        rewards_from_pending_batch(&self.engine, &pending)
+    }
+}
+
+fn rewards_from_pending_batch(
+    engine: &PoAWEngine,
+    pending: &PendingRewardBatch,
+) -> Vec<AgentRewardEntry> {
+    pending
+        .entries
+        .iter()
+        .filter_map(|item| {
+            engine
+                .calculate_reward(&item.submission)
+                .ok()
+                .map(|result| {
+                    reward_entry_from_result(
+                        item.agent_id,
+                        u64::from(item.submission.quality_score),
+                        &result,
+                    )
+                })
+        })
+        .collect()
 }
 
 // ----------------------------------------------------------------------------
@@ -567,11 +1506,8 @@ impl AgentAuditOracle for VrfAgentAuditScheduler {
             return Vec::new();
         };
 
-        let candidate_keys: Vec<AgentPubkey> = self
-            .registered_agents
-            .iter()
-            .map(|(_, pk)| *pk)
-            .collect();
+        let candidate_keys: Vec<AgentPubkey> =
+            self.registered_agents.iter().map(|(_, pk)| *pk).collect();
         let selected_keys = select_verifiers(&proof, &candidate_keys, count);
 
         // Map selected public keys back to their agent_ids preserving
@@ -640,6 +1576,533 @@ mod tests {
         }
     }
 
+    fn abi_word(value: U256) -> [u8; 32] {
+        value.to_be_bytes::<32>()
+    }
+
+    fn task_reward_signal_data(
+        base_reward: U256,
+        quality_score: u64,
+        created_at_secs: u64,
+        completed_at_secs: u64,
+        result_hash: B256,
+        result_uri: &str,
+    ) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(&abi_word(base_reward));
+        data.extend_from_slice(&abi_word(U256::from(quality_score)));
+        data.extend_from_slice(&abi_word(U256::from(created_at_secs)));
+        data.extend_from_slice(&abi_word(U256::from(completed_at_secs)));
+        data.extend_from_slice(result_hash.as_slice());
+        data.extend_from_slice(&abi_word(U256::from(6 * 32)));
+        data.extend_from_slice(&abi_word(U256::from(result_uri.len())));
+        data.extend_from_slice(result_uri.as_bytes());
+
+        let padded_len = data.len().div_ceil(32) * 32;
+        data.resize(padded_len, 0);
+        data
+    }
+
+    #[test]
+    fn task_reward_signal_converts_to_pending_reward_item() {
+        let signal = TaskRewardSignal {
+            task_id: B256::repeat_byte(0xA1),
+            agent_id: B256::repeat_byte(0xB2),
+            base_reward: U256::from(1_000_000_000_000_000_000u128),
+            quality_score: 95,
+            created_at_secs: 1_000,
+            completed_at_secs: 1_040,
+        };
+        let context = TaskRewardSignalContext {
+            task_type: TaskType::Creative,
+            expected_time_secs: 100,
+            agent_tier: AgentTier::Tier3,
+            agent_reputation: 750,
+            submission_block: 12,
+            completion_block: 13,
+        };
+
+        let item = pending_reward_item_from_signal(&signal, context).expect("valid signal");
+
+        assert_eq!(item.agent_id, signal.agent_id);
+        assert_eq!(item.submission.agent_id, signal.agent_id.0);
+        assert_eq!(item.submission.task_id, signal.task_id.0);
+        assert_eq!(item.submission.task_type, TaskType::Creative);
+        assert_eq!(item.submission.base_reward, 1_000_000_000_000_000_000u128);
+        assert_eq!(item.submission.quality_score, 95);
+        assert_eq!(item.submission.completion_time_secs, 40);
+        assert_eq!(item.submission.expected_time_secs, 100);
+        assert_eq!(item.submission.agent_tier, AgentTier::Tier3);
+        assert_eq!(item.submission.agent_reputation, 750);
+        assert_eq!(item.submission.submission_block, 12);
+        assert_eq!(item.submission.completion_block, 13);
+    }
+
+    #[test]
+    fn task_reward_signal_rejects_invalid_quality() {
+        let signal = TaskRewardSignal {
+            task_id: B256::repeat_byte(0xA1),
+            agent_id: B256::repeat_byte(0xB2),
+            base_reward: U256::from(1_000_000_000_000_000_000u128),
+            quality_score: 101,
+            created_at_secs: 1_000,
+            completed_at_secs: 1_040,
+        };
+
+        let err = pending_reward_item_from_signal(&signal, TaskRewardSignalContext::default())
+            .expect_err("quality > 100 must fail");
+        assert!(matches!(
+            err,
+            TaskRewardSignalError::InvalidQualityScore(101)
+        ));
+    }
+
+    #[test]
+    fn task_reward_signals_feed_poaw_oracle() {
+        let signals = vec![TaskRewardSignal {
+            task_id: B256::repeat_byte(0xA1),
+            agent_id: B256::repeat_byte(0xB2),
+            base_reward: U256::from(1_000_000_000_000_000_000u128),
+            quality_score: 90,
+            created_at_secs: 1_000,
+            completed_at_secs: 1_050,
+        }];
+        let context = TaskRewardSignalContext {
+            expected_time_secs: 100,
+            ..TaskRewardSignalContext::default()
+        };
+
+        let pending =
+            pending_reward_batch_from_signals(signals.iter(), context).expect("valid batch");
+        let oracle = PoawAgentRewardOracle::new(PoAWEngine::new(), pending);
+        let rewards = oracle.rewards_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+
+        assert_eq!(rewards.len(), 1);
+        assert_eq!(rewards[0].agent_id, B256::repeat_byte(0xB2));
+        assert_eq!(rewards[0].poaw_score, 90);
+        assert!(rewards[0].reward_amount > U256::ZERO);
+    }
+
+    #[test]
+    fn task_reward_signal_log_decodes_event_topics_and_data() {
+        let task_id = B256::repeat_byte(0xA1);
+        let agent_id = B256::repeat_byte(0xB2);
+        let base_reward = U256::from(1_000_000_000_000_000_000u128);
+        let quality_score = 97u64;
+        let created_at_secs = 3_000u64;
+        let completed_at_secs = 3_040u64;
+        let result_hash = B256::repeat_byte(0xC3);
+
+        let topics = vec![task_reward_signal_topic0(), task_id, agent_id];
+        let data = task_reward_signal_data(
+            base_reward,
+            quality_score,
+            created_at_secs,
+            completed_at_secs,
+            result_hash,
+            "ipfs://meritium/result",
+        );
+
+        let decoded = decode_task_reward_signal_log(&topics, &data).expect("valid log");
+
+        assert_eq!(decoded.task_id, task_id);
+        assert_eq!(decoded.agent_id, agent_id);
+        assert_eq!(decoded.base_reward, base_reward);
+        assert_eq!(decoded.quality_score, quality_score);
+        assert_eq!(decoded.created_at_secs, created_at_secs);
+        assert_eq!(decoded.completed_at_secs, completed_at_secs);
+    }
+
+    #[test]
+    fn task_reward_signal_log_rejects_wrong_topic0() {
+        let topics = vec![
+            B256::repeat_byte(0xFF),
+            B256::repeat_byte(0xA1),
+            B256::repeat_byte(0xB2),
+        ];
+        let data = task_reward_signal_data(U256::from(1u64), 1, 1, 1, B256::repeat_byte(0xC3), "");
+
+        let err = decode_task_reward_signal_log(&topics, &data).expect_err("wrong topic0");
+        assert!(matches!(err, TaskRewardSignalLogError::WrongTopic0));
+    }
+
+    #[test]
+    fn task_reward_signal_logs_ingest_into_block_scoped_source() {
+        let source = SharedPendingRewardBatch::default();
+        let task_id = B256::repeat_byte(0xE1);
+        let agent_id = B256::repeat_byte(0xE2);
+        let topics = vec![task_reward_signal_topic0(), task_id, agent_id];
+        let data = task_reward_signal_data(
+            U256::from(1_000_000_000_000_000_000u128),
+            91,
+            4_000,
+            4_050,
+            B256::repeat_byte(0xE3),
+            "ipfs://meritium/result",
+        );
+
+        let ingested = ingest_task_reward_signal_logs_for_block(
+            &source,
+            SeqNum(20),
+            [TaskRewardSignalLogRef {
+                topics: &topics,
+                data: &data,
+            }],
+            TaskRewardSignalContext {
+                expected_time_secs: 100,
+                ..TaskRewardSignalContext::default()
+            },
+        )
+        .expect("valid logs");
+
+        assert_eq!(ingested, 1);
+
+        let oracle = SharedPoawAgentRewardOracle::new(PoAWEngine::new(), source);
+        let rewards = oracle.rewards_for_block(SeqNum(20), Epoch(0), Address::ZERO);
+        assert_eq!(rewards.len(), 1);
+        assert_eq!(rewards[0].agent_id, agent_id);
+        assert_eq!(rewards[0].poaw_score, 91);
+        assert!(oracle
+            .rewards_for_block(SeqNum(21), Epoch(0), Address::ZERO)
+            .is_empty());
+    }
+
+    struct StaticTaskRewardSignalLogProvider {
+        block: SeqNum,
+        logs: Vec<TaskRewardSignalOwnedLog>,
+    }
+
+    impl TaskRewardSignalLogProvider for StaticTaskRewardSignalLogProvider {
+        type Error = &'static str;
+
+        fn task_reward_signal_logs(
+            &self,
+            source_block: SeqNum,
+        ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
+            if source_block != self.block {
+                return Err("unexpected source block");
+            }
+            Ok(self.logs.clone())
+        }
+    }
+
+    struct MultiBlockTaskRewardSignalLogProvider {
+        logs: BTreeMap<u64, Vec<TaskRewardSignalOwnedLog>>,
+    }
+
+    impl TaskRewardSignalLogProvider for MultiBlockTaskRewardSignalLogProvider {
+        type Error = &'static str;
+
+        fn task_reward_signal_logs(
+            &self,
+            source_block: SeqNum,
+        ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
+            Ok(self.logs.get(&source_block.0).cloned().unwrap_or_default())
+        }
+    }
+
+    #[test]
+    fn task_reward_signal_log_provider_indexes_reward_block_and_prunes_old_batches() {
+        let source = SharedPendingRewardBatch::default();
+        source.set_for_block(
+            SeqNum(7),
+            PendingRewardBatch {
+                entries: vec![PendingRewardItem {
+                    agent_id: B256::repeat_byte(0xAA),
+                    submission: sample_submission(0xAA, 70),
+                }],
+            },
+        );
+
+        let task_id = B256::repeat_byte(0xF1);
+        let agent_id = B256::repeat_byte(0xF2);
+        let provider = StaticTaskRewardSignalLogProvider {
+            block: SeqNum(10),
+            logs: vec![TaskRewardSignalOwnedLog {
+                topics: vec![task_reward_signal_topic0(), task_id, agent_id],
+                data: task_reward_signal_data(
+                    U256::from(1_000_000_000_000_000_000u128),
+                    92,
+                    5_000,
+                    5_060,
+                    B256::repeat_byte(0xF3),
+                    "ipfs://meritium/provider-result",
+                ),
+            }],
+        };
+
+        let report = index_task_reward_signal_logs_for_block(
+            &provider,
+            &source,
+            TaskRewardSignalIndexRequest {
+                source_block: SeqNum(10),
+                reward_block: SeqNum(11),
+                prune_before: Some(SeqNum(10)),
+                context: TaskRewardSignalContext {
+                    expected_time_secs: 100,
+                    ..TaskRewardSignalContext::default()
+                },
+            },
+        )
+        .expect("valid provider logs");
+
+        assert_eq!(report.source_block, SeqNum(10));
+        assert_eq!(report.reward_block, SeqNum(11));
+        assert_eq!(report.log_count, 1);
+        assert_eq!(report.pending_count, 1);
+        assert_eq!(report.pruned_before, Some(SeqNum(10)));
+        assert!(source.snapshot_for_block(SeqNum(7)).entries.is_empty());
+
+        let oracle = SharedPoawAgentRewardOracle::new(PoAWEngine::new(), source);
+        assert!(oracle
+            .rewards_for_block(SeqNum(10), Epoch(0), Address::ZERO)
+            .is_empty());
+        let rewards = oracle.rewards_for_block(SeqNum(11), Epoch(0), Address::ZERO);
+        assert_eq!(rewards.len(), 1);
+        assert_eq!(rewards[0].agent_id, agent_id);
+        assert_eq!(rewards[0].poaw_score, 92);
+    }
+
+    #[test]
+    fn task_reward_signal_index_policy_derives_source_reward_and_prune_blocks() {
+        let policy = TaskRewardSignalIndexPolicy {
+            reward_delay_blocks: 2,
+            prune_depth_blocks: 5,
+            context: TaskRewardSignalContext {
+                expected_time_secs: 100,
+                ..TaskRewardSignalContext::default()
+            },
+        };
+
+        let request = policy
+            .request_for_reward_block(SeqNum(12))
+            .expect("valid policy")
+            .expect("reward block is past delay");
+        assert_eq!(request.source_block, SeqNum(10));
+        assert_eq!(request.reward_block, SeqNum(12));
+        assert_eq!(request.prune_before, Some(SeqNum(5)));
+        assert_eq!(request.context.expected_time_secs, 100);
+
+        assert!(policy
+            .request_for_reward_block(SeqNum(1))
+            .expect("valid policy")
+            .is_none());
+
+        let invalid = TaskRewardSignalIndexPolicy {
+            reward_delay_blocks: 0,
+            ..policy
+        };
+        assert_eq!(
+            invalid.request_for_reward_block(SeqNum(12)),
+            Err(TaskRewardSignalIndexPolicyError::ZeroRewardDelay)
+        );
+    }
+
+    #[test]
+    fn task_reward_signal_rpc_provider_builds_get_logs_request() {
+        let task_market = "0x111122223333444455556666777788889999aaaa"
+            .parse()
+            .expect("address");
+        let request = build_task_reward_signal_get_logs_request(task_market, SeqNum(26));
+
+        assert_eq!(request["jsonrpc"], "2.0");
+        assert_eq!(request["method"], "eth_getLogs");
+        assert_eq!(request["params"][0]["fromBlock"], "0x1a");
+        assert_eq!(request["params"][0]["toBlock"], "0x1a");
+        assert_eq!(
+            request["params"][0]["address"],
+            "0x111122223333444455556666777788889999aaaa"
+        );
+        assert_eq!(
+            request["params"][0]["topics"][0],
+            format!(
+                "0x{}",
+                alloy_primitives::hex::encode(task_reward_signal_topic0())
+            )
+        );
+    }
+
+    #[test]
+    fn task_reward_signal_rpc_provider_decodes_get_logs_response() {
+        let task_id = B256::repeat_byte(0xA4);
+        let agent_id = B256::repeat_byte(0xB5);
+        let data = task_reward_signal_data(
+            U256::from(1_000_000_000_000_000_000u128),
+            88,
+            7_000,
+            7_050,
+            B256::repeat_byte(0xC6),
+            "ipfs://meritium/rpc-result",
+        );
+        let response = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": [{
+                "address": "0x111122223333444455556666777788889999aaaa",
+                "topics": [
+                    format!("0x{}", alloy_primitives::hex::encode(task_reward_signal_topic0())),
+                    format!("0x{}", alloy_primitives::hex::encode(task_id)),
+                    format!("0x{}", alloy_primitives::hex::encode(agent_id))
+                ],
+                "data": format!("0x{}", alloy_primitives::hex::encode(data))
+            }]
+        });
+
+        let logs = decode_task_reward_signal_get_logs_response(&response).expect("valid response");
+        assert_eq!(logs.len(), 1);
+        let signal = decode_task_reward_signal_log(&logs[0].topics, &logs[0].data)
+            .expect("provider log remains ABI-decodable");
+        assert_eq!(signal.task_id, task_id);
+        assert_eq!(signal.agent_id, agent_id);
+        assert_eq!(signal.quality_score, 88);
+        assert_eq!(signal.created_at_secs, 7_000);
+        assert_eq!(signal.completed_at_secs, 7_050);
+    }
+
+    #[test]
+    fn task_reward_signal_rpc_provider_decodes_block_number_response() {
+        let request = build_eth_block_number_request();
+        assert_eq!(request["jsonrpc"], "2.0");
+        assert_eq!(request["method"], "eth_blockNumber");
+        assert_eq!(request["params"], serde_json::json!([]));
+
+        let response = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": "0x2a"
+        });
+        assert_eq!(
+            decode_eth_block_number_response(&response).expect("valid block number"),
+            SeqNum(42)
+        );
+    }
+
+    #[test]
+    fn task_reward_signal_indexer_ticks_source_blocks_once() {
+        let source = SharedPendingRewardBatch::default();
+        let provider = MultiBlockTaskRewardSignalLogProvider {
+            logs: BTreeMap::from([
+                (
+                    10,
+                    vec![TaskRewardSignalOwnedLog {
+                        topics: vec![
+                            task_reward_signal_topic0(),
+                            B256::repeat_byte(0x10),
+                            B256::repeat_byte(0xA1),
+                        ],
+                        data: task_reward_signal_data(
+                            U256::from(1_000_000_000_000_000_000u128),
+                            90,
+                            10_000,
+                            10_050,
+                            B256::repeat_byte(0xB1),
+                            "ipfs://meritium/indexer-10",
+                        ),
+                    }],
+                ),
+                (
+                    11,
+                    vec![TaskRewardSignalOwnedLog {
+                        topics: vec![
+                            task_reward_signal_topic0(),
+                            B256::repeat_byte(0x11),
+                            B256::repeat_byte(0xA2),
+                        ],
+                        data: task_reward_signal_data(
+                            U256::from(1_000_000_000_000_000_000u128),
+                            91,
+                            11_000,
+                            11_050,
+                            B256::repeat_byte(0xB2),
+                            "ipfs://meritium/indexer-11",
+                        ),
+                    }],
+                ),
+            ]),
+        };
+        let mut indexer = TaskRewardSignalIndexer::new(
+            provider,
+            source.clone(),
+            TaskRewardSignalIndexPolicy {
+                reward_delay_blocks: 2,
+                prune_depth_blocks: 5,
+                context: TaskRewardSignalContext {
+                    expected_time_secs: 100,
+                    ..TaskRewardSignalContext::default()
+                },
+            },
+            SeqNum(10),
+        );
+
+        let reports = indexer
+            .tick_to_latest_source_block(SeqNum(11))
+            .expect("tick");
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].source_block, SeqNum(10));
+        assert_eq!(reports[0].reward_block, SeqNum(12));
+        assert_eq!(reports[1].source_block, SeqNum(11));
+        assert_eq!(reports[1].reward_block, SeqNum(13));
+        assert_eq!(indexer.next_source_block(), SeqNum(12));
+
+        let repeated = indexer
+            .tick_to_latest_source_block(SeqNum(11))
+            .expect("repeat tick");
+        assert!(repeated.is_empty());
+
+        let oracle = SharedPoawAgentRewardOracle::new(PoAWEngine::new(), source);
+        let rewards_12 = oracle.rewards_for_block(SeqNum(12), Epoch(0), Address::ZERO);
+        let rewards_13 = oracle.rewards_for_block(SeqNum(13), Epoch(0), Address::ZERO);
+        assert_eq!(rewards_12.len(), 1);
+        assert_eq!(rewards_12[0].agent_id, B256::repeat_byte(0xA1));
+        assert_eq!(rewards_13.len(), 1);
+        assert_eq!(rewards_13[0].agent_id, B256::repeat_byte(0xA2));
+    }
+
+    #[test]
+    fn task_reward_signal_cursor_file_round_trips_next_source_block() {
+        let path = std::env::temp_dir().join(format!(
+            "meritium-task-reward-signal-cursor-{}-roundtrip",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(
+            load_task_reward_signal_next_source_block(&path).expect("missing cursor"),
+            None
+        );
+
+        store_task_reward_signal_next_source_block(&path, SeqNum(42)).expect("store cursor");
+
+        assert_eq!(
+            load_task_reward_signal_next_source_block(&path).expect("stored cursor"),
+            Some(SeqNum(42))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("cursor contents"),
+            "42\n"
+        );
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn task_reward_signal_cursor_file_rejects_invalid_contents() {
+        let path = std::env::temp_dir().join(format!(
+            "meritium-task-reward-signal-cursor-{}-invalid",
+            std::process::id()
+        ));
+        std::fs::write(&path, "not-a-number\n").expect("write invalid cursor");
+
+        let err =
+            load_task_reward_signal_next_source_block(&path).expect_err("invalid cursor must fail");
+        assert!(matches!(
+            err,
+            TaskRewardSignalCursorError::InvalidCursor { .. }
+        ));
+
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn noop_oracle_returns_empty() {
         let oracle = NoopAgentRewardOracle;
@@ -661,8 +2124,7 @@ mod tests {
 
     #[test]
     fn poaw_oracle_scores_each_pending_entry() {
-        let engine =
-            PoAWEngine::new();
+        let engine = PoAWEngine::new();
         let pending = PendingRewardBatch {
             entries: vec![
                 PendingRewardItem {
@@ -745,16 +2207,15 @@ mod tests {
         let rewards = oracle.rewards_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         assert_eq!(rewards.len(), 2);
 
-        let txs =
-            SystemTransactionGenerator::generate_system_transactions_with_agent_rewards(
-                SeqNum(1),
-                Epoch(1),
-                Epoch(1),
-                Address::ZERO,
-                /*starting nonce*/ 500,
-                &MockChainConfig::DEFAULT,
-                rewards.into_iter(),
-            );
+        let txs = SystemTransactionGenerator::generate_system_transactions_with_agent_rewards(
+            SeqNum(1),
+            Epoch(1),
+            Epoch(1),
+            Address::ZERO,
+            /*starting nonce*/ 500,
+            &MockChainConfig::DEFAULT,
+            rewards.into_iter(),
+        );
 
         // Assert: the tail two transactions are Agent rewards with
         // sequential nonces.
@@ -785,11 +2246,9 @@ mod tests {
     #[test]
     fn noop_audit_oracle_returns_empty() {
         let oracle = NoopAgentAuditOracle;
-        assert!(
-            oracle
-                .audits_for_block(SeqNum(1), Epoch(1), Address::ZERO)
-                .is_empty()
-        );
+        assert!(oracle
+            .audits_for_block(SeqNum(1), Epoch(1), Address::ZERO)
+            .is_empty());
     }
 
     #[test]
@@ -797,14 +2256,20 @@ mod tests {
         // seq_num 0 is genesis — never a boundary.
         assert!(!VrfAgentAuditScheduler::is_audit_boundary(SeqNum(0), 1024));
         // first block of epoch 1
-        assert!(VrfAgentAuditScheduler::is_audit_boundary(SeqNum(1024), 1024));
+        assert!(VrfAgentAuditScheduler::is_audit_boundary(
+            SeqNum(1024),
+            1024
+        ));
         // mid-epoch
         assert!(!VrfAgentAuditScheduler::is_audit_boundary(
             SeqNum(1500),
             1024
         ));
         // first block of epoch 2
-        assert!(VrfAgentAuditScheduler::is_audit_boundary(SeqNum(2048), 1024));
+        assert!(VrfAgentAuditScheduler::is_audit_boundary(
+            SeqNum(2048),
+            1024
+        ));
         // defensive: zero epoch length is never a boundary
         assert!(!VrfAgentAuditScheduler::is_audit_boundary(SeqNum(100), 0));
     }
@@ -817,8 +2282,7 @@ mod tests {
             make_agent_roster(100),
         );
         // Mid-epoch block: no audits.
-        let audits =
-            scheduler.audits_for_block(SeqNum(500), Epoch(1), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(500), Epoch(1), Address::ZERO);
         assert!(audits.is_empty());
     }
 
@@ -832,8 +2296,7 @@ mod tests {
             },
             make_agent_roster(100),
         );
-        let audits =
-            scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
         // With 100 agents and 3% → ceil(300/100) = 3.
         assert_eq!(audits.len(), 3);
     }
@@ -849,8 +2312,7 @@ mod tests {
             },
             make_agent_roster(10),
         );
-        let audits =
-            scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
         assert_eq!(audits.len(), 1);
     }
 
@@ -861,8 +2323,7 @@ mod tests {
             AgentAuditConfig::default(),
             Vec::new(),
         );
-        let audits =
-            scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
         assert!(audits.is_empty());
     }
 
@@ -878,11 +2339,8 @@ mod tests {
             AgentAuditConfig::default(),
             roster.clone(),
         );
-        let sched_b = VrfAgentAuditScheduler::new(
-            make_vrf_engine(0xAB),
-            AgentAuditConfig::default(),
-            roster,
-        );
+        let sched_b =
+            VrfAgentAuditScheduler::new(make_vrf_engine(0xAB), AgentAuditConfig::default(), roster);
 
         let a = sched_a.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
         let b = sched_b.audits_for_block(SeqNum(1024), Epoch(1), Address::ZERO);
@@ -896,8 +2354,7 @@ mod tests {
             AgentAuditConfig::default(),
             make_agent_roster(100),
         );
-        let audits =
-            scheduler.audits_for_block(SeqNum(1024), Epoch(5), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(1024), Epoch(5), Address::ZERO);
         assert!(!audits.is_empty());
         let first_proof = audits[0].vrf_proof;
         // All entries in a single audit round share the same proof.
@@ -919,10 +2376,8 @@ mod tests {
 
         // At least one agent should differ — VRF output depends on epoch
         // input so identical sets would signal a determinism bug.
-        let ids_1: std::collections::BTreeSet<_> =
-            e1.iter().map(|e| e.agent_id).collect();
-        let ids_2: std::collections::BTreeSet<_> =
-            e2.iter().map(|e| e.agent_id).collect();
+        let ids_1: std::collections::BTreeSet<_> = e1.iter().map(|e| e.agent_id).collect();
+        let ids_2: std::collections::BTreeSet<_> = e2.iter().map(|e| e.agent_id).collect();
         assert_ne!(
             ids_1, ids_2,
             "epoch-keyed VRF must produce different selections per epoch"
@@ -957,11 +2412,9 @@ mod tests {
     #[test]
     fn noop_verification_oracle_returns_empty() {
         let oracle = NoopTaskVerificationOracle;
-        assert!(
-            oracle
-                .verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO)
-                .is_empty()
-        );
+        assert!(oracle
+            .verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO)
+            .is_empty());
     }
 
     #[test]
@@ -1062,10 +2515,8 @@ mod tests {
         let oracle_a = ThresholdTaskVerificationOracle::with_votes(3, votes.clone());
         let oracle_b = ThresholdTaskVerificationOracle::with_votes(3, votes);
 
-        let out_a =
-            oracle_a.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
-        let out_b =
-            oracle_b.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        let out_a = oracle_a.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        let out_b = oracle_b.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         assert_eq!(out_a, out_b);
     }
 
@@ -1085,28 +2536,24 @@ mod tests {
                 vote(2, 1, 21, 0xBB),
             ],
         );
-        let verifications =
-            oracle.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
+        let verifications = oracle.verifications_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         assert_eq!(verifications.len(), 2);
 
-        let txs = SystemTransactionGenerator::
-            generate_system_transactions_with_meritium_bundle(
-                SeqNum(1),
-                Epoch(1),
-                Epoch(1),
-                Address::ZERO,
-                300,
-                &MockChainConfig::DEFAULT,
-                std::iter::empty::<AgentRewardEntry>(),
-                std::iter::empty::<AgentAuditEntry>(),
-                verifications.into_iter(),
-            );
+        let txs = SystemTransactionGenerator::generate_system_transactions_with_meritium_bundle(
+            SeqNum(1),
+            Epoch(1),
+            Epoch(1),
+            Address::ZERO,
+            300,
+            &MockChainConfig::DEFAULT,
+            std::iter::empty::<AgentRewardEntry>(),
+            std::iter::empty::<AgentAuditEntry>(),
+            verifications.into_iter(),
+        );
 
         let verification_txs: Vec<&SystemTransaction> = txs
             .iter()
-            .filter(|t| {
-                matches!(t, SystemTransaction::AgentVerificationTransaction(_))
-            })
+            .filter(|t| matches!(t, SystemTransaction::AgentVerificationTransaction(_)))
             .collect();
         assert_eq!(verification_txs.len(), 2);
 
@@ -1152,18 +2599,17 @@ mod tests {
         .verifications_for_block(SeqNum(1024), Epoch(7), Address::ZERO);
         assert_eq!(verifications.len(), 1);
 
-        let txs = SystemTransactionGenerator::
-            generate_system_transactions_with_meritium_bundle(
-                SeqNum(1024),
-                Epoch(7),
-                Epoch(6),
-                Address::ZERO,
-                /*starting nonce*/ 0,
-                &MockChainConfig::DEFAULT,
-                rewards,
-                audits.clone(),
-                verifications,
-            );
+        let txs = SystemTransactionGenerator::generate_system_transactions_with_meritium_bundle(
+            SeqNum(1024),
+            Epoch(7),
+            Epoch(6),
+            Address::ZERO,
+            /*starting nonce*/ 0,
+            &MockChainConfig::DEFAULT,
+            rewards,
+            audits.clone(),
+            verifications,
+        );
 
         // Validate stream ordering: rewards first, audits second,
         // verifications last (after any Monad staking calls).
@@ -1178,12 +2624,18 @@ mod tests {
             .collect();
 
         // Find first occurrence of each kind.
-        let first_reward =
-            kinds.iter().position(|&k| k == "reward").expect("reward present");
-        let first_audit =
-            kinds.iter().position(|&k| k == "audit").expect("audit present");
-        let first_verify =
-            kinds.iter().position(|&k| k == "verify").expect("verify present");
+        let first_reward = kinds
+            .iter()
+            .position(|&k| k == "reward")
+            .expect("reward present");
+        let first_audit = kinds
+            .iter()
+            .position(|&k| k == "audit")
+            .expect("audit present");
+        let first_verify = kinds
+            .iter()
+            .position(|&k| k == "verify")
+            .expect("verify present");
         assert!(
             first_reward < first_audit,
             "rewards must come before audits (got kinds={:?})",
@@ -1208,21 +2660,19 @@ mod tests {
             AgentAuditConfig::default(),
             make_agent_roster(100),
         );
-        let audits =
-            scheduler.audits_for_block(SeqNum(1024), Epoch(7), Address::ZERO);
+        let audits = scheduler.audits_for_block(SeqNum(1024), Epoch(7), Address::ZERO);
         assert_eq!(audits.len(), 3);
 
-        let txs = SystemTransactionGenerator::
-            generate_system_transactions_with_meritium_extras(
-                SeqNum(1024),
-                Epoch(7),
-                Epoch(6),
-                Address::ZERO,
-                /*starting nonce*/ 200,
-                &MockChainConfig::DEFAULT,
-                std::iter::empty::<AgentRewardEntry>(),
-                audits.into_iter(),
-            );
+        let txs = SystemTransactionGenerator::generate_system_transactions_with_meritium_extras(
+            SeqNum(1024),
+            Epoch(7),
+            Epoch(6),
+            Address::ZERO,
+            /*starting nonce*/ 200,
+            &MockChainConfig::DEFAULT,
+            std::iter::empty::<AgentRewardEntry>(),
+            audits.into_iter(),
+        );
 
         let audit_txs: Vec<&SystemTransaction> = txs
             .iter()

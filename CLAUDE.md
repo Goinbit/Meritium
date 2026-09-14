@@ -84,6 +84,301 @@ no validator set <= block.epoch
 
 ---
 
+## 47.82.156.191 全节点部署（2026-05-07）— 只读 RPC 镜像
+
+### 一句话现状
+
+| 项 | 值 |
+|----|-----|
+| 角色 | **只读 RPC 镜像**（不出块、不更新新区块,只对外提供 historical state 查询） |
+| 公网 RPC | `http://47.82.156.191:8545` ✅ |
+| Chain ID | 20260401（与 43 一致） |
+| 链 HWM | 189602（来自 May 3 snapshot 时刻）|
+| Phase A 状态 | Agent-1 @ block 189600 = **112,475 MTC** ✓、Fund = 5,684 MTC ✓ |
+| systemd | `meritium-rpc.service` active + enabled ✅ |
+| 硬件 | 16 核 Xeon Platinum + AVX512、61GB RAM、466GB SSD,kernel 6.8 HWE |
+| 用途 | 备用 RPC 后端、抗 43 单点故障、Otterscan 可选源 |
+
+### 架构（与 43 对比）
+
+| 维度 | 43.103.2.62 | 47.82.156.191 |
+|------|-------------|---------------|
+| 进程 | monad-node + monad C++ + monad-rpc(3 个) | 只 monad-rpc(1 个) |
+| validator | 是(node_id 在 validators.toml) | 否(全新 secp pubkey,不在 validators.toml) |
+| 出块 | 2.5 块/秒(每日 cron 重启) | **不出块**(无 BFT 共识) |
+| triedb | 实时由 C++ 写入 | 静态(从 snapshot 恢复后只读) |
+| RPC | http://43.103.2.62:8545 | http://47.82.156.191:8545 |
+| 适用查询 | 全部(含 latest 链态) | historical 块 ≤ 189602 + chain_id + 合约状态 |
+
+### 部署关键步骤(总耗时 ~50 分钟)
+
+1. **Stage 1** Kernel 5.15 → 6.8 HWE (`apt install linux-generic-hwe-22.04` + reboot 50s) + swap 8GB + sysctl(hugepages=512、rmem/wmem=62.5MB)
+2. **Stage 1.5** apt 装运行时:gcc-15 PPA + Boost 1.83 PPA + libssl3/libtbb12/libgmp10 等
+3. **Stage 2** rsync 传输（关键:**server-to-server** 而非走 local,24MB/s vs 280KB/s,加速 ~85x）:
+   - binaries: monad-node、monad-rpc、monad C++、monad-mpt(共 ~64MB)
+   - libs: 整个 `/usr/local/lib/`(libtriedb_driver、libmonad_execution、libquill、libblake3、libsecp256k1、libsilkpre、libkeccak、libc-kzg-4844、libboost_fiber 等,~250MB)
+   - snapshot: `meritium-blk189602-20260503-0300.tar.zst`(983MB,提前在 43 由 weekly cron 备好)
+4. **Stage 3.1** 用 43 编译的 `monad-keystore` 生成 47 全新 BLS+secp keystore(用 grep 过滤 IKM 输出避免泄露)
+5. **Stage 3.2** 用 43 编译的 `sign-name-record` example 生成 47 NameRecord 签名(`address=127.0.0.1:8000、auth=8001、seq=0`)
+6. **Stage 3.3** 拷 `validators.toml` + `forkpoint pristine`,写 47 版 `node.toml`(`rewards_enabled=false、bootstrap.peers=[]、enable_publisher/client=false`)
+7. **Stage 3.4** `monad-mpt --restore <snapshot> --root-offsets-chunk-count=2 --yes` 还原 triedb(注意:**triedb 文件需先 truncate 到 600G**,默认 512G chunk 不够,会报 "destination pool's seq chunk count is 2030"; archive 需 2043+) → 5.17GB 数据 5.6s 还原完成
+8. **Stage 3.5** rsync 43 的 `data/ledger/`(~5.6GB、1.2M headers)。注意 43 在持续写,需要多 pass 补齐
+9. **Stage 4** systemd `meritium-rpc.service`(单一 ExecStart 跑 `/root/launch-rpc.sh`,后者只启 monad-rpc + ulimit,Type=simple、Restart=always)
+
+### 关键设计决策(为什么不跑完整三件套)
+
+最初想跑 monad-node + monad C++ + monad-rpc 全套(像 43 那样),但 **C++ monad 启动时遍历 ledger headers 验证链完整性,每次都因为 "missing or bad file headers/<hash>" abort**,根因是 43 在持续写 headers,rsync 永远赶不上一致性窗口。
+
+试过的方案:
+- 多次 rsync 增量补齐 → 每次又冒出新缺失文件
+- 删 ledger 让 C++ 从空开始 → 但 triedb 已有 189602 状态,会和 C++ 写的 block 0 起冲突
+- 只跑 monad-node + monad-rpc(无 C++) → Rust 节点启动,但 RPC 报 "Error traversing db while populating triedb cache" 且节点 SIGTERM 后 panic
+
+**最终方案:只跑 monad-rpc 独立**(支持的 CLI 选项:不带 `--ipc-path` 即禁 txpool)。RPC 直接读 triedb,完全绕过共识/执行层。代价是:
+- ❌ 不接收新块(triedb 永远停在 May 3 snapshot 时刻)
+- ✅ historical state 查询完全工作(包括 eth_getBalance、eth_getCode、eth_getBlockByNumber、eth_call)
+- ✅ 公网立即可用,适合 dapp 后端 / 备用 explorer 源
+
+### 升级到 "实时同步" 的路径(后续 task)
+
+要让 47 跟 43 同步出新块,需做下列任意一个:
+
+**路径 P1 — 一致性 ledger snapshot**(推荐,~10 分钟下行时间):
+- 让 43 在 4:05am cron stop 窗口里(graceful 12s)同时 rsync `data/ledger/` 到 47
+- 然后 47 启 monad C++ + monad-node,从 snapshot 时刻开始正常运行
+- 仍然是 isolated full node 不连 P2P → 需要后续每天同步一次(类似 ETL)
+
+**路径 P2 — P2P 实时同步**(复杂,需改 43):
+- 在 43 上重签 NameRecord 为 `43.103.2.62:8000`(当前是 `127.0.0.1:8000`)
+- 改 43 node.toml + 重启 43
+- 47 node.toml 加 `bootstrap.peers = [43.103.2.62:8000 + sig + auth_port]`
+- 启 47 monad-node 完整三件套 → 通过 raptorcast 收 43 的 block
+
+### 文件清单(47 关键路径)
+
+```
+/root/launch-rpc.sh                      # systemd ExecStart 入口(ulimit + monad-rpc)
+/etc/systemd/system/meritium-rpc.service # systemd unit
+/root/Meritium/monad-fork/                # binary 目录(精简版:只 release/ + monad/build/)
+/usr/local/lib/                          # 11 个 .so(triedb_driver、monad_execution 等)
+/root/devnet/validator-1/
+├── config/
+│   ├── id-bls / id-secp                 # 47 全新身份(不在 validators.toml)
+│   ├── node.toml                        # full node 模式(rewards_enabled=false、empty bootstrap)
+│   ├── validators.toml                  # 与 43 一致(只列 43 的 node_id)
+│   └── forkpoint.genesis.toml           # pristine 同 43
+├── data/
+│   ├── ledger/                          # 5.6GB(rsync from 43,May 7 snapshot 时刻)
+│   └── wal/                             # 空
+└── triedb/test.db                       # 600G allocated,5.2GB used(restore from May 3 snapshot)
+/root/snapshots/                          # 临时存 snapshot tarball
+/root/genesis-forkpoint-pristine.toml    # 备份(restart 脚本可能用)
+/root/meritium-restart.sh                # 从 43 拷,带 awk 修复(本部署没用 systemd 之外)
+```
+
+### 权限/凭据 hygiene
+
+- **临时 SSH key**(47 → 43 走 server-to-server rsync 加速):部署完成后**已撤销**——`/root/.ssh/authorized_keys` 在 43 上 sed 删除 `47-deployment-temp-2026-05-07` 注释行,验证 `47→43 ssh = Permission denied`
+- **47 的 BLS+secp keystore**:全新生成,IKM 通过 grep 过滤未泄露 transcript;不在 validators.toml,泄露也无价值
+
+### 验证命令
+
+```bash
+# 公网 RPC(any client)
+curl -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_blockNumber","params":[],"id":1}' \
+  http://47.82.156.191:8545
+# → {"jsonrpc":"2.0","result":"0x2e4a2","id":1}  (= 189602)
+
+# Phase A 余额验证
+curl -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","method":"eth_getBalance","params":["0xEF08abD86c983EaD2908663d1115fb8Abe4eF176","0x2e4a0"],"id":1}' \
+  http://47.82.156.191:8545
+# → 0x17d945c504f391200000  (= 112,475.06 MTC)
+
+# systemd 健康
+ssh root@47.82.156.191 'systemctl status meritium-rpc.service'
+```
+
+---
+
+## 47 热备升级 — Hot Standby Validator (2026-05-07 Stage 1-3 + 2026-05-08 Stage 4 全部完成 ✅)
+
+### 一句话现状
+
+47 已**预备好成为完整 validator**,触发条件下用一条命令切换。日常仍是 `meritium-rpc.service` 只读镜像(不动);failover 时启用 `meritium-validator.service`(已 staged + disabled)。
+
+### 架构: 双 systemd unit、二选一
+
+```
+┌──────────────────────┐ Conflicts │  ┌────────────────────────┐
+│ meritium-rpc.service │◄──────────┼──► meritium-validator.svc │
+│ active + enabled     │  互斥关系 │  │ disabled + inactive    │
+│ (read-only mirror)   │           │  │ (待 promote 启用)      │
+│ 用 validator-1/      │           │  │ 用 validator-standby/   │
+└──────────────────────┘           │  └────────────────────────┘
+       ▲                                    ▲
+       │                                    │
+       └─── 切换由 /root/promote-to-validator.sh ──┘
+```
+
+### 47-standby 身份(独立于 validator-1 的 RPC-mirror 身份)
+
+| 项 | 值 |
+|----|-----|
+| 身份目录 | `/root/devnet/validator-standby/config/` |
+| node_id (secp pubkey) | `0x023994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91` |
+| cert_pubkey (BLS) | `0x950f9fd757f877e077c3e4f2af7eea4cfc507eb3d65adefcd18e04833e4673a95cecbb33a36f25796acea83fb7ae46ae` |
+| NameRecord 地址 | `47.82.156.191:8000`(公网 IP,前向兼容 P2P) |
+| auth_port | 8001 |
+| sig | `6b6ae14453c724ad...09300` |
+| keystore password | `""`(默认空,与 43 一致) |
+| keystore IKM | 仅本地存在,生成时 grep 过滤未泄露 transcript |
+
+### 预 staged 文件清单(在 47)
+
+```
+/root/devnet/validator-standby/
+├── config/
+│   ├── id-bls (mode 600)              # 47-standby BLS keystore
+│   ├── id-secp (mode 600)             # 47-standby secp keystore
+│   ├── node.toml                      # validator 角色,node_name=meritium-validator-standby-47
+│   ├── validators.toml                # 仅 47-standby (替换 43)
+│   └── forkpoint.genesis.toml         # pristine round 0
+├── data/                              # 空,promote 时 cp -a 自 validator-1/data/
+└── triedb/                            # 空,promote 时 cp -a 自 validator-1/triedb/
+
+/root/launch-validator.sh              # systemd ExecStart 入口
+/etc/systemd/system/meritium-validator.service  # disabled,Conflicts=meritium-rpc
+/root/promote-to-validator.sh          # 222 行,默认 dry-run,EXECUTE=1 才真跑
+/root/B1-ledger-sync.sh                # 134 行,coherent ledger pull during cron stop window
+/root/RUNBOOK-failover.md              # 199 行,完整 runbook
+/root/Meritium/monad-fork/monad-bft/target/release/
+├── monad-keystore                     # 1.5MB,从 43 拷过来
+└── sign-name-record                   # 2.2MB,从 43 拷过来
+```
+
+### Stage 4 (2026-05-08 04:05 UTC 完成 ✅) — B1 一致性 ledger sync
+
+**实测时间表(完美命中 cron 窗口):**
+
+```
+03:59:06  attempt 1 launcher 启动 sleep 50min
+03:57:32  attempt 1 醒来 → 03:57 < 04:00 → script abort exit 3 (sleep 算错了)
+03:59:06  attempt 2 launcher 启动 sleep 90s
+04:00:34  attempt 2 醒来 → 04:00 ≥ 04:00 → script 进 polling 阶段
+04:05:02  43 cron 触发 systemctl restart → script 检测 RPC outage
+04:05:02  rsync 启动 (server-to-server)
+04:07:01  rsync 完成 (1m59s = 50MB/s)
+04:07:12  attempt 2 finished
+```
+
+**结果(链上观测):**
+- ledger 6.2GB / 1,376,391 headers(从 5.6GB / 1.23M 增长 = 含 cron stop 时刻 finalized 的最新 headers)
+- C++ 启动测试 0 错误(老版本因 missing header abort,**完全消失**)
+- promote 脚本 dry-run pre-flight 全过 + 正确 split-brain 拒绝(43 RPC 仍在线)
+- 临时 SSH key 已撤销,验证 47→43 `Permission denied`
+
+**关键工程教训:**
+- B1 脚本时间窗口 hard-coded `[04:00, 04:10] UTC`,sleep 算错 3 分钟会 abort exit 3 → 必须等 wake time ≥ 04:00 UTC
+- attempt 1 sleep 3000s + 启动 03:07:32 → 03:57:32 wake → 漏窗口
+- attempt 2 修正:sleep 90s + 启动 03:59:06 → 04:00:36 wake → 正中窗口
+
+### 触发 failover 的步骤(仅当 43 真死)
+
+```bash
+ssh root@47.82.156.191
+# Step 1: dry-run 验证 pre-flight
+/root/promote-to-validator.sh
+# Step 2: 真跑(只在 43 真死时)
+EXECUTE=1 /root/promote-to-validator.sh
+# Step 3: 验证链推进 + 切换 systemd
+EXECUTE=1 /root/promote-to-validator.sh --switch-systemd
+```
+
+详细步骤、回退、RTO 见 `/root/RUNBOOK-failover.md`。
+
+### 关键设计取舍
+
+1. **standby 用独立身份(不复制 43 的密钥)**: 安全保守,避免 split-brain。
+2. **standby validators.toml 仅含 47-standby(不是 stake=0 双 entry)**: 简化 BFT 推理,promote 后 47 单独运行,跟 43 cron 模式同构。
+3. **systemd 用 Conflicts= 互斥**: 防止两 unit 同时跑(端口/triedb 冲突)。
+4. **promote 默认 dry-run**: 防止误触发 failover 摧毁链(EXECUTE=1 显式 gate)。
+5. **B1 不在 promote 里跑**: ledger sync 独立步骤,要求 43 cron 配合,不应该夹在 failover 路径上。
+6. **拒绝 split-brain 的硬检查**: promote 检测 43 RPC 还活着就 abort。
+
+### 已验证
+
+- `/root/promote-to-validator.sh`(dry-run): pre-flight 全过 ✓、检测 43 在线正确拒绝 ✓
+- `meritium-validator.service`: 已 daemon-reload,`disabled + inactive`(预期状态)
+- `meritium-rpc.service`: `active + enabled`(只读镜像不变)
+
+### 已验证 (Stage 4 完成后)
+
+- ✅ B1 ledger sync 走 cron 04:05 UTC 窗口成功 (1m59s rsync, 6.2GB/1.37M headers)
+- ✅ monad C++ 启动 0 错误 (5s 测试运行,无 missing-header abort)
+- ✅ promote-to-validator.sh dry-run 通过 + 正确 split-brain 拒绝
+- ✅ 临时 SSH key 已撤销 (`Permission denied` 验证)
+
+### 还没验证 (要等真 failover 触发)
+
+- failover 后链能否真正推进新块 (需 43 真死 + EXECUTE 真跑才知道)
+- triedb.prev 备份/回退是否好使 (需失败场景重现)
+
+---
+
+## 47 Co-Validator 迁移尝试 (2026-05-10 凌晨,~1h chain downtime + 回退)
+
+### 一句话现状
+
+co-validator 设计部分实现:V2 在 ValidatorRegistry 上链注册 + 撤回(`requestExit()`),P2P discovery + raptorcast publisher 路径打通,但 statesync 在 43↔47 之间持续失败 (`received SyncDone with failure`),boundary 299,999 前主动 `requestExit()` deregister V2 防止链 stall。**当前链回到单 validator (43) 状态,V2 stake 15K MTC 锁定到 epoch 9 后可 `claimExit()` 回收**。
+
+### 流程实跑(执行顺序)
+
+| Step | 操作 | 结果 |
+|------|------|------|
+| **B1** | 43→47 临时 SSH key bootstrap;rsync today-built monad-node + monad-rpc + monad C++ 到 47 | ✅ 3 binary 同步成功 |
+| **B3** | 用 wallet `0x7b6c478D17412d6263cc08c441243E52Be166a96` 调 `ValidatorRegistry.register(V2_secp, V2_BLS, V2_NameRecordSig, "47.82.156.191:8000")` 入 15K MTC stake | ✅ 链上 effectiveAtEpoch=6, activeOperators=[V1, V2] |
+| **B4a** | 在 43 用 `sign-name-record` 重签 NameRecord 为 `43.103.2.62:8000`,seq=1 | ✅ sig=`42e8f271...8b400` |
+| **B4b** | 改 43 + 47 standby `node.toml`(`bootstrap.peers` 互引 + `[meritium].validator_registry_address` 加 47 standby) | ✅ |
+| **B4c** | **协调 cutover**:43 graceful stop → rsync 43 triedb (sparse, --inplace --no-whole-file) + ledger + forkpoint → 47 standby → 43 重启 → 47 启 `meritium-co-validator.service` | 实际 ~52min downtime,远超预期 (sparse rsync 太慢) |
+| **B4d** | 47 boot 失败,storage_pool.cpp 报 "Storage pool source ... initialised with a configuration different to this storage pool" | 47 chunk 配置 = 600G,43 = 549G(512G chunk_capacity),raw rsync 不能跨 storage pool 配置 |
+| **B4d 修复** | rm rsynced triedb,truncate -s 644245094400 + `monad-mpt --restore <May 3 snapshot> --root-offsets-chunk-count=2 --yes` (16.9s) | ✅ triedb 重建到 block 189,602 (May 3 状态) |
+| **B4d v2** | 47 启动后立即 BFT panic — `Err(InvalidQC)`(forkpoint @ round 307K 是 43-only QC,但 validators.toml=[43, 47] 期望 2 sigs) | 改 47 validators.toml 退回 [43 only],47 boot 通过 ✓ |
+| **B4d v3** | 47 boot 后 `raptorcast: unknown address for node 026fd708...`,blocksync `header request timed out, but no peers` | 43 `fullnode_raptorcast.enable_publisher = false`,根本不给 fullnode 广播 |
+| **B4e** | 改 43 `node.toml`:`enable_publisher=true` + `enable_client=true` + `[fullnode_dedicated]` 和 `[fullnode_raptorcast.full_nodes_prioritized]` 加 47 secp pubkey;PRESERVE_FORKPOINT=1 重启 43 | ✅ 43 boot log: `RaptorCastSecondary initializing Publisher num_prio_full_nodes=1` |
+| **B4e v2** | 改 47 standby `node.toml`:`blocksync_override.peers` + `statesync.init_peers` 加 43 secp(注意 schema 只接受 `secp256k1_pubkey` 不接受 `address`),`fullnode_raptorcast.enable_client=true`;重启 47 co-validator | ✅ 47 boot 显示 `Starting peer discovery as FullNodeClient`、`setting new statesync target consensus_tip=265588` |
+| **B4e v3 阻塞** | 实际 P2P 通了,47 向 43 发 StateSyncRequest,但 43 持续返回 `received SyncDone with failure`,triedb 永远 stay at 189,602 | 根因待查(可能是 43 C++ 把老 state pruned,或 statesync version mismatch);耗时 hours 调 statesync 不现实 |
+| **回退决定** | 距 boundary 299,999 还有 ~5h。如不 deregister V2,届时 BFT 期望 [V1, V2] 双签 quorum=2/2,V2 离线 → 链 stall | 立即调 `requestExit()` |
+| **回退执行** | `cast send ... requestExit()` 用 V2 operator wallet → tx confirmed block 266,394, event `exitsAtEpoch=7`;V2 在 epoch 7 (boundary 299,999 后) 自动从 active set 排除 | ✅ 链安全 |
+| **47 回收** | 停 `meritium-co-validator.service`,启 `meritium-rpc.service`(回 RPC mirror 角色) | ✅ 47 现是 read-only RPC,frozen at block 189,602(快照状态) |
+
+### 数据迁移技术细节
+
+- **rsync triedb 太慢**:43's `test.db` 是 549GB sparse(actual data ~5GB)。直接 `rsync -avzS` 需要扫描整个 549GB,实测耗时 ~45min。优化:先用 47 自己的 May 3 snapshot 做 base seed (`cp --sparse=auto`,27s),再用 `rsync --inplace --no-whole-file --partial` 做 delta(实测仍 ~25min,因为 65K 块的状态变更触及大量 trie 节点)
+- **chunk 配置不兼容**:即使 rsync 完整复制 file content,`storage_pool.cpp` 在 boot 时检测 file metadata 与 runtime 期望的 chunk 配置不匹配 → 必须用 `monad-mpt --restore` 走标准 portable snapshot 路径
+- **P2P discovery 三层依赖**:(1) `bootstrap.peers` 让节点找到对方;(2) `fullnode_raptorcast.enable_publisher` 让 validator 把块广播给 fullnode;(3) `blocksync_override.peers` + `statesync.init_peers` 让 fullnode 知道哪个 validator 可发 sync 请求。**三层缺一不可**
+
+### 教训(写给下次)
+
+1. **statesync 路径需要先排查**:写 ARCH 设计前先在 testnet 跑一次 47 fullnode + statesync 全流程,确认 43 C++ 能 serve 历史 state,再做 co-validator
+2. **chunk_capacity 必须统一**:节点初始化时 `monad-mpt --create` 的参数(`--chunk-capacity`、`--root-offsets-chunk-count`)必须在所有节点一致,否则 raw rsync 永远不能跨节点
+3. **co-validator activation lead time**:V2 register 到 effectiveAtEpoch 是 +1,但 BFT 真正在边界处加入 active set 还要等 oracle 在 boundary block 触发 — 期间 V2 必须已 fully synced + online + 在 P2P 网络里。低估这个 lead time 风险高
+4. **2-validator BFT 单点风险翻倍**:quorum=2/2 后任一节点 outage = 链 stall。生产前应该至少 3-validator(quorum=2/3 容 1 故障)
+5. **graceful 回退路径**:V2 register 后随时可调 `requestExit()`,2 epoch 后自动从 active set 移除。当 boundary 即将触发但 47 没 ready 时,这个机制救了一命
+6. **临时 SSH key 必须有 expiration**:43→47 临时 key (`43-to-47-meritium-co-validator-2026-05-10`) 已部署,完成后需手动撤销(grep+sed `/root/.ssh/authorized_keys`)
+
+### 当前后果 / 待办
+
+- ✅ 链当前单 validator (43) 健康运行,block 266K+,继续按 2 b/s 推进
+- ✅ 47 RPC mirror 恢复(查询历史块 ≤ 189,602)
+- 🔒 V2 stake 15K MTC 锁定在 ValidatorRegistry,epoch 9 后可调 `claimExit()` 回收 (operator wallet `0x7b6c...6a96`)
+- 📝 监测 boundary 299,999:oracle 应返回 [V1] (因 V2.exitsAtEpoch=7 ≤ 7),无 quorum 问题
+- ✅ statesync 失败根因已查清(2026-05-10):`monad/category/statesync/statesync_server.cpp:165-175` `send_deletion()` 遍历 `rq.old_target+1` → `rq.target` 每块的 in-memory deletion cache,任一块 `ctx.deletions.for_each(i, fn)` 返回 false 即整个 sync request fail。43 重启后 cache 只覆盖 ~250K 之后的块;47 请求 189,603-261,219 范围内大部分块的 deletion data 已 evicted。**这是 Monad statesync 设计限制 — 只能服务 source 节点 cache 范围内的 state 变更**。修复路径(未来):(a) 47 从更近 snapshot 起 ≤ 数千块 gap;(b) 改 C++ 增加 deletion persistence 窗口(需 monad C++ patch + 更多内存);(c) 配置允许跨 30K+ 块走 blocksync(目前 hardcoded fallback 阈值)。**结论**:co-validator 加入新节点必须用 fresh snapshot(几小时内)同步,不能从一周前的 snapshot 起步
+- 🧹 撤销 43→47 临时 SSH key:`ssh root@43.103.2.62 'sed -i "/43-to-47-meritium-co-validator-2026-05-10/d" ~/.ssh/known_hosts'` + 在 47 删 authorized_keys 对应行
+
+---
+
 ## Phase A 上链 + 单节点精简 + 运维硬化（2026-04-22 ~ 04-24）
 
 > 本轮关键转折：把 **Phase A 经济模型从代码 → 链上 live 数据**，证据是 24 小时数学守恒误差 < 0.001%。

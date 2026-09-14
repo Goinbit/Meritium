@@ -2,7 +2,6 @@
   "description": "Meritium Genesis Founders Configuration",
   "chain_id": 20260401,
   "created": "2026-04-17",
-
   "native_token": {
     "name": "Meritium Coin",
     "symbol": "MTC",
@@ -12,18 +11,20 @@
     "total_supply_cap": "1000000000000000000000000000",
     "total_supply_cap_human": "1,000,000,000 MTC"
   },
-
   "founder_wallet": {
     "address": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
     "role": "Founder master wallet — beneficiary for all 5 validator nodes"
   },
-
+  "founder_vesting": {
+    "address": "0x9BeC62Ce53B129Eda9E242c7eCD765ecB412e543",
+    "status": "deployed - pending node.toml cutover + restart",
+    "schedule": "24 months linear with 6 months cliff (see contracts/src/FounderVesting.sol)"
+  },
   "protocol_fund": {
     "address": "0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC",
     "role": "Protocol Sustainability Fund — receives 1% of all PoAW rewards",
     "governance": "48h timelock + 2-of-3 multisig for transfers"
   },
-
   "multisig_members": [
     {
       "address": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
@@ -39,7 +40,6 @@
     }
   ],
   "multisig_threshold": 2,
-
   "founder_agents": [
     {
       "agent_id": "0x0000000000000000000000000000000000000000000000000000000000000001",

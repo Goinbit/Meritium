@@ -1,0 +1,287 @@
+version: '3.8'
+
+################################################################################
+# Meritium Phase 4 Testnet v0.3 Docker Compose Configuration
+#
+# Includes:
+# - Anvil (local EVM testnet with Meritium fork)
+# - Postgres (contract state & audit logs)
+# - Prometheus (metrics collection)
+# - Security audit tools (slither, mythril)
+# - Grafana (monitoring dashboard)
+#
+# Usage:
+#   docker-compose -f deploy/docker-compose.v0.3.yml up -d
+#   docker-compose -f deploy/docker-compose.v0.3.yml down
+################################################################################
+
+services:
+  # ==========================================================================
+  # Local EVM Testnet (Meritium Fork of Monad)
+  # ==========================================================================
+  anvil:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: meritium-anvil-testnet
+    command: >
+      anvil
+      --host 0.0.0.0
+      --port 8545
+      --chain-id 12321
+      --block-time 2
+      --accounts 10
+      --balance 1000
+      --fork-block-number 19000000
+      --fork-url https://eth-sepolia.g.alchemy.com/v2/demo
+    ports:
+      - "8545:8545"
+    environment:
+      - RUST_LOG=debug
+    networks:
+      - meritium
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8545"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  # ==========================================================================
+  # PostgreSQL: Contract State & Audit Logs
+  # ==========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: meritium-postgres
+    environment:
+      POSTGRES_DB: meritium_testnet
+      POSTGRES_USER: meritium_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-meritium_secure_pass_v0.3}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "5432:5432"
+    networks:
+      - meritium
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meritium_user -d meritium_testnet"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    user: "postgres"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "2"
+
+  # ==========================================================================
+  # Prometheus: Metrics Collection
+  # ==========================================================================
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: meritium-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=7d'
+    networks:
+      - meritium
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "2"
+
+  # ==========================================================================
+  # Grafana: Monitoring Dashboard
+  # ==========================================================================
+  grafana:
+    image: grafana/grafana:latest
+    container_name: meritium-grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-meritium_admin}
+      GF_SERVER_HTTP_PORT: 3000
+      GF_LOG_LEVEL: info
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana-dashboards.json:/etc/grafana/provisioning/dashboards/meritium.json:ro
+    networks:
+      - meritium
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "2"
+
+  # ==========================================================================
+  # Security Audit Tools (Slither & Mythril)
+  # ==========================================================================
+  slither-scanner:
+    image: trailofbits/slither:latest
+    container_name: meritium-slither
+    volumes:
+      - ./contracts:/workspace/contracts:ro
+      - ./audit/reports:/workspace/reports
+    working_dir: /workspace
+    command: >
+      sh -c '
+      slither contracts/ \
+        --json=reports/slither-testnet-v0.3.json \
+        --exclude=pragma,naming-convention \
+        --filter-paths=node_modules || true
+      echo "Slither scan completed"
+      '
+    networks:
+      - meritium
+    restart: on-failure
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "1"
+
+  mythril-scanner:
+    image: mythril/myth:latest
+    container_name: meritium-mythril
+    volumes:
+      - ./contracts/src:/workspace/contracts:ro
+      - ./audit/reports:/workspace/reports
+    working_dir: /workspace
+    command: >
+      sh -c '
+      for contract in contracts/*.sol; do
+        echo "Analyzing $(basename $contract)"
+        myth analyze "$contract" \
+          --output json \
+          --execution-timeout 30 > "reports/mythril-$(basename $contract).json" 2>&1 || true
+      done
+      echo "Mythril analysis completed"
+      '
+    networks:
+      - meritium
+    restart: on-failure
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "1"
+
+  # ==========================================================================
+  # Deployment & Testing Service
+  # ==========================================================================
+  deployer:
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: meritium-deployer
+    working_dir: /workspace
+    volumes:
+      - ./:/workspace
+      - /workspace/.git
+    environment:
+      RPC_URL: http://anvil:8545
+      DEPLOYER_PRIVATE_KEY: "0x0000000000000000000000000000000000000000000000000000000000000001"
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: meritium_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-meritium_secure_pass_v0.3}
+      POSTGRES_DB: meritium_testnet
+    networks:
+      - meritium
+    depends_on:
+      anvil:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    command: >
+      sh -c '
+      echo "Waiting for services to be ready..."
+      sleep 10
+      echo "Running deployment script..."
+      bash deploy/scripts/testnet-v0.3.sh
+      echo "Deployment completed"
+      tail -f /dev/null
+      '
+    restart: no
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"
+        max-file: "2"
+
+  # ==========================================================================
+  # Database Admin UI (pgAdmin)
+  # ==========================================================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: meritium-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@meritium.local
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-meritium_admin}
+      PGADMIN_CONFIG_PROXY_X_FOR_COUNT: 1
+      PGADMIN_CONFIG_PROXY_X_PROTO_COUNT: 1
+      PGADMIN_CONFIG_ENHANCED_COOKIE_PROTECTION: 'False'
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - meritium
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost/misc/ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "2"
+
+networks:
+  meritium:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  postgres_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  pgadmin_data:
+    driver: local

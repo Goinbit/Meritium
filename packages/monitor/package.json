@@ -1,0 +1,37 @@
+{
+  "name": "@meritium/monitor",
+  "version": "1.0.0",
+  "description": "Meritium Network Monitoring & Alert Dashboard",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "test": "jest",
+    "start": "node dist/index.js",
+    "lint": "eslint src/**/*.ts"
+  },
+  "dependencies": {
+    "@meritium/sdk": "^0.1.0",
+    "prom-client": "^15.1.0",
+    "axios": "^1.7.0",
+    "dotenv": "^16.3.1",
+    "winston": "^3.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "typescript": "^5.3.3",
+    "jest": "^29.7.0",
+    "@jest/globals": "^29.7.0",
+    "ts-jest": "^29.1.1"
+  },
+  "keywords": [
+    "meritium",
+    "blockchain",
+    "monitoring",
+    "alerts",
+    "metrics"
+  ],
+  "author": "Meritium Team",
+  "license": "MIT"
+}

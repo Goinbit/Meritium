@@ -1,0 +1,55 @@
+[package]
+name = "meritium-performance"
+version = "0.1.0"
+edition = "2021"
+authors = ["Meritium Team <dev@meritium.io>"]
+description = "Meritium Performance Optimization Module - Parallel Execution, Caching & Node Stability"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/meritium/meritium"
+homepage = "https://meritium.io"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+tokio = { version = "1.0", features = ["full"] }
+lru = "0.12"
+parking_lot = "0.12"
+dashmap = "5.5"
+rayon = "1.7"
+sha2 = "0.10"
+rand = "0.8"
+chrono = "0.4"
+prometheus = { version = "0.13", optional = true }
+
+[dev-dependencies]
+criterion = "0.5"
+rand = "0.8"
+tokio = { version = "1.0", features = ["full"] }
+
+[features]
+default = ["metrics"]
+metrics = ["prometheus"]
+
+[lib]
+name = "meritium_performance"
+path = "src/lib.rs"
+
+[[bench]]
+name = "benchmarks"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 0
+
+[profile.bench]
+opt-level = 3
+lto = true

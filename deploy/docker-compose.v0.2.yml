@@ -1,0 +1,260 @@
+version: '3.9'
+
+# Meritium Testnet v0.2 Docker Compose Configuration
+# 包含：验证者节点 + MTC 水龙头服务 + 块浏览器适配
+
+services:
+  # ============================================================================
+  # Validator Nodes / 验证者节点
+  # ============================================================================
+
+  validator-1:
+    image: monad:latest
+    container_name: meritium-validator-1
+    hostname: validator-1
+    ports:
+      - "8545:8545"    # JSON-RPC
+      - "8546:8546"    # WebSocket
+      - "30303:30303"  # P2P
+    environment:
+      NODE_NAME: "validator-1"
+      CHAIN_ID: "1337"
+      NETWORK_ID: "1337"
+      VALIDATOR_KEY: "0x${VALIDATOR_1_KEY:-0000000000000000000000000000000000000000000000000000000000000001}"
+      LOG_LEVEL: "info"
+    volumes:
+      - validator-1-data:/data
+      - ./config/genesis.json:/genesis.json:ro
+    networks:
+      - meritium-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "8545"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  validator-2:
+    image: monad:latest
+    container_name: meritium-validator-2
+    hostname: validator-2
+    ports:
+      - "8645:8545"    # JSON-RPC (不同端口避免冲突)
+      - "8646:8546"    # WebSocket
+      - "30304:30303"  # P2P
+    environment:
+      NODE_NAME: "validator-2"
+      CHAIN_ID: "1337"
+      NETWORK_ID: "1337"
+      VALIDATOR_KEY: "0x${VALIDATOR_2_KEY:-0000000000000000000000000000000000000000000000000000000000000002}"
+      LOG_LEVEL: "info"
+      BOOTSTRAP_NODES: "validator-1:30303"
+    volumes:
+      - validator-2-data:/data
+      - ./config/genesis.json:/genesis.json:ro
+    networks:
+      - meritium-network
+    depends_on:
+      validator-1:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "8545"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  validator-3:
+    image: monad:latest
+    container_name: meritium-validator-3
+    hostname: validator-3
+    ports:
+      - "8745:8545"    # JSON-RPC
+      - "8746:8546"    # WebSocket
+      - "30305:30303"  # P2P
+    environment:
+      NODE_NAME: "validator-3"
+      CHAIN_ID: "1337"
+      NETWORK_ID: "1337"
+      VALIDATOR_KEY: "0x${VALIDATOR_3_KEY:-0000000000000000000000000000000000000000000000000000000000000003}"
+      LOG_LEVEL: "info"
+      BOOTSTRAP_NODES: "validator-1:30303"
+    volumes:
+      - validator-3-data:/data
+      - ./config/genesis.json:/genesis.json:ro
+    networks:
+      - meritium-network
+    depends_on:
+      validator-1:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "8545"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================================
+  # MTC Faucet Service / MTC 水龙头服务
+  # ============================================================================
+
+  faucet:
+    build:
+      context: ../..
+      dockerfile: ./deploy/Dockerfile.faucet
+    container_name: meritium-faucet
+    ports:
+      - "3000:3000"
+    environment:
+      RPC_URL: "http://validator-1:8545"
+      FAUCET_PRIVATE_KEY: "0x${FAUCET_PRIVATE_KEY:-0000000000000000000000000000000000000000000000000000000000000099}"
+      MTC_TOKEN_ADDRESS: "0x5555555555555555555555555555555555555555"
+      FAUCET_PORT: "3000"
+      NODE_ENV: "production"
+    volumes:
+      - faucet-logs:/app/logs
+    networks:
+      - meritium-network
+    depends_on:
+      validator-1:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # Monitoring & Observability / 监控与可观测性
+  # ============================================================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: meritium-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/usr/share/prometheus/console_libraries'
+      - '--web.console.templates=/usr/share/prometheus/consoles'
+    networks:
+      - meritium-network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: meritium-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "admin"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    networks:
+      - meritium-network
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  # ============================================================================
+  # Block Explorer Support / 块浏览器支持
+  # ============================================================================
+
+  blockscout:
+    image: blockscout:latest
+    container_name: meritium-blockscout
+    ports:
+      - "4000:4000"
+    environment:
+      ETHEREUM_JSONRPC_HTTP_URL: "http://validator-1:8545"
+      ETHEREUM_JSONRPC_WS_URL: "ws://validator-1:8546"
+      DATABASE_URL: "postgresql://blockscout:blockscout@postgres:5432/blockscout"
+      CHAIN_ID: "1337"
+      LOGO: "/images/meritium-logo.png"
+      NETWORK: "Meritium Testnet v0.2"
+      SUBNETWORK: "Test Network"
+      NETWORK_ICON: "/images/meritium-icon.png"
+      COIN: "MTC"
+      COIN_NAME: "Meritium Coin"
+    volumes:
+      - blockscout-logs:/app/logs
+    networks:
+      - meritium-network
+    depends_on:
+      - validator-1
+      - postgres
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: meritium-postgres
+    environment:
+      POSTGRES_USER: blockscout
+      POSTGRES_PASSWORD: blockscout
+      POSTGRES_DB: blockscout
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - meritium-network
+    restart: unless-stopped
+
+  # ============================================================================
+  # Logging / 日志收集
+  # ============================================================================
+
+  loki:
+    image: grafana/loki:latest
+    container_name: meritium-loki
+    ports:
+      - "3100:3100"
+    volumes:
+      - loki-data:/loki
+      - ./config/loki-config.yml:/etc/loki/local-config.yml:ro
+    command: -config.file=/etc/loki/local-config.yml
+    networks:
+      - meritium-network
+    restart: unless-stopped
+
+# ============================================================================
+# Networks
+# ============================================================================
+
+networks:
+  meritium-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+# ============================================================================
+# Volumes
+# ============================================================================
+
+volumes:
+  validator-1-data:
+    driver: local
+  validator-2-data:
+    driver: local
+  validator-3-data:
+    driver: local
+  prometheus-data:
+    driver: local
+  grafana-data:
+    driver: local
+  postgres-data:
+    driver: local
+  blockscout-logs:
+    driver: local
+  faucet-logs:
+    driver: local
+  loki-data:
+    driver: local
+

@@ -1,0 +1,30 @@
+[package]
+name = "meritium-poaw-engine"
+version = "0.1.0"
+edition = "2021"
+authors = ["Meritium Rust Squad <team@meritium.io>"]
+description = "PoAW Scoring Engine - Core consensus & economic layer for Meritium blockchain"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+
+# M-02: schnorrkel VRF (Polkadot/Substrate, RFC 9381, Ristretto25519)
+# Replaces the hand-rolled placeholder VRF in vrf.rs. See
+# deploy/M02-VRF-SCHNORRKEL-DESIGN.md for migration design.
+schnorrkel = { version = "0.11", default-features = false, features = ["std"] }
+merlin = "3.0"
+
+[dev-dependencies]
+proptest = "1.4"
+rand = "0.8"
+
+[[bench]]
+name = "poaw_benchmark"
+harness = false
+
+[profile.release]
+opt-level = 3
+lto = true

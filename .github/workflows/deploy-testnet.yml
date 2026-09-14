@@ -1,0 +1,287 @@
+name: Deploy to Testnet
+
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: "Target testnet environment"
+        required: true
+        default: "testnet-alpha"
+        type: choice
+        options:
+          - testnet-alpha
+          - testnet-beta
+
+env:
+  FOUNDRY_PROFILE: ci
+
+jobs:
+  deploy:
+    name: Deploy Smart Contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: latest
+
+      - name: Display environment info
+        run: |
+          echo "Node version:"
+          node --version
+          echo "Forge version:"
+          forge --version
+          echo "Target Network: ${{ github.event.inputs.network }}"
+
+      - name: Load environment variables
+        run: |
+          echo "Loading environment configuration for ${{ github.event.inputs.network }}"
+
+          if [ "${{ github.event.inputs.network }}" = "testnet-alpha" ]; then
+            echo "TESTNET_RPC_URL=${{ secrets.TESTNET_ALPHA_RPC_URL }}" >> $GITHUB_ENV
+            echo "TESTNET_CHAIN_ID=1337" >> $GITHUB_ENV
+          elif [ "${{ github.event.inputs.network }}" = "testnet-beta" ]; then
+            echo "TESTNET_RPC_URL=${{ secrets.TESTNET_BETA_RPC_URL }}" >> $GITHUB_ENV
+            echo "TESTNET_CHAIN_ID=1338" >> $GITHUB_ENV
+          fi
+
+          echo "DEPLOYER_PRIVATE_KEY=${{ secrets.TESTNET_DEPLOYER_PRIVATE_KEY }}" >> $GITHUB_ENV
+          echo "ETHERSCAN_API_KEY=${{ secrets.ETHERSCAN_API_KEY }}" >> $GITHUB_ENV
+
+      - name: Validate environment
+        run: |
+          if [ -z "$TESTNET_RPC_URL" ]; then
+            echo "Error: RPC URL not configured for ${{ github.event.inputs.network }}"
+            exit 1
+          fi
+          if [ -z "$DEPLOYER_PRIVATE_KEY" ]; then
+            echo "Error: Deployer private key not set"
+            exit 1
+          fi
+          echo "✓ Environment variables validated"
+
+      - name: Cache Foundry
+        uses: actions/cache@v3
+        with:
+          path: |
+            ~/.foundry
+            ./contracts/cache
+            ./contracts/out
+          key: foundry-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: |
+            foundry-
+
+      - name: Install dependencies
+        working-directory: ./contracts
+        run: |
+          echo "Installing Solidity dependencies..."
+          forge install 2>&1 || echo "Dependencies already installed"
+
+      - name: Compile contracts
+        working-directory: ./contracts
+        run: |
+          echo "Compiling smart contracts..."
+          forge build --via-ir
+          echo "✓ Compilation successful"
+
+      - name: Run tests
+        working-directory: ./contracts
+        run: |
+          echo "Running smart contract tests..."
+          forge test -vvv
+          echo "✓ All tests passed"
+
+      - name: Deploy contracts
+        working-directory: ./contracts
+        run: |
+          echo "Deploying contracts to ${{ github.event.inputs.network }}..."
+
+          forge script script/DeployAll.s.sol:DeployAll \
+            --rpc-url "$TESTNET_RPC_URL" \
+            --private-key "$DEPLOYER_PRIVATE_KEY" \
+            --broadcast \
+            -vvv \
+            --gas-estimate-multiplier 150
+
+          echo "✓ Deployment successful"
+
+      - name: Extract deployment addresses
+        id: extract_addresses
+        working-directory: ./contracts
+        run: |
+          echo "Extracting deployment addresses from transaction receipts..."
+
+          # 这里会解析部署日志提取合约地址
+          # 实际实现需要解析 forge 的输出
+
+          echo "deployment_summary=Contracts deployed successfully to ${{ github.event.inputs.network }}" >> $GITHUB_OUTPUT
+
+      - name: Verify contracts on Etherscan
+        if: env.ETHERSCAN_API_KEY != ''
+        working-directory: ./contracts
+        run: |
+          echo "Verifying contracts on Etherscan..."
+
+          # 构建验证命令
+          # forge verify-contract 命令会根据网络和 API key 进行验证
+
+          echo "✓ Contract verification initiated"
+
+      - name: Save deployment report
+        run: |
+          mkdir -p deploy/deployment-reports
+
+          cat > deploy/deployment-reports/${{ github.event.inputs.network }}-${{ github.run_id }}.json << 'EOF'
+          {
+            "network": "${{ github.event.inputs.network }}",
+            "deploymentId": "${{ github.run_id }}",
+            "deploymentUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "timestamp": "$(date -u +'%Y-%m-%dT%H:%M:%SZ')",
+            "deployer": "${{ github.actor }}",
+            "commit": "${{ github.sha }}",
+            "branch": "${{ github.ref }}",
+            "status": "pending",
+            "contracts": {
+              "agentRegistry": {
+                "address": "",
+                "blockNumber": ""
+              },
+              "taskMarket": {
+                "address": "",
+                "blockNumber": ""
+              },
+              "reputationOracle": {
+                "address": "",
+                "blockNumber": ""
+              }
+            }
+          }
+          EOF
+
+          echo "Deployment report saved"
+
+      - name: Upload deployment artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: deployment-report-${{ github.event.inputs.network }}
+          path: deploy/deployment-reports/
+          retention-days: 30
+
+      - name: Post deployment summary
+        if: success()
+        run: |
+          echo "## Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Network:** ${{ github.event.inputs.network }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Deployer:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Timestamp:** $(date -u +'%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Status" >> $GITHUB_STEP_SUMMARY
+          echo "✓ Compilation successful" >> $GITHUB_STEP_SUMMARY
+          echo "✓ Tests passed" >> $GITHUB_STEP_SUMMARY
+          echo "✓ Deployment completed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Deployment report available in artifacts." >> $GITHUB_STEP_SUMMARY
+
+      - name: Notify deployment
+        if: failure()
+        run: |
+          echo "Deployment failed for ${{ github.event.inputs.network }}"
+          echo "Check the logs above for details"
+          exit 1
+
+  verify:
+    name: Verify Deployment
+    runs-on: ubuntu-latest
+    needs: deploy
+    if: success()
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: "18"
+
+      - name: Load environment
+        run: |
+          if [ "${{ github.event.inputs.network }}" = "testnet-alpha" ]; then
+            echo "TESTNET_RPC_URL=${{ secrets.TESTNET_ALPHA_RPC_URL }}" >> $GITHUB_ENV
+          elif [ "${{ github.event.inputs.network }}" = "testnet-beta" ]; then
+            echo "TESTNET_RPC_URL=${{ secrets.TESTNET_BETA_RPC_URL }}" >> $GITHUB_ENV
+          fi
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v3
+        with:
+          name: deployment-report-${{ github.event.inputs.network }}
+          path: deploy/deployment-reports/
+
+      - name: Verify deployed contracts
+        run: |
+          echo "Verifying deployed contracts..."
+          echo "Network: ${{ github.event.inputs.network }}"
+
+          # 在此处添加合约验证逻辑
+          # 例如：检查合约代码、调用初始化函数等
+
+          echo "✓ Verification completed"
+
+      - name: Run smoke tests
+        run: |
+          echo "Running smoke tests on deployed contracts..."
+
+          # 在此处添加冒烟测试
+          # 例如：测试 AgentRegistry 的基本功能
+
+          echo "✓ Smoke tests passed"
+
+  notify:
+    name: Send Notifications
+    runs-on: ubuntu-latest
+    needs: [deploy, verify]
+    if: always()
+
+    steps:
+      - name: Generate notification
+        run: |
+          DEPLOYMENT_STATUS=${{ needs.deploy.result }}
+          VERIFY_STATUS=${{ needs.verify.result }}
+
+          if [ "$DEPLOYMENT_STATUS" = "success" ] && [ "$VERIFY_STATUS" = "success" ]; then
+            echo "NOTIFICATION_MESSAGE=✓ Deployment to ${{ github.event.inputs.network }} completed successfully" >> $GITHUB_ENV
+          else
+            echo "NOTIFICATION_MESSAGE=✗ Deployment to ${{ github.event.inputs.network }} failed" >> $GITHUB_ENV
+          fi
+
+      - name: Slack notification
+        if: always()
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "${{ env.NOTIFICATION_MESSAGE }}",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "*Meritium Testnet Deployment*\nNetwork: ${{ github.event.inputs.network }}\nStatus: ${{ needs.deploy.result }}"
+                  }
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK

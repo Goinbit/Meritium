@@ -147,7 +147,7 @@ COPY chain/                /build/meritium/chain/
 # so inside the container that link dangles. `monad-bft` Cargo workspace
 # has path-deps that cross into `./monad-execution/rust/crates/monad-triedb`
 # etc., so we must rebuild the link to point at the container-side monad tree.
-RUN rm -f /build/meritium/monad-fork/monad-bft/monad-execution && \
+RUN rm -rf /build/meritium/monad-fork/monad-bft/monad-execution && \
     ln -s /build/meritium/monad-fork/monad \
           /build/meritium/monad-fork/monad-bft/monad-execution && \
     ls -la /build/meritium/monad-fork/monad-bft/monad-execution
@@ -179,11 +179,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         --package monad-node \
         --bin monad-node \
     && cp /build/meritium/monad-fork/monad-bft/target/release/monad-node /usr/local/bin/monad-node \
-    && find /build/meritium/monad-fork/monad-bft/target/release/build \
+    && { find /build/meritium/monad-fork/monad-bft/target/release/build \
             \( -name '*.so' -o -name '*.so.*' \) -not -name '*.o' \
-         | xargs -I{} cp -vn {} /usr/local/lib/ 2>/dev/null || true \
-    && cp /usr/lib/x86_64-linux-gnu/libboost*.so* /usr/local/lib/ 2>/dev/null || true \
-    && cp /usr/lib/x86_64-linux-gnu/libbacktrace.so* /usr/local/lib/ 2>/dev/null || true \
+         | xargs -I{} cp -vn {} /usr/local/lib/ 2>/dev/null || true; } \
+    && { cp /usr/lib/x86_64-linux-gnu/libboost*.so* /usr/local/lib/ 2>/dev/null || true; } \
+    && { cp /usr/lib/x86_64-linux-gnu/libbacktrace.so* /usr/local/lib/ 2>/dev/null || true; } \
     && ldconfig \
     && echo "=== Collecting runtime .so deps ===" \
     && mkdir -p /runtime-libs \

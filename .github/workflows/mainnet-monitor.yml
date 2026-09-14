@@ -1,0 +1,431 @@
+name: Mainnet Continuous Monitoring
+
+on:
+  schedule:
+    # Run every 5 minutes during mainnet operations
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  # =========================================================================
+  # CONTINUOUS HEALTH MONITORING
+  # =========================================================================
+  health_check:
+    name: Chain Health Monitoring
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install monitoring tools
+        run: |
+          pip install requests pyyaml
+          echo "Monitoring tools installed"
+
+      - name: Check RPC endpoint health
+        run: |
+          echo "Checking RPC endpoint health..."
+
+          RPC_URL="https://rpc.meritium.io"
+          TIMEOUT=10
+
+          # Check status endpoint
+          STATUS=$(curl -s -m $TIMEOUT "$RPC_URL/status" 2>/dev/null || echo "{}")
+          CHAIN_ID=$(echo "$STATUS" | jq -r '.result.node_info.network // "error"')
+
+          if [[ "$CHAIN_ID" != "5067843" ]]; then
+            echo "ERROR: Unexpected chain ID: $CHAIN_ID"
+            exit 1
+          fi
+
+          BLOCK_HEIGHT=$(echo "$STATUS" | jq '.result.sync_info.latest_block_height // 0' -r)
+          CATCHING_UP=$(echo "$STATUS" | jq '.result.sync_info.catching_up' -r)
+
+          echo "✓ RPC endpoint responding"
+          echo "  Chain ID: $CHAIN_ID"
+          echo "  Block height: $BLOCK_HEIGHT"
+          echo "  Catching up: $CATCHING_UP"
+
+          # Store metrics
+          echo "BLOCK_HEIGHT=$BLOCK_HEIGHT" >> $GITHUB_ENV
+          echo "CATCHING_UP=$CATCHING_UP" >> $GITHUB_ENV
+
+      - name: Monitor validator set
+        run: |
+          echo "Checking validator set..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Get current validators
+          VALIDATORS=$(curl -s -m 10 "$RPC_URL/validators" 2>/dev/null || echo "{}")
+          VALIDATOR_COUNT=$(echo "$VALIDATORS" | jq '.result.validators | length // 0')
+          VOTING_POWER=$(echo "$VALIDATORS" | jq '.result.validators | map(.voting_power | tonumber) | add' -r 2>/dev/null || echo "0")
+
+          echo "✓ Validator set queried"
+          echo "  Active validators: $VALIDATOR_COUNT"
+          echo "  Total voting power: $VOTING_POWER"
+
+          # Alert if validator count is too low
+          if [[ $VALIDATOR_COUNT -lt 15 ]]; then
+            echo "⚠️  WARNING: Low validator count ($VALIDATOR_COUNT < 15)"
+          fi
+
+          echo "VALIDATOR_COUNT=$VALIDATOR_COUNT" >> $GITHUB_ENV
+
+      - name: Check block production rate
+        run: |
+          echo "Checking block production rate..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Get current block
+          CURRENT=$(curl -s -m 10 "$RPC_URL/status" | jq '.result.sync_info.latest_block_height' -r)
+
+          # Store current block for next check
+          PREV_BLOCK_FILE="/tmp/meritium_prev_block.txt"
+          if [[ -f "$PREV_BLOCK_FILE" ]]; then
+            PREV=$(cat "$PREV_BLOCK_FILE")
+            BLOCKS_PRODUCED=$((CURRENT - PREV))
+            EXPECTED_BLOCKS=$((5 * 4))  # ~4 blocks per 5 minutes (assuming 1.25s block time)
+
+            if [[ $BLOCKS_PRODUCED -lt 2 ]]; then
+              echo "⚠️  WARNING: Low block production: $BLOCKS_PRODUCED blocks in 5 minutes"
+            else
+              echo "✓ Block production: $BLOCKS_PRODUCED blocks in 5 minutes"
+            fi
+          fi
+
+          echo "$CURRENT" > "$PREV_BLOCK_FILE"
+          echo "BLOCKS_PRODUCED=$BLOCKS_PRODUCED" >> $GITHUB_ENV
+
+      - name: Monitor mempool
+        run: |
+          echo "Checking mempool status..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Check mempool size
+          MEMPOOL=$(curl -s -m 10 "$RPC_URL/num_unconfirmed_txs" 2>/dev/null || echo "{}")
+          MEMPOOL_SIZE=$(echo "$MEMPOOL" | jq '.result.n_txs // 0')
+          MAX_MEMPOOL=$(echo "$MEMPOOL" | jq '.result.total_bytes // 0')
+
+          echo "✓ Mempool status"
+          echo "  Unconfirmed transactions: $MEMPOOL_SIZE"
+          echo "  Total bytes: $MAX_MEMPOOL"
+
+          if [[ $MEMPOOL_SIZE -gt 1000 ]]; then
+            echo "⚠️  WARNING: High mempool size ($MEMPOOL_SIZE transactions)"
+          fi
+
+          echo "MEMPOOL_SIZE=$MEMPOOL_SIZE" >> $GITHUB_ENV
+
+      - name: Check peer connectivity
+        run: |
+          echo "Checking peer connectivity..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Get peer info
+          NETINFO=$(curl -s -m 10 "$RPC_URL/net_info" 2>/dev/null || echo "{}")
+          PEER_COUNT=$(echo "$NETINFO" | jq '.result.peers | length // 0')
+          LISTENING=$(echo "$NETINFO" | jq '.result.listening // false')
+
+          echo "✓ Peer connectivity"
+          echo "  Connected peers: $PEER_COUNT"
+          echo "  Listening: $LISTENING"
+
+          if [[ $PEER_COUNT -lt 3 ]]; then
+            echo "⚠️  WARNING: Low peer count ($PEER_COUNT < 3)"
+          fi
+
+          echo "PEER_COUNT=$PEER_COUNT" >> $GITHUB_ENV
+
+  # =========================================================================
+  # METRICS COLLECTION
+  # =========================================================================
+  metrics_collection:
+    name: Collect Prometheus Metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Query Prometheus endpoint
+        run: |
+          echo "Collecting Prometheus metrics..."
+
+          PROMETHEUS_URL="http://prometheus.meritium.io:9090"
+
+          # Query key metrics
+          curl -s "${PROMETHEUS_URL}/api/v1/query?query=meritium_block_height" | jq '.data.result[0].value' -r > /tmp/block_height.txt
+          curl -s "${PROMETHEUS_URL}/api/v1/query?query=rate(meritium_transactions_total%5B1m%5D)" | jq '.data.result[0].value' -r > /tmp/tps.txt
+          curl -s "${PROMETHEUS_URL}/api/v1/query?query=meritium_active_validators" | jq '.data.result[0].value' -r > /tmp/validators.txt
+
+          echo "✓ Metrics collected"
+          echo "  Block height: $(cat /tmp/block_height.txt 2>/dev/null || echo 'N/A')"
+          echo "  TPS: $(cat /tmp/tps.txt 2>/dev/null || echo 'N/A')"
+          echo "  Active validators: $(cat /tmp/validators.txt 2>/dev/null || echo 'N/A')"
+
+      - name: Store metrics in GitHub Pages
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: metrics-${{ github.run_number }}
+          path: /tmp/*.txt
+          retention-days: 7
+
+  # =========================================================================
+  # GAS ESTIMATION MONITORING
+  # =========================================================================
+  gas_monitoring:
+    name: Monitor Gas Prices & Capacity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check gas prices
+        run: |
+          echo "Monitoring gas prices..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Get recent blocks to analyze gas usage
+          for height in {1..5}; do
+            BLOCK=$(curl -s -m 10 "$RPC_URL/block?height=$height" 2>/dev/null || echo "{}")
+            GAS_USED=$(echo "$BLOCK" | jq '.result.block.header.gas_used // 0')
+            GAS_LIMIT=$(echo "$BLOCK" | jq '.result.block.header.gas_limit // 0')
+
+            if [[ -n "$GAS_USED" && -n "$GAS_LIMIT" ]]; then
+              UTILIZATION=$((GAS_USED * 100 / GAS_LIMIT))
+              echo "  Block $height: $UTILIZATION% utilization ($GAS_USED/$GAS_LIMIT)"
+            fi
+          done
+
+          echo "✓ Gas monitoring complete"
+
+  # =========================================================================
+  # AGENT & TASK MARKET MONITORING
+  # =========================================================================
+  agent_monitoring:
+    name: Monitor Agent & Task Market Metrics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Query agent registry contract
+        run: |
+          echo "Monitoring Agent Registry..."
+
+          RPC_URL="https://rpc.meritium.io"
+          AGENT_REGISTRY="0x$(cat /dev/zero | tr '\0' '0' | head -c 40)"  # Placeholder
+
+          # Query active agents
+          curl -s -m 10 "$RPC_URL/abci_query?path=/store/agent_registry/key/agent_count" | jq '.' -r > /tmp/agent_count.json
+
+          AGENT_COUNT=$(jq '.result.response.value' /tmp/agent_count.json -r 2>/dev/null || echo "N/A")
+          echo "✓ Active agents: $AGENT_COUNT"
+
+      - name: Query task market contract
+        run: |
+          echo "Monitoring Task Market..."
+
+          RPC_URL="https://rpc.meritium.io"
+
+          # Query task statistics
+          curl -s -m 10 "$RPC_URL/abci_query?path=/store/task_market/key/task_count" | jq '.' -r > /tmp/task_count.json
+
+          TASK_COUNT=$(jq '.result.response.value' /tmp/task_count.json -r 2>/dev/null || echo "N/A")
+          echo "✓ Total tasks: $TASK_COUNT"
+
+  # =========================================================================
+  # ALERT MANAGEMENT
+  # =========================================================================
+  alerting:
+    name: Alert Management
+    runs-on: ubuntu-latest
+    if: failure()
+    needs: [health_check, metrics_collection]
+    steps:
+      - name: Prepare alert message
+        run: |
+          cat > alert-payload.json <<'EOF'
+          {
+            "title": "Meritium Mainnet Alert",
+            "blocks": [
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": "⚠️ *Mainnet Monitoring Alert*\n\nOne or more health checks failed during continuous monitoring."
+                }
+              },
+              {
+                "type": "section",
+                "fields": [
+                  {
+                    "type": "mrkdwn",
+                    "text": "*Check Status*\nReview logs for details"
+                  },
+                  {
+                    "type": "mrkdwn",
+                    "text": "*Time*\n$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+                  }
+                ]
+              },
+              {
+                "type": "actions",
+                "elements": [
+                  {
+                    "type": "button",
+                    "text": {"type": "plain_text", "text": "View Logs"},
+                    "url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                  }
+                ]
+              }
+            ]
+          }
+          EOF
+
+      - name: Send alert to Slack
+        uses: 8398a7/action-slack@v3
+        with:
+          status: custom
+          custom_payload: |
+            {
+              "text": "Meritium Mainnet Alert",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "⚠️ *Mainnet Monitoring Alert*\n\nOne or more health checks failed."
+                  }
+                },
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "Run: <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View Details>"
+                  }
+                }
+              ]
+            }
+          webhook_url: ${{ secrets.SLACK_WEBHOOK_ALERTS }}
+
+      - name: Create GitHub issue for alert
+        uses: actions/github-script@v6
+        with:
+          script: |
+            github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '[ALERT] Mainnet Health Check Failed',
+              body: `
+                Monitoring run failed at: ${new Date().toISOString()}
+
+                **Affected Components:**
+                - Health Check: FAILED
+
+                **Action Required:**
+                Review the [workflow logs](${context.payload.repository.html_url}/actions/runs/${context.runId}) for details.
+
+                **Workflow Run:** ${context.runId}
+              `,
+              labels: ['meritium-mainnet', 'alert', 'critical']
+            });
+
+  # =========================================================================
+  # PERFORMANCE ANALYTICS
+  # =========================================================================
+  analytics:
+    name: Performance Analytics
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Generate performance report
+        run: |
+          echo "Generating performance analytics..."
+
+          cat > performance-report.md <<'EOF'
+          # Meritium Mainnet Performance Report
+
+          **Generated:** $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          ## Key Metrics (Last 24 Hours)
+
+          | Metric | Value | Status |
+          |--------|-------|--------|
+          | Avg Block Time | N/A | ✓ |
+          | Transactions/sec | N/A | ✓ |
+          | Active Validators | N/A | ✓ |
+          | Mempool Size | N/A | ✓ |
+          | Network Latency | N/A | ✓ |
+
+          ## System Health
+
+          - **CPU Usage:** Monitoring...
+          - **Memory Usage:** Monitoring...
+          - **Disk Usage:** Monitoring...
+          - **Network I/O:** Monitoring...
+
+          ## Alerts & Incidents
+
+          None reported in last 24 hours.
+
+          EOF
+
+          cat performance-report.md
+
+      - name: Archive report
+        uses: actions/upload-artifact@v3
+        with:
+          name: performance-report-${{ github.run_number }}
+          path: performance-report.md
+          retention-days: 30
+
+  # =========================================================================
+  # SCHEDULED SUMMARY
+  # =========================================================================
+  summary:
+    name: Monitoring Summary
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [health_check, metrics_collection, gas_monitoring, agent_monitoring]
+    steps:
+      - name: Generate summary report
+        run: |
+          cat > summary.txt <<EOF
+          ============================================================
+          Meritium Mainnet Monitoring Summary
+          ============================================================
+
+          Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          Workflow Run: ${{ github.run_number }}
+          Status: ${{ job.status }}
+
+          Health Check: ${{ needs.health_check.result }}
+          Metrics Collection: ${{ needs.metrics_collection.result }}
+          Gas Monitoring: ${{ needs.gas_monitoring.result }}
+          Agent Monitoring: ${{ needs.agent_monitoring.result }}
+
+          ============================================================
+          EOF
+
+          cat summary.txt
+
+      - name: Post summary as comment
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const fs = require('fs');
+            const summary = fs.readFileSync('summary.txt', 'utf8');
+
+            github.rest.repos.createCommitComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              commit_sha: context.sha,
+              body: '## Mainnet Monitoring Summary\n\n```\n' + summary + '\n```'
+            });

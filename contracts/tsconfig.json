@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "es2020",
+    "module": "commonjs",
+    "lib": ["es2020"],
+    "outDir": "dist",
+    "rootDir": ".",
+    "strict": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "moduleResolution": "node",
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": true,
+    "declarationMap": true,
+    "sourceMap": true,
+    "types": ["mocha", "node"]
+  },
+  "include": [
+    "./scripts/**/*",
+    "./test/**/*",
+    "./deploy/**/*",
+    "./typechain-types/**/*"
+  ],
+  "exclude": ["node_modules", "dist", "cache", "artifacts"],
+  "files": ["./hardhat.config.ts"]
+}

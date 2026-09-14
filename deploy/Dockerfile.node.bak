@@ -1,0 +1,67 @@
+# Multi-stage build for Meritium node
+# Stage 1: Builder
+FROM rust:1.77-slim as builder
+
+WORKDIR /build
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libssl-dev \
+    pkg-config \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy chain source code
+COPY chain/ .
+
+# Build the node binary in release mode
+RUN cargo build --release --bin meritium-node
+
+# Stage 2: Runtime
+FROM debian:bookworm-slim
+
+WORKDIR /app
+
+# Install runtime dependencies
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy compiled binary from builder
+COPY --from=builder /build/target/release/meritium-node /usr/local/bin/
+
+# Create required directories
+RUN mkdir -p /var/lib/meritium /etc/meritium
+
+# Expose ports
+# P2P port for peer-to-peer communication
+EXPOSE 30303/tcp 30303/udp
+# JSON-RPC port
+EXPOSE 8545/tcp
+# WebSocket port
+EXPOSE 8546/tcp
+
+# Set environment variables with defaults
+ENV RUST_LOG=info
+ENV CHAIN_ID=20260401
+ENV HTTP_PORT=8545
+ENV WS_PORT=8546
+ENV P2P_PORT=30303
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=5 \
+    CMD curl -f http://localhost:${HTTP_PORT} || exit 1
+
+# Run the node
+CMD ["meritium-node", \
+     "--chain", "${CHAIN_ID}", \
+     "--http", \
+     "--http-addr", "0.0.0.0", \
+     "--http-port", "${HTTP_PORT}", \
+     "--ws", \
+     "--ws-addr", "0.0.0.0", \
+     "--ws-port", "${WS_PORT}", \
+     "--port", "${P2P_PORT}", \
+     "--data-dir", "/var/lib/meritium"]

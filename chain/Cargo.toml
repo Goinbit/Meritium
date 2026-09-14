@@ -1,0 +1,39 @@
+[package]
+name = "meritium-chain"
+version = "0.1.0"
+edition = "2021"
+authors = ["Meritium Team <dev@meritium.io>"]
+description = "Meritium Chain Configuration Module - Fork of Monad with AI Agent support"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/meritium/meritium"
+homepage = "https://meritium.io"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+hex = "0.4"
+thiserror = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+# Block module dependencies
+sha3 = "0.10"  # For future Keccak256 hashing (when needed)
+rlp = "0.5"    # For RLP encoding/decoding (when fully implemented)
+
+[dev-dependencies]
+tempfile = "3.0"
+
+[lib]
+name = "meritium_chain"
+path = "src/lib.rs"
+
+[[example]]
+name = "print_config"
+path = "examples/print_config.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.dev]
+opt-level = 0

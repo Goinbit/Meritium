@@ -1,0 +1,80 @@
+# .dockerignore — keep the build context small and deterministic.
+# Everything listed here is EXCLUDED from `docker build` context.
+
+# ---- Node / JS tooling ----
+node_modules/
+**/node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-store/
+
+# ---- Rust build artifacts ----
+target/
+**/target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# ---- Foundry / Solidity ----
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/forge-cache/
+contracts/node_modules/
+
+# ---- Hardhat ----
+contracts/artifacts/
+contracts/typechain-types/
+
+# ---- C++ build artifacts ----
+monad-fork/monad/build/
+monad-fork/monad/cmake-build-*/
+**/CMakeCache.txt
+**/CMakeFiles/
+**/*.o
+**/*.a
+**/*.so.debug
+
+# ---- IDE / editor ----
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ---- Git / CI ----
+.git/
+.github/workflows/
+.husky/
+
+# ---- Env / secrets ----
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+deploy/keys/
+deploy/build/
+
+# ---- Docker / local state ----
+docker-compose.override.yml
+**/data/
+**/logs/
+
+# ---- Test artifacts ----
+**/coverage/
+**/coverage.xml
+**/.pytest_cache/
+**/.mypy_cache/
+
+# ---- Local dev ----
+*.log
+tmp/
+.tmp/
+
+# ---- Large untracked files we don't want in context ----
+Meritium_Launch_Guide_Annotated.docx
+Meritium_Mainnet_Launch_Guide.docx
+
+# ---- Explicit re-includes ----
+# (none yet — add with `!path` if something above is too aggressive)

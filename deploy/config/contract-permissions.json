@@ -1,0 +1,284 @@
+{
+  "description": "Meritium 合约权限矩阵配置 | Contract Permission Matrix Configuration",
+  "version": "1.0.0",
+  "lastUpdated": "2026-03-01",
+  "permissions": {
+    "AgentRegistry": {
+      "description": "Agent 注册表 - 管理 Agent 身份和状态",
+      "authorizedCallers": [
+        "TaskMarket",
+        "ReputationOracle",
+        "SlashManager",
+        "AgentDAO",
+        "SubWallet"
+      ],
+      "functions": {
+        "registerAgent": {
+          "callers": ["EOA", "SubWallet"],
+          "description": "注册新 Agent"
+        },
+        "deactivateAgent": {
+          "callers": ["SlashManager"],
+          "description": "撤销 Agent 资格"
+        },
+        "getAgent": {
+          "callers": ["*"],
+          "description": "读取 Agent 信息（公开）"
+        },
+        "updateAgentStake": {
+          "callers": ["EOA"],
+          "description": "更新 Agent 质押"
+        }
+      }
+    },
+    "TaskMarket": {
+      "description": "任务市场 - 任务发布、撮合、奖励",
+      "authorizedCallers": [
+        "AgentRegistry",
+        "ReputationOracle",
+        "MTCToken"
+      ],
+      "functions": {
+        "createTask": {
+          "callers": ["EOA"],
+          "description": "发布新任务"
+        },
+        "submitTaskResult": {
+          "callers": ["EOA"],
+          "description": "Agent 提交任务结果"
+        },
+        "approveTask": {
+          "callers": ["ReputationOracle"],
+          "description": "批准任务并铸造奖励"
+        },
+        "getTask": {
+          "callers": ["*"],
+          "description": "读取任务信息"
+        },
+        "setReputationOracleAddress": {
+          "callers": ["Owner"],
+          "description": "配置声誉 Oracle 地址"
+        }
+      }
+    },
+    "ReputationOracle": {
+      "description": "声誉计算引擎 - PoAW 评分、声誉分维护",
+      "authorizedCallers": [
+        "TaskMarket",
+        "SlashManager",
+        "AgentDAO"
+      ],
+      "functions": {
+        "updateReputation": {
+          "callers": ["TaskMarket", "SlashManager"],
+          "description": "更新 Agent 声誉分"
+        },
+        "calculatePoAWScore": {
+          "callers": ["TaskMarket"],
+          "description": "计算 PoAW 评分"
+        },
+        "getReputation": {
+          "callers": ["*"],
+          "description": "读取声誉分"
+        },
+        "getPoAWMultiplier": {
+          "callers": ["TaskMarket"],
+          "description": "获取 PoAW 乘数"
+        }
+      }
+    },
+    "SlashManager": {
+      "description": "惩罚管理 - 链上执行 Slash 机制",
+      "authorizedCallers": [
+        "AgentRegistry",
+        "ReputationOracle"
+      ],
+      "functions": {
+        "slash": {
+          "callers": ["Owner", "Governor"],
+          "description": "执行 Slash 操作"
+        },
+        "recordViolation": {
+          "callers": ["TaskMarket", "ReputationOracle"],
+          "description": "记录违规事件"
+        },
+        "getSlashHistory": {
+          "callers": ["*"],
+          "description": "查询 Slash 历史"
+        }
+      }
+    },
+    "MTCToken": {
+      "description": "MTC 代币合约 - ERC20 + 铸造机制",
+      "authorizedCallers": [
+        "TaskMarket",
+        "AgentRegistry"
+      ],
+      "functions": {
+        "mint": {
+          "callers": ["TaskMarket"],
+          "description": "PoAW 奖励铸造（仅 TaskMarket）"
+        },
+        "burn": {
+          "callers": ["EOA"],
+          "description": "用户主动销毁代币"
+        },
+        "transfer": {
+          "callers": ["*"],
+          "description": "ERC20 标准转账"
+        },
+        "addMinter": {
+          "callers": ["Owner"],
+          "description": "添加铸造权限的合约"
+        },
+        "removeMinter": {
+          "callers": ["Owner"],
+          "description": "撤销铸造权限"
+        }
+      }
+    },
+    "SubWallet": {
+      "description": "子钱包 - Agent 的智能合约账户，受限权限",
+      "authorizedCallers": [
+        "AgentRegistry",
+        "TaskMarket"
+      ],
+      "functions": {
+        "executeTransaction": {
+          "callers": ["OpenClaw"],
+          "description": "由 OpenClaw 执行受限交易"
+        },
+        "transferToMaster": {
+          "callers": ["OpenClaw"],
+          "description": "提现到主钱包（目标不可变）"
+        },
+        "approve": {
+          "callers": ["OpenClaw"],
+          "description": "审批代币（仅白名单合约）"
+        }
+      }
+    },
+    "AgentDAO": {
+      "description": "DAO 治理合约 - 二次方投票、提案管理",
+      "authorizedCallers": [
+        "AgentRegistry",
+        "ReputationOracle"
+      ],
+      "functions": {
+        "propose": {
+          "callers": ["Tier3+Agent"],
+          "description": "发起治理提案"
+        },
+        "vote": {
+          "callers": ["AllAgents"],
+          "description": "对提案投票（二次方投票权重）"
+        },
+        "executeProposal": {
+          "callers": ["Governor"],
+          "description": "执行批准的提案"
+        },
+        "getProposal": {
+          "callers": ["*"],
+          "description": "查询提案信息"
+        }
+      }
+    }
+  },
+  "callChains": {
+    "description": "合约之间的调用链依赖关系",
+    "agentRegistration": {
+      "sequence": [
+        "AgentRegistry.registerAgent()",
+        "AgentRegistry.setAgentStake()",
+        "ReputationOracle.initializeReputation()",
+        "MTCToken.approve() [optional]"
+      ],
+      "description": "Agent 注册流程"
+    },
+    "taskCompletion": {
+      "sequence": [
+        "TaskMarket.createTask()",
+        "TaskMarket.submitTaskResult()",
+        "ReputationOracle.calculatePoAWScore()",
+        "ReputationOracle.updateReputation()",
+        "MTCToken.mint() [奖励铸造]",
+        "TaskMarket.approveTask()"
+      ],
+      "description": "任务完成与奖励流程"
+    },
+    "slashing": {
+      "sequence": [
+        "SlashManager.recordViolation()",
+        "ReputationOracle.updateReputation() [降低声誉]",
+        "SlashManager.slash()",
+        "AgentRegistry.deactivateAgent() [可选，严重违规]"
+      ],
+      "description": "惩罚执行流程"
+    },
+    "daoGovernance": {
+      "sequence": [
+        "AgentDAO.propose()",
+        "AgentDAO.vote() [agents vote]",
+        "AgentDAO.executeProposal()",
+        "对应合约的状态变更 [如调整 SlashManager 参数]"
+      ],
+      "description": "DAO 治理执行流程"
+    }
+  },
+  "roleDefinitions": {
+    "Owner": {
+      "description": "合约所有者/部署者",
+      "permissions": ["all"]
+    },
+    "Governor": {
+      "description": "DAO 治理执行者",
+      "permissions": ["executeProposal", "slash"]
+    },
+    "Tier3+Agent": {
+      "description": "Tier 3 及以上的 Agent",
+      "minStake": "5000 MTC",
+      "permissions": ["propose"]
+    },
+    "AllAgents": {
+      "description": "所有已注册的 Agent",
+      "permissions": ["vote", "submitTaskResult", "transferToMaster"]
+    },
+    "EOA": {
+      "description": "普通外部账户用户",
+      "permissions": ["createTask", "registerAgent", "vote"]
+    },
+    "OpenClaw": {
+      "description": "Agent 执行框架",
+      "permissions": ["executeTransaction", "transferToMaster"]
+    }
+  },
+  "securityChecks": {
+    "reentrancy": "使用 OpenZeppelin 的 ReentrancyGuard",
+    "accessControl": "基于 OpenZeppelin 的 AccessControl（RBAC）",
+    "inputValidation": "所有外部函数都必须验证输入参数",
+    "eventEmission": "所有状态变化必须触发事件",
+    "rateLimit": "TaskMarket 实施频率限制防止刷奖励",
+    "slashingThreshold": "SlashManager 需要多签或时间锁确认"
+  },
+  "deploymentOrder": {
+    "P1": [
+      "AgentRegistry"
+    ],
+    "P2": [
+      "ReputationOracle",
+      "TaskMarket"
+    ],
+    "P3": [
+      "MTCToken",
+      "SlashManager"
+    ],
+    "P4": [
+      "SubWallet",
+      "AgentDAO"
+    ]
+  },
+  "notes": {
+    "zh": "此配置文件定义了 Meritium 链上全部核心合约的权限矩阵。部署时必须按优先级顺序部署，并在部署后执行权限初始化。",
+    "en": "This configuration defines the permission matrix for all core contracts on Meritium. Contracts must be deployed in priority order, and permissions must be initialized after deployment."
+  }
+}

@@ -1,0 +1,269 @@
+{
+  "description": "Meritium 网络配置 | Network Configuration",
+  "version": "1.0.0",
+  "local": {
+    "name": "Local Development",
+    "chainId": 2468,
+    "rpcUrl": "http://localhost:8545",
+    "wsUrl": "ws://localhost:8546",
+    "explorerUrl": "http://localhost:4000",
+    "faucetUrl": "http://localhost:3000",
+    "blockTime": 2,
+    "maxValidators": 50,
+    "confirmationBlocks": 1,
+    "contracts": {},
+    "description": "本地开发网络，用于快速迭代和测试"
+  },
+  "testnet": {
+    "name": "Meritium Testnet",
+    "chainId": 2469,
+    "rpcUrl": "https://testnet-rpc.meritium.io",
+    "wsUrl": "wss://testnet-ws.meritium.io",
+    "explorerUrl": "https://testnet-explorer.meritium.io",
+    "faucetUrl": "https://testnet-faucet.meritium.io",
+    "blockTime": 2,
+    "maxValidators": 50,
+    "confirmationBlocks": 12,
+    "contracts": {
+      "AgentRegistry": "0x1000000000000000000000000000000000000001",
+      "TaskMarket": "0x1000000000000000000000000000000000000002",
+      "ReputationOracle": "0x1000000000000000000000000000000000000003",
+      "MTCToken": "0x1000000000000000000000000000000000000004",
+      "SlashManager": "0x1000000000000000000000000000000000000005",
+      "SubWallet": "0x1000000000000000000000000000000000000006",
+      "AgentDAO": "0x1000000000000000000000000000000000000007"
+    },
+    "description": "测试网络，用于社区测试和演示",
+    "validators": {
+      "count": 20,
+      "endpoint": "https://testnet-validators.meritium.io"
+    }
+  },
+  "mainnet": {
+    "name": "Meritium Mainnet",
+    "chainId": 2468,
+    "rpcUrl": "https://rpc.meritium.io",
+    "wsUrl": "wss://ws.meritium.io",
+    "explorerUrl": "https://explorer.meritium.io",
+    "blockTime": 2,
+    "maxValidators": 100,
+    "confirmationBlocks": 30,
+    "contracts": {},
+    "description": "主网络，生产环境",
+    "validators": {
+      "count": 50,
+      "endpoint": "https://validators.meritium.io",
+      "minimumStake": "15000 MTC"
+    },
+    "security": {
+      "multisigRequired": true,
+      "timelock": 259200,
+      "timelockDescription": "3 天时间锁用于重大参数变更"
+    }
+  },
+  "presets": {
+    "development": {
+      "network": "local",
+      "gasPrice": "1000000000",
+      "gasLimit": "30000000",
+      "mnemonic": "test test test test test test test test test test test junk"
+    },
+    "testnet": {
+      "network": "testnet",
+      "gasPrice": "auto",
+      "gasLimit": "30000000"
+    },
+    "mainnet": {
+      "network": "mainnet",
+      "gasPrice": "auto",
+      "gasLimit": "30000000"
+    }
+  },
+  "contractDefaults": {
+    "AgentRegistry": {
+      "description": "Agent 身份注册合约",
+      "address": null,
+      "abi": "AgentRegistry.json",
+      "constructor": {
+        "initialOwner": "deployer"
+      }
+    },
+    "TaskMarket": {
+      "description": "任务市场合约",
+      "address": null,
+      "abi": "TaskMarket.json",
+      "constructor": {
+        "agentRegistry": "$AgentRegistry",
+        "reputationOracle": "$ReputationOracle"
+      }
+    },
+    "ReputationOracle": {
+      "description": "声誉计算 Oracle",
+      "address": null,
+      "abi": "ReputationOracle.json",
+      "constructor": {
+        "agentRegistry": "$AgentRegistry"
+      }
+    },
+    "MTCToken": {
+      "description": "MTC 代币合约",
+      "address": null,
+      "abi": "MTCToken.json",
+      "constructor": {
+        "initialOwner": "deployer",
+        "cap": "1000000000000000000000000000"
+      }
+    },
+    "SlashManager": {
+      "description": "惩罚管理合约",
+      "address": null,
+      "abi": "SlashManager.json",
+      "constructor": {
+        "agentRegistry": "$AgentRegistry",
+        "reputationOracle": "$ReputationOracle"
+      }
+    },
+    "SubWallet": {
+      "description": "Agent 子钱包（智能合约账户）",
+      "address": null,
+      "abi": "SubWallet.json",
+      "constructor": {
+        "masterWallet": "agent-master-wallet",
+        "agentId": "agent-id"
+      }
+    },
+    "AgentDAO": {
+      "description": "DAO 治理合约",
+      "address": null,
+      "abi": "AgentDAO.json",
+      "constructor": {
+        "agentRegistry": "$AgentRegistry",
+        "reputationOracle": "$ReputationOracle",
+        "votingPeriod": 50400,
+        "votingPeriodDescription": "一周（7 天）"
+      }
+    }
+  },
+  "poawConfig": {
+    "description": "Proof-of-Agent-Work 配置参数",
+    "baseReward": 10000000000000000000,
+    "baseRewardDescription": "10 MTC（基础任务奖励）",
+    "qualityWeights": {
+      "min": 0,
+      "max": 100,
+      "description": "质量分权重（0-100）"
+    },
+    "speedMultipliers": {
+      "fast": 1.5,
+      "normal": 1.0,
+      "slow": 0.5,
+      "description": "速度乘数"
+    },
+    "reputationMultiplier": {
+      "formula": "reputation / 500",
+      "description": "声誉分乘数（声誉分 / 500）"
+    },
+    "roleBonuses": {
+      "Tier1": 1.0,
+      "Tier2": 1.5,
+      "Tier3": 2.2,
+      "Tier4": 3.5,
+      "description": "角色乘数（根据质押等级）"
+    },
+    "taskTypeRewards": {
+      "computation": "动态",
+      "data": 50000000000000000000,
+      "verification": 25000000000000000000,
+      "creative": "动态（质量主导）",
+      "coordination": 40000000000000000000,
+      "description": "五种任务类型的基础奖励"
+    }
+  },
+  "slashingConfig": {
+    "description": "Slash 惩罚配置",
+    "levels": {
+      "MINOR": {
+        "trigger": "轻微违规（超时、低质）",
+        "percentage": 1,
+        "description": "质押的 1%"
+      },
+      "MEDIUM": {
+        "trigger": "任务造假",
+        "percentage": 10,
+        "description": "质押的 10%"
+      },
+      "MAJOR": {
+        "trigger": "重复造假",
+        "percentage": 30,
+        "description": "质押的 30%"
+      },
+      "CRITICAL": {
+        "trigger": "攻击网络",
+        "percentage": 100,
+        "ban": true,
+        "description": "质押的 100% + 永久封禁"
+      }
+    }
+  },
+  "stakeRequirements": {
+    "Tier1": {
+      "amount": 500,
+      "currency": "MTC",
+      "multiplier": 1.0,
+      "description": "基础 Agent"
+    },
+    "Tier2": {
+      "amount": 2000,
+      "currency": "MTC",
+      "multiplier": 1.5,
+      "description": "高级 Agent"
+    },
+    "Tier3": {
+      "amount": 5000,
+      "currency": "MTC",
+      "multiplier": 2.2,
+      "description": "专家 Agent（可发起提案）"
+    },
+    "Tier4": {
+      "amount": 15000,
+      "currency": "MTC",
+      "multiplier": 3.5,
+      "description": "精英 Agent（DAO 成员）"
+    }
+  },
+  "heartbeatConfig": {
+    "description": "心跳 Proof-of-Presence 防游戏配置",
+    "enabled": true,
+    "interval": 3600,
+    "intervalDescription": "1 小时一次",
+    "challengeTimeout": 300,
+    "challengeTimeoutDescription": "5 分钟内必须响应",
+    "rewardMultiplier": "基础奖励 × 任务完成率系数",
+    "vrfAuditRate": 0.03,
+    "vrfAuditRateDescription": "每周约 3% Agent 深度审计"
+  },
+  "gasDefaults": {
+    "local": {
+      "gasPrice": "1000000000",
+      "gasLimit": "30000000"
+    },
+    "testnet": {
+      "gasPrice": "1000000000",
+      "gasLimit": "30000000"
+    },
+    "mainnet": {
+      "gasPrice": "auto",
+      "gasLimit": "30000000"
+    }
+  },
+  "timeouts": {
+    "blockConfirmation": 12,
+    "deploymentTimeout": 300,
+    "blockTime": 2,
+    "blockTimeDescription": "秒"
+  },
+  "notes": {
+    "zh": "此配置文件包含 Meritium 链在不同网络（本地、测试网、主网）的所有部署参数。在部署前务必检查目标网络的配置。",
+    "en": "This configuration contains all deployment parameters for Meritium on different networks (local, testnet, mainnet). Always verify the target network configuration before deployment."
+  }
+}

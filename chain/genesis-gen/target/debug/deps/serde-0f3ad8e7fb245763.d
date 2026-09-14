@@ -1,0 +1,14 @@
+/Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/deps/serde-0f3ad8e7fb245763.d: /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/lib.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/integer128.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/mod.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/de.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/ser.rs /Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/build/serde-0e8e8a817c3d4882/out/private.rs
+
+/Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/deps/libserde-0f3ad8e7fb245763.rlib: /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/lib.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/integer128.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/mod.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/de.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/ser.rs /Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/build/serde-0e8e8a817c3d4882/out/private.rs
+
+/Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/deps/libserde-0f3ad8e7fb245763.rmeta: /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/lib.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/integer128.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/mod.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/de.rs /Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/ser.rs /Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/build/serde-0e8e8a817c3d4882/out/private.rs
+
+/Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/lib.rs:
+/Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/integer128.rs:
+/Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/mod.rs:
+/Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/de.rs:
+/Users/macos/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.228/src/private/ser.rs:
+/Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/build/serde-0e8e8a817c3d4882/out/private.rs:
+
+# env-dep:OUT_DIR=/Users/macos/Desktop/Claude/Meritium/chain/genesis-gen/target/debug/build/serde-0e8e8a817c3d4882/out

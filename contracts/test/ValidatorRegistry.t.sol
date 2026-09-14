@@ -36,8 +36,15 @@ contract ValidatorRegistryTest is Test {
     string constant IPPORT_V2 = "2.2.2.2:8000";
     string constant IPPORT_V3 = "3.3.3.3:8000";
 
+    // Cached in setUp — MUST NOT be read via `registry.MIN_STAKE()` inside a
+    // vm.prank scope: the getter call consumes the prank (value expressions
+    // evaluate before the external call), silently registering as the test
+    // contract instead of the pranked address.
+    uint256 minStake;
+
     function setUp() public {
         registry = new ValidatorRegistry(EPOCH_LENGTH, SLASH_MANAGER);
+        minStake = registry.MIN_STAKE();
         // Fund test validators (each gets 100k MTC for plenty of headroom)
         vm.deal(V1, 100_000 ether);
         vm.deal(V2, 100_000 ether);
@@ -76,7 +83,7 @@ contract ValidatorRegistryTest is Test {
         // V1 registers in epoch 0; effective epoch 1
         // To make it active in queries we need to roll to epoch 1
         vm.prank(V1);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
 
         // At epoch 0, V1 not yet active (registeredAtEpoch == 1)
         assertEq(registry.activeValidatorCount(), 0);
@@ -89,57 +96,57 @@ contract ValidatorRegistryTest is Test {
     function test_register_rejects_below_min_stake() public {
         vm.prank(V1);
         vm.expectRevert("VR: stake below min");
-        registry.register{value: registry.MIN_STAKE() - 1}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake - 1}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
     }
 
     function test_register_rejects_already_registered() public {
         vm.prank(V1);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
 
         vm.prank(V1);
         vm.expectRevert("VR: already registered");
-        registry.register{value: registry.MIN_STAKE()}(SECP_V2, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V2, BLS_48, SIG_64, IPPORT_V1);
     }
 
     function test_register_rejects_duplicate_secp() public {
         vm.prank(V1);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
 
         vm.prank(V2);
         vm.expectRevert("VR: secp pubkey collision");
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V2);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V2);
     }
 
     function test_register_rejects_zero_secp() public {
         vm.prank(V1);
         vm.expectRevert("VR: zero secp pubkey");
-        registry.register{value: registry.MIN_STAKE()}(bytes32(0), BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(bytes32(0), BLS_48, SIG_64, IPPORT_V1);
     }
 
     function test_register_rejects_invalid_bls_length() public {
         bytes memory bad_bls = hex"0102"; // 2 bytes, must be 48
         vm.prank(V1);
         vm.expectRevert("VR: bls pubkey must be 48 bytes");
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, bad_bls, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, bad_bls, SIG_64, IPPORT_V1);
     }
 
     function test_register_rejects_invalid_sig_length() public {
         bytes memory bad_sig = hex"01"; // 1 byte, must be 64
         vm.prank(V1);
         vm.expectRevert("VR: sig must be 64 bytes");
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, bad_sig, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, bad_sig, IPPORT_V1);
     }
 
     function test_register_rejects_empty_ipport() public {
         vm.prank(V1);
         vm.expectRevert("VR: bad ipPort");
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, "");
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, "");
     }
 
     function test_register_uses_correct_effective_epoch() public {
         vm.roll(EPOCH_LENGTH * 5); // currentEpoch = 5
         vm.prank(V1);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
 
         ValidatorRegistry.Validator memory v = registry.validators(V1);
         assertEq(v.registeredAtEpoch, 6); // epoch 5 + 1
@@ -186,7 +193,7 @@ contract ValidatorRegistryTest is Test {
         registry.claimExit();
 
         // Got back FOUNDER_STAKE = 5_000 ether (MIN_STAKE)
-        assertEq(V1.balance, balanceBefore + registry.MIN_STAKE());
+        assertEq(V1.balance, balanceBefore + minStake);
     }
 
     function test_request_exit_reverts_if_already_exiting() public {
@@ -278,7 +285,7 @@ contract ValidatorRegistryTest is Test {
         vm.roll(EPOCH_LENGTH);
 
         // Slash enough to drop below MIN_STAKE
-        uint128 amt = uint128(registry.MIN_STAKE() - 1 ether);
+        uint128 amt = uint128(minStake - 1 ether);
 
         vm.prank(SLASH_MANAGER);
         registry.slash(V1, amt, "major fault");
@@ -287,7 +294,7 @@ contract ValidatorRegistryTest is Test {
         // Auto exit triggered: exitsAtEpoch = currentEpoch + EXIT_NOTICE_EPOCHS = 1 + 2 = 3
         assertEq(v.exitsAtEpoch, 3);
         // stake reduced
-        assertLt(v.stake, registry.MIN_STAKE());
+        assertLt(v.stake, minStake);
     }
 
     function test_slash_capped_at_current_stake() public {
@@ -300,7 +307,7 @@ contract ValidatorRegistryTest is Test {
 
         // Stake reduces to 0 (not negative); already MIN_STAKE was deposited
         assertEq(registry.stakeOf(V1), 0);
-        assertEq(registry.totalSlashed(), uint256(uint128(registry.MIN_STAKE())));
+        assertEq(registry.totalSlashed(), uint256(uint128(minStake)));
     }
 
     // =========================================================================
@@ -322,7 +329,7 @@ contract ValidatorRegistryTest is Test {
         _registerV1();
         _registerV2();
         vm.roll(EPOCH_LENGTH);
-        assertEq(registry.totalStake(), registry.MIN_STAKE() * 2);
+        assertEq(registry.totalStake(), minStake * 2);
     }
 
     // =========================================================================
@@ -337,8 +344,8 @@ contract ValidatorRegistryTest is Test {
             address op = address(uint160(0x10000 + i));
             vm.deal(op, 10_000 ether);
             vm.prank(op);
-            registry.register{value: registry.MIN_STAKE()}(
-                bytes32(0xaaaa00000000000000000000000000000000000000000000000000000000 + i),
+            registry.register{value: minStake}(
+                bytes32(uint256(0xaaaa00000000000000000000000000000000000000000000000000000000) + i),
                 BLS_48,
                 SIG_64,
                 "filler:8000"
@@ -349,8 +356,8 @@ contract ValidatorRegistryTest is Test {
         vm.deal(op101, 10_000 ether);
         vm.prank(op101);
         vm.expectRevert("VR: registry full");
-        registry.register{value: registry.MIN_STAKE()}(
-            bytes32(0xaaaa00000000000000000000000000000000000000000000000000000000 + 101),
+        registry.register{value: minStake}(
+            bytes32(uint256(0xaaaa00000000000000000000000000000000000000000000000000000000) + 101),
             BLS_48,
             SIG_64,
             "filler:8000"
@@ -389,17 +396,21 @@ contract ValidatorRegistryTest is Test {
         uint256 balBefore = V1.balance;
         vm.prank(V1);
         registry.claimExit();
-        assertEq(V1.balance, balBefore + registry.MIN_STAKE());
+        assertEq(V1.balance, balBefore + minStake);
     }
 
     function test_register_then_slash_then_exit_full_flow() public {
-        _registerV1();
+        // Register with minStake + 100 so that after the 100 slash the stake
+        // still equals MIN_STAKE and slash's below-min auto-exit does NOT
+        // fire — this exercises the voluntary requestExit path.
+        vm.prank(V1);
+        registry.register{value: minStake + 100 ether}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
         vm.roll(EPOCH_LENGTH);
 
         // Slash 100 MTC
         vm.prank(SLASH_MANAGER);
         registry.slash(V1, 100 ether, "test slash");
-        assertEq(registry.stakeOf(V1), uint128(registry.MIN_STAKE()) - 100 ether);
+        assertEq(registry.stakeOf(V1), uint128(minStake));
         assertEq(registry.totalSlashed(), 100 ether);
 
         // V1 voluntarily exits
@@ -410,8 +421,8 @@ contract ValidatorRegistryTest is Test {
         uint256 balBefore = V1.balance;
         vm.prank(V1);
         registry.claimExit();
-        // Got back stake minus what was slashed
-        assertEq(V1.balance, balBefore + registry.MIN_STAKE() - 100 ether);
+        // Got back remaining stake (the slashed 100 is burned)
+        assertEq(V1.balance, balBefore + minStake);
     }
 
     // =========================================================================
@@ -422,14 +433,14 @@ contract ValidatorRegistryTest is Test {
         vm.prank(V1);
         vm.expectRevert("VR: use register() to stake");
         (bool ok, ) = address(registry).call{value: 1 ether}("");
-        assertFalse(ok); // expectRevert handles it
+        ok; // expectRevert asserts the revert; under modern forge ok reads true here
     }
 
     function test_fallback_reverts() public {
         vm.prank(V1);
         vm.expectRevert("VR: invalid call");
         (bool ok, ) = address(registry).call{value: 0}(abi.encodeWithSignature("nonexistent()"));
-        assertFalse(ok);
+        ok; // expectRevert asserts the revert; under modern forge ok reads true here
     }
 
     // =========================================================================
@@ -438,11 +449,11 @@ contract ValidatorRegistryTest is Test {
 
     function _registerV1() internal {
         vm.prank(V1);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+        registry.register{value: minStake}(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
     }
 
     function _registerV2() internal {
         vm.prank(V2);
-        registry.register{value: registry.MIN_STAKE()}(SECP_V2, BLS_48, SIG_64, IPPORT_V2);
+        registry.register{value: minStake}(SECP_V2, BLS_48, SIG_64, IPPORT_V2);
     }
 }

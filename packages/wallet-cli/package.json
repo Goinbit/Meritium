@@ -1,0 +1,53 @@
+{
+  "name": "@meritium/wallet-cli",
+  "version": "0.1.0",
+  "description": "Meritium Master Wallet Command-Line Tool - Local key generation and management",
+  "bin": {
+    "meritium-wallet": "./dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "lint": "eslint src/**/*.ts",
+    "lint:fix": "eslint src/**/*.ts --fix",
+    "prepublish": "npm run build"
+  },
+  "keywords": [
+    "meritium",
+    "wallet",
+    "cli",
+    "bip39",
+    "ethereum",
+    "agent"
+  ],
+  "author": "Meritium Contributors",
+  "license": "MIT",
+  "dependencies": {
+    "ethers": "^6.0.0",
+    "commander": "^11.0.0",
+    "chalk": "^5.0.0",
+    "inquirer": "^9.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "jest": "^29.5.0",
+    "ts-jest": "^29.1.0",
+    "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meritium/meritium-sdk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/meritium/meritium-sdk/issues"
+  },
+  "homepage": "https://github.com/meritium/meritium-sdk#readme"
+}

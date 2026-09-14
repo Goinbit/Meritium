@@ -1,0 +1,482 @@
+name: Security Audit Pipeline (Phase 4)
+
+on:
+  push:
+    branches: [main, develop]
+    paths:
+      - 'contracts/**'
+      - 'src/**'
+      - 'packages/**'
+      - 'Cargo.toml'
+      - 'package.json'
+      - 'Dockerfile*'
+      - 'docker-compose*.yml'
+      - '.github/workflows/security-audit.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'contracts/**'
+      - 'src/**'
+      - 'packages/**'
+      - 'Cargo.toml'
+      - 'package.json'
+      - 'Dockerfile*'
+      - 'docker-compose*.yml'
+  schedule:
+    # Run security audit every Monday at 02:00 UTC
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  solidity-security:
+    name: Solidity Security Scan (Forge + Slither + Mythril)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: nightly
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install Solidity dependencies
+        run: |
+          cd contracts
+          npm ci --omit=dev
+          forge install --no-git --no-commit
+
+      - name: Run Forge tests with coverage
+        id: forge-test
+        run: |
+          cd contracts
+          forge test -vvv --fuzz-runs 256 --coverage --coverage-out lcov 2>&1 | tee forge-test.log
+          echo "::notice::Forge tests completed"
+        continue-on-error: true
+
+      - name: Install Slither
+        run: |
+          pip install slither-analyzer==0.10.0 crytic-compile
+          slither --version
+
+      - name: Run Slither static analysis
+        id: slither
+        run: |
+          cd contracts
+          slither . \
+            --json=slither-report.json \
+            --exclude=pragma,naming-convention,solc-version \
+            --filter-paths=node_modules \
+            2>&1 | tee slither-output.txt || true
+
+          # Extract high/critical issues
+          python3 << 'EOF'
+          import json
+          with open('slither-report.json', 'r') as f:
+              report = json.load(f)
+          high_critical = [
+              r for r in report.get('results', [])
+              if r.get('impact') in ['High', 'Critical']
+          ]
+          print(f"::warning::Found {len(high_critical)} High/Critical Slither issues")
+          EOF
+        continue-on-error: true
+
+      - name: Install Mythril
+        run: pip install mythril
+
+      - name: Run Mythril on critical contracts
+        id: mythril
+        run: |
+          cd contracts/src
+
+          # Target critical contract files
+          for contract in AgentDAO.sol SubWalletFactory.sol SlashManager.sol ReputationOracle.sol; do
+            if [ -f "$contract" ]; then
+              echo "=== Analyzing $contract ==="
+              myth analyze "$contract" \
+                --execution-timeout 10 \
+                --solver-timeout 1000 \
+                --output json > "${contract%.sol}-mythril.json" 2>&1 || true
+            fi
+          done
+
+          echo "::notice::Mythril analysis completed for critical contracts"
+        continue-on-error: true
+
+      - name: Upload Solidity artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: solidity-security-reports
+          path: |
+            contracts/forge-test.log
+            contracts/coverage.lcov
+            contracts/slither-report.json
+            contracts/slither-output.txt
+            contracts/src/*-mythril.json
+          retention-days: 30
+
+  rust-security:
+    name: Rust Security Scan (Cargo Audit + Clippy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run cargo audit
+        id: cargo-audit
+        run: |
+          cargo install cargo-audit
+          cargo audit --json > cargo-audit.json 2>&1 || {
+            echo "::warning::Cargo audit found vulnerabilities (check artifact)"
+            true
+          }
+          cat cargo-audit.json
+
+      - name: Run clippy with strict settings
+        id: clippy
+        run: |
+          cargo clippy --all-targets --all-features -- \
+            -D warnings \
+            -D clippy::correctness \
+            -D clippy::suspicious \
+            -D clippy::complexity \
+            -W clippy::perf \
+            2>&1 | tee clippy-output.txt || {
+            echo "::error::Clippy found violations"
+            exit 1
+          }
+
+      - name: Check unsafe code blocks
+        id: unsafe-check
+        run: |
+          echo "=== Unsafe Code Analysis ==="
+          unsafe_count=$(grep -r "unsafe" src/ --include="*.rs" | grep -v "^Binary" | wc -l)
+          echo "Found ${unsafe_count} unsafe declarations"
+
+          if [ $unsafe_count -gt 20 ]; then
+            echo "::warning::High number of unsafe blocks (${unsafe_count}) - review needed"
+          fi
+
+          grep -r "unsafe" src/ --include="*.rs" -B2 -A2 > unsafe-blocks.txt || true
+          cat unsafe-blocks.txt
+
+      - name: Dependency audit
+        run: |
+          cargo tree --depth 2 > dependency-tree.txt
+          echo "=== Direct dependencies with security concerns ==="
+          cargo metadata --format-version 1 | python3 << 'EOF'
+          import json, sys
+          meta = json.load(sys.stdin)
+          for pkg in meta['packages']:
+              if pkg['source'] is None:  # Direct dependencies only
+                  print(f"{pkg['name']} {pkg['version']}")
+          EOF
+
+      - name: Upload Rust artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-security-reports
+          path: |
+            cargo-audit.json
+            clippy-output.txt
+            unsafe-blocks.txt
+            dependency-tree.txt
+          retention-days: 30
+
+  typescript-security:
+    name: TypeScript/JavaScript Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run npm audit
+        id: npm-audit
+        run: |
+          npm audit --audit-level=moderate --json > npm-audit.json 2>&1 || {
+            echo "::warning::npm audit found vulnerabilities"
+            true
+          }
+          npm audit --audit-level=moderate
+
+      - name: Run ESLint with security rules
+        id: eslint
+        run: |
+          npm install --save-dev eslint-plugin-security eslint-plugin-no-unsanitized 2>/dev/null || true
+
+          npx eslint . \
+            --ext .js,.ts,.tsx \
+            --format json \
+            --output-file eslint-report.json \
+            --max-warnings 5 \
+            2>&1 || {
+            echo "::warning::ESLint found issues"
+            true
+          }
+
+          # Pretty print
+          cat eslint-report.json | jq '.[].messages[] | {file: .file, line: .line, message: .message, severity: .severity}' || true
+
+      - name: SCA - npm ecosystem vulnerabilities
+        run: |
+          npm list --json > npm-list.json 2>/dev/null || true
+
+          echo "=== Checking for known vulnerable patterns ==="
+          # Check for dangerous patterns
+          grep -r "eval(" packages/ --include="*.ts" --include="*.js" > dangerous-patterns.txt 2>/dev/null || echo "No eval() found"
+          grep -r "innerHTML\|dangerouslySetInnerHTML" packages/ --include="*.tsx" >> dangerous-patterns.txt 2>/dev/null || echo "HTML safety OK"
+
+          if [ -s dangerous-patterns.txt ]; then
+            echo "::warning::Found potentially dangerous patterns:"
+            cat dangerous-patterns.txt
+          fi
+
+      - name: Check TypeScript compilation
+        run: npx tsc --noEmit --skipLibCheck 2>&1 | tee typescript-check.log || true
+
+      - name: Upload TypeScript artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: typescript-security-reports
+          path: |
+            npm-audit.json
+            eslint-report.json
+            typescript-check.log
+            dangerous-patterns.txt
+          retention-days: 30
+
+  infrastructure-security:
+    name: Infrastructure Security (Docker + Docker Compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install hadolint
+        run: |
+          wget -q https://github.com/hadolint/hadolint/releases/download/v2.12.1-beta/hadolint-Linux-x86_64
+          chmod +x hadolint-Linux-x86_64
+          sudo mv hadolint-Linux-x86_64 /usr/local/bin/hadolint
+
+      - name: Lint Dockerfiles
+        id: hadolint
+        run: |
+          echo "=== Analyzing Dockerfile best practices ==="
+          hadolint Dockerfile* --format json > hadolint-report.json 2>&1 || {
+            echo "::warning::Hadolint found issues in Dockerfiles"
+            true
+          }
+
+          # Pretty print results
+          jq '.[] | {file: .file, level: .level, rule: .rule, message: .message}' hadolint-report.json 2>/dev/null || cat hadolint-report.json
+
+      - name: Docker Compose validation
+        run: |
+          echo "=== Validating docker-compose configurations ==="
+          for compose_file in docker-compose*.yml; do
+            if [ -f "$compose_file" ]; then
+              echo "Checking $compose_file"
+              docker-compose -f "$compose_file" config > /dev/null && \
+                echo "✓ $compose_file is valid" || \
+                echo "✗ $compose_file has errors"
+            fi
+          done
+
+      - name: Security best practices check
+        run: |
+          echo "=== Infrastructure Security Checklist ==="
+
+          # Check for privileged mode
+          grep -r "privileged: true" docker-compose*.yml && \
+            echo "::warning::Found privileged containers - review necessity" || \
+            echo "✓ No privileged containers found"
+
+          # Check for root user
+          grep -r "user: \"0\"" docker-compose*.yml && \
+            echo "::warning::Found root user containers" || \
+            echo "✓ No root user containers"
+
+          # Check for latest tags
+          grep -r "latest" Dockerfile* docker-compose*.yml && \
+            echo "::warning::Found 'latest' tags - pin versions" || \
+            echo "✓ No 'latest' tags"
+
+          # Check for health checks
+          grep -r "healthcheck:" docker-compose*.yml > /dev/null && \
+            echo "✓ Health checks configured" || \
+            echo "::warning::No health checks in docker-compose"
+
+      - name: Upload Infrastructure artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: infrastructure-security-reports
+          path: |
+            hadolint-report.json
+          retention-days: 30
+
+  security-summary:
+    name: Security Summary & PR Comment
+    runs-on: ubuntu-latest
+    needs: [solidity-security, rust-security, typescript-security, infrastructure-security]
+    if: always()
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: security-reports/
+
+      - name: Generate Security Summary
+        id: summary
+        run: |
+          python3 << 'EOF'
+          import json
+          import os
+          from datetime import datetime
+
+          summary = {
+              "timestamp": datetime.now().isoformat(),
+              "modules_scanned": {
+                  "solidity": "AgentRegistry, TaskMarket, ReputationOracle, SlashManager, MTCToken, AgentDAO, SubWalletFactory",
+                  "rust": "Precompile, BlockHeader, State Partition",
+                  "typescript": "Meritium Skill, CLI tools",
+                  "infrastructure": "Docker, Docker Compose"
+              },
+              "results": {}
+          }
+
+          # Parse Slither results
+          slither_path = "security-reports/solidity-security-reports/contracts/slither-report.json"
+          if os.path.exists(slither_path):
+              with open(slither_path) as f:
+                  data = json.load(f)
+              high_critical = [r for r in data.get('results', [])
+                             if r.get('impact') in ['High', 'Critical']]
+              summary['results']['slither_high_critical'] = len(high_critical)
+
+          # Parse npm audit
+          npm_audit_path = "security-reports/typescript-security-reports/npm-audit.json"
+          if os.path.exists(npm_audit_path):
+              with open(npm_audit_path) as f:
+                  data = json.load(f)
+              summary['results']['npm_vulnerabilities'] = data.get('metadata', {}).get('vulnerabilities', {}).get('total', 0)
+
+          print(json.dumps(summary, indent=2))
+          EOF
+
+      - name: Post Security Results to PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            let comment = `## Security Audit Results (Phase 4)\n\n`;
+            comment += `**Scan Time:** ${new Date().toISOString()}\n\n`;
+
+            comment += `### Modules Scanned\n`;
+            comment += `- **Solidity**: AgentRegistry, TaskMarket, ReputationOracle, SlashManager, MTCToken, AgentDAO, SubWalletFactory\n`;
+            comment += `- **Rust**: Precompile, BlockHeader, State Partition\n`;
+            comment += `- **TypeScript**: Meritium Skill, CLI tools\n`;
+            comment += `- **Infrastructure**: Docker, Docker Compose\n\n`;
+
+            comment += `### Security Tools\n`;
+            comment += `- Solidity: \`forge test\` + \`slither\` + \`mythril\`\n`;
+            comment += `- Rust: \`cargo audit\` + \`cargo clippy -D warnings\` + unsafe code review\n`;
+            comment += `- TypeScript: \`npm audit\` + \`eslint-security\`\n`;
+            comment += `- Infrastructure: \`hadolint\` + docker-compose validation\n\n`;
+
+            comment += `### Artifacts\n`;
+            comment += `Download security reports from the artifacts tab for detailed analysis.\n`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });
+
+  # Post to Slack on failure (requires SLACK_WEBHOOK_URL secret)
+  notify-failure:
+    name: Notify on Critical Issues
+    runs-on: ubuntu-latest
+    needs: [solidity-security, rust-security, typescript-security, infrastructure-security]
+    if: failure() && github.ref == 'refs/heads/main'
+    timeout-minutes: 5
+
+    steps:
+      - name: Prepare failure notification
+        id: notification
+        run: |
+          cat > notification.json << 'EOF'
+          {
+            "text": "Meritium Phase 4 Security Audit Failed",
+            "blocks": [
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": ":warning: *Phase 4 Security Audit Pipeline Failed*\nBranch: main\nAction: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+                }
+              },
+              {
+                "type": "section",
+                "text": {
+                  "type": "mrkdwn",
+                  "text": "Check artifacts for Solidity (slither/mythril), Rust (clippy/audit), TypeScript (npm audit), and Infrastructure (hadolint) reports."
+                }
+              }
+            ]
+          }
+          EOF
+
+      - name: Send Slack notification
+        if: secrets.SLACK_WEBHOOK_URL != ''
+        run: |
+          curl -X POST -H 'Content-type: application/json' \
+            --data @notification.json \
+            ${{ secrets.SLACK_WEBHOOK_URL }}

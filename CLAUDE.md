@@ -4,6 +4,86 @@
 
 ---
 
+## 当前事实（2026-06-16 11:45 CST）
+
+> 这一段优先级高于下方历史 Phase A 记录。下方 2026-04 的运行数据仅作历史背景，不代表当前运行状态。
+
+### 运行态
+
+| 项 | 当前值 |
+|----|--------|
+| 可用服务器 | `43.103.2.62` 生产/测试网运行；`47.239.143.161` 已恢复为恢复演练机 |
+| 不可作为 build target | `47.239.143.161` 仅 3.4GiB RAM、根分区约 90%，不要跑重型 build；43 也不要跑重型 build |
+| 43 Meritium 服务 | `meritium.service` / `meritium-watchdog.service` 均 `active` |
+| 43 monad 进程 | 精确 `3`（`monad-node` + C++ `monad` + `monad-rpc`） |
+| 43 RPC | 已恢复响应 |
+| 43 块高增长验证 | reset 后 `55 -> 93`（15s +38）、`166 -> 241`（30s +75）；最新复核 `415940 -> 415965`（10s +25） |
+| 43 余额状态 | 已从 genesis 重新开始；旧测试网历史与余额已作废 |
+| 43 磁盘 | `/` 约 `69%`，剩余约 `31G` |
+| 当前 portable 恢复包 | 43: `/root/snapshots/meritium-portable-node-296064-20260615-140635.tar.zst`，SHA256 `3edf20c1716f1753c1d22c6bae049a075456c19224fb857698aa011a9eb15f8f` |
+| 47 restore + boot drill | portable bundle 已跨机恢复 triedb；短时启动 `monad-node + monad + monad-rpc` 成功，本地 RPC `chainId=0x1352631`，块高 `296072 -> 296122`（20s +50） |
+| 当前保护原则 | 不在 43/47 跑重型 build / C++ 编译 / buildx；主网前必须补 peer/独立验证者闭环；system-sender 私钥只能按明确授权复制，不能写入日志 |
+
+### 43 停机根因与恢复结果
+
+`monad-node` 启动时卡在 blocksync，日志曾显示：
+
+```text
+blocksync: payload not found locally, but no peers - retrying later
+payload_id="2350..a942"
+```
+
+已确认对应 ledger body 文件存在但为空文件：
+
+```text
+/root/devnet/validator-1/data/ledger/bodies/23503c27cd409cf0b309ce52a951a7965b4b62157b02654cdec0c72d42aaa942
+Size: 0
+```
+
+对应 root header 存在且可读：
+
+```text
+/root/devnet/validator-1/data/ledger/headers/ec95e8ccba08d14929d96cb081434bd400860a0b1c06ec891ed1d5c46896168c
+Size: 1285
+```
+
+当前 triedb 可读，说明 EVM 状态库不是主要坏点：
+
+```text
+MPT database has 1114224 history, earliest is 394504 latest is 1508727.
+Latest finalized is 1508725
+```
+
+用户于 2026-06-14 明确选择 full reset（选项 `3`），接受旧测试网历史与余额作废。执行 `/root/meritium-restart.sh reset` 后，首次启动因 `validators.toml` 仍是 epoch 31 而 genesis forkpoint 是 epoch 1 失败：
+
+```text
+no validator set <= block.epoch
+```
+
+已备份原 `validators.toml`，并恢复 `/root/devnet/validator-1/config/validators.toml.1` 为当前 `validators.toml`。随后启动 `meritium.service` 与 `meritium-watchdog.service` 成功，块高持续增长。
+
+### 已排除的恢复误区
+
+- `/root/snapshots/meritium-blk1278933-20260531-0300.tar.zst` SHA256 校验通过，但它是 `monad-mpt --archive` 生成的 triedb archive。
+- 该包顶层只有 `cnv/` 和 `seq/`，不包含 `data/ledger/`、`config/forkpoint.genesis.*`。
+- 因此它不是完整节点快照；单独恢复它会降级 triedb，但不能补回缺失 ledger body，也不能恢复 BFT forkpoint。
+- `/root/archive-blk344k.tar.zst` 主文件已不存在，只剩 proof/sha 文件。
+
+### 下一步安全路径
+
+1. 已补：创建完整节点快照，包含同一高度的 `triedb/`、`data/ledger/`、`config/forkpoint.genesis.{toml,rlp}`。
+2. 主网前补：新增至少一个可 blocksync 的 peer/独立 validator，不能让单节点缺 payload 后只能 reset。
+3. 已补：portable bundle + `monad-mpt --restore` 已在 47 跨机恢复 triedb，RPC 可读。
+4. 已补：用户明确授权后，43 的 `/etc/meritium/system-sender.env` 已复制到 47，权限保持 `600 root:root`，hash 匹配。
+5. 已补：47 从 portable 恢复目录短时启动 `monad-node + monad + monad-rpc`，RPC 块高 `296072 -> 296122`（20s +50）；演练进程已清理，临时 sysctl 已恢复。
+6. 不建议：用 raw triedb tar 强行跨机恢复，或在 43 上重编译修共识二进制。
+
+2026-06-15 已创建第一份 raw 完整节点快照（height before stop `283327`），但跨机 drill 证明 raw `triedb/test.db` tar 不能作为 portable 恢复源：`monad-mpt` 明确报错要求用 `monad-mpt` 工具复制/归档数据库。随后创建 portable 恢复包（height before stop `296064`），包含 `triedb.monad-mpt.archive.zst` + `data/ledger/` + `config/`。该包已在 47 用 `monad-mpt --restore` 成功恢复，MPT 显示 history `0 -> 296064`、latest finalized `296062`，本地 RPC 返回 blockNumber `0x4847f`。2026-06-16 继续完成 validator boot drill：保留原 `peer_discovery.self_address` 避免 name-record 签名不匹配，临时设置 `net.core.rmem_max/wmem_max=62500000` 后三进程启动成功，本地 RPC 块高 `296072 -> 296122`。
+
+详细 runbook: `deploy/mainnet/H06-single-node-ledger-recovery-runbook.md`
+
+---
+
 ## Phase A 上链 + 单节点精简 + 运维硬化（2026-04-22 ~ 04-24）
 
 > 本轮关键转折：把 **Phase A 经济模型从代码 → 链上 live 数据**，证据是 24 小时数学守恒误差 < 0.001%。

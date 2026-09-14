@@ -1,0 +1,334 @@
+MERITIUM PHASE 6: MAINNET PREPARATION - FILE MANIFEST
+======================================================
+Generated: 2026-04-01
+Total Files: 20 (16 Rust source + 4 Cargo.toml + 2 documentation)
+Total Lines: 3,866 Rust code
+
+================================================================================
+1. MAINNET PERFORMANCE BENCHMARK SUITE
+================================================================================
+
+Directory: chain/benchmarks/
+
+📦 Cargo.toml (20 lines)
+   - Benchmark crate dependencies
+   - Profile optimization (release mode)
+   - Test fixtures
+
+📄 src/main.rs (622 lines)
+   - CLI argument parsing (clap)
+   - Benchmark orchestration
+   - All-in-one benchmark runner
+   - Individual benchmark selection
+   - JSON output generation
+
+📄 src/results.rs (213 lines)
+   - BenchmarkResults struct
+   - Statistics calculation (mean, median, p50-p99.9, stddev)
+   - Percentile computation
+   - WarmupRunner async executor
+   - PrecisionTimer for nanosecond measurements
+   - Human-readable formatting
+
+📄 src/tps_bench.rs (197 lines)
+   - TPS (Transaction Per Second) benchmark
+   - TransactionSimulator with realistic load
+   - 10,000 tx/s target measurement
+   - Block processing simulation
+   - Signature verification simulation
+   - Memory access pattern simulation
+   - Results: achieved TPS, latency percentiles
+
+📄 src/precompile_bench.rs (405 lines)
+   - Agent Precompile 0x10 benchmarking (6 functions)
+   - Function 1: validate_agent_identity
+   - Function 2: get_agent_reputation
+   - Function 3: record_task_execution
+   - Function 4: verify_agent_signature
+   - Function 5: update_agent_state
+   - Function 6: check_task_verification
+   - Per-function latency and throughput metrics
+
+📄 src/state_bench.rs (380 lines)
+   - Agent State Partition performance
+   - Single read/write benchmarks
+   - Batch operations (10 agents)
+   - Atomic updates (reputation + stake)
+   - Range queries
+   - Merkle proof generation
+   - Independent State Trie isolation testing
+
+📄 src/poaw_bench.rs (420 lines)
+   - PoAW Scoring Engine benchmarks
+   - Single score calculation
+   - Batch scoring (100 agents)
+   - Leaderboard updates
+   - Reward distribution (proportional)
+   - Reputation decay mechanics
+   - Penalty calculation (4-tier slash system)
+   - Multi-dimensional scoring evaluation
+
+📄 src/consensus_bench.rs (510 lines)
+   - MonadBFT consensus layer benchmarks
+   - Block proposal latency
+   - Validator voting throughput
+   - Consensus round completion time
+   - Block finality achievement (2 rounds)
+   - Validator rotation mechanics
+   - Consensus message broadcasting
+   - Byzantine behavior detection
+   - Finality time estimation
+
+Summary: 7 comprehensive benchmarks covering all mainnet subsystems
+Output: JSON with full statistical analysis + human-readable reports
+
+================================================================================
+2. GENESIS BLOCK GENERATOR
+================================================================================
+
+Directory: chain/genesis-gen/
+
+📦 Cargo.toml (24 lines)
+   - Genesis generator dependencies
+   - Serialization (serde, serde_json)
+   - Hashing (sha2)
+
+📄 src/main.rs (98 lines)
+   - CLI tool entry point
+   - Three subcommands: generate, validate, summary
+   - Async runtime (tokio)
+   - Error handling
+
+📄 src/config.rs (397 lines)
+   - MainnetGenesisConfig struct
+   - Chain configuration (5067843)
+   - Validator allocation
+   - System contract addresses
+   - Genesis account allocation
+   - Validation rules enforcement
+   - Zero pre-mine verification
+   - JSON serialization
+   - Summary printing
+
+📄 src/validator.rs (228 lines)
+   - ValidatorSet generation
+   - Deterministic address derivation (SHA256)
+   - Ed25519/BLS key assignment
+   - Unique address guarantee
+   - Consensus threshold calculation (2/3 + 1)
+   - Voting power distribution
+   - Validator validation rules
+
+📄 src/contracts.rs (199 lines)
+   - SystemContracts allocation at fixed addresses
+   - 7 system contracts:
+     * AgentRegistry (0x1000)
+     * TaskMarket (0x1001)
+     * ReputationOracle (0x1002)
+     * SlashManager (0x1003)
+     * AgentDAO (0x1004)
+     * MTC Token (0x1005)
+     * PoAW Engine (0x1006)
+   - Initial storage initialization
+   - Contract description metadata
+   - Uniqueness validation
+
+📄 src/output.rs (223 lines)
+   - GenesisJson output structure
+   - Ethereum-compatible format
+   - Meritium-specific extensions (config.meritium)
+   - ChainConfig with all fork heights
+   - MeritiumConfig with PoAW settings
+   - ValidatorAlloc for each validator
+   - SystemContractAlloc addresses
+   - Account allocation with balance/code/storage
+
+Summary: Complete mainnet genesis generation with validation
+Output: genesis.json (EVM-compatible, zero pre-mine)
+
+================================================================================
+3. VALIDATOR KEY MANAGEMENT TOOL
+================================================================================
+
+Directory: chain/validator-tools/
+
+📦 Cargo.toml (25 lines)
+   - Validator tools dependencies
+   - Ed25519 operations
+   - Random number generation
+   - Key zeroization (security)
+
+📄 src/main.rs (91 lines)
+   - CLI entry point (4 subcommands)
+   - keygen: Generate Ed25519 + BLS keypairs
+   - config: Create validator configurations
+   - verify: Validate keys and configs
+   - list: List existing validators
+   - Async runtime with tokio
+
+📄 src/keygen.rs (298 lines)
+   - KeyPair structure (Ed25519 + BLS)
+   - Ethereum address derivation
+   - Deterministic key generation per validator
+   - Ed25519 private/public key generation
+   - BLS private/public key generation
+   - Address derivation from both public keys
+   - JSON export format
+   - PEM export format
+   - Key verification
+
+📄 src/config.rs (181 lines)
+   - ValidatorConfig structure
+   - NodeConfig (data dir, log level, sync mode)
+   - NetworkConfig (ports: P2P, HTTP, WS, metrics)
+   - Config file generation from public key
+   - Config validation
+   - Validator listing with formatting
+   - Port conflict detection
+
+📄 src/verify.rs (267 lines)
+   - Key file validation
+   - Config file validation
+   - Structure verification
+   - Format checking (0x + hex length)
+   - Ethereum address validation (42 chars)
+   - Duplicate detection
+   - Port conflict detection
+   - Health check function
+   - Comprehensive error reporting
+
+Summary: Complete validator key lifecycle management
+Output: keypairs (JSON/PEM) + configuration files + validation
+
+================================================================================
+4. DOCUMENTATION
+================================================================================
+
+📄 PHASE6_MAINNET_PREP.md (500+ lines)
+   - Complete Phase 6 overview
+   - Detailed benchmark descriptions
+   - Genesis generator specifications
+   - Validator tools documentation
+   - Integration workflow
+   - Technical specifications
+   - File statistics
+   - Testing coverage
+   - Security considerations
+   - Next steps
+
+📄 MAINNET_QUICK_START.md (300+ lines)
+   - Quick start guide
+   - Common commands
+   - All-in-one setup script
+   - Tool reference
+   - Generated files structure
+   - Performance targets
+   - Deployment checklist
+   - Troubleshooting guide
+
+================================================================================
+KEY SPECIFICATIONS
+================================================================================
+
+Chain ID:              5067843 (0x4D5443 = "MTC" in hex)
+Consensus:            MonadBFT (improved HotStuff BFT)
+Validators:           15-100 (enforced)
+Pre-mine:             0 MTC (enforced)
+System Contracts:     7 (fixed addresses)
+Base Reward:          1,000 MTC per task
+Total Supply Cap:     1 billion MTC
+
+Benchmark Targets:
+- TPS:               10,000 tx/s
+- Precompile p99:    <100 microseconds
+- State read p99:    <50 microseconds
+- Block finality:    <2 seconds
+- Consensus p99:     <500 microseconds
+
+================================================================================
+BUILD & DEPLOYMENT
+================================================================================
+
+Compile all three crates:
+  cargo build --release --manifest-path chain/benchmarks/Cargo.toml
+  cargo build --release --manifest-path chain/genesis-gen/Cargo.toml
+  cargo build --release --manifest-path chain/validator-tools/Cargo.toml
+
+Run tests:
+  cd chain/benchmarks && cargo test
+  cd chain/genesis-gen && cargo test
+  cd chain/validator-tools && cargo test
+
+Deploy mainnet (all-in-one):
+  ./scripts/setup-mainnet.sh
+
+================================================================================
+FILE STATISTICS
+================================================================================
+
+Benchmarks:
+  Cargo.toml                20 lines
+  main.rs                  622 lines
+  results.rs               213 lines
+  tps_bench.rs             197 lines
+  precompile_bench.rs      405 lines
+  state_bench.rs           380 lines
+  poaw_bench.rs            420 lines
+  consensus_bench.rs       510 lines
+  SUBTOTAL:             2,767 lines
+
+Genesis Generator:
+  Cargo.toml                24 lines
+  main.rs                   98 lines
+  config.rs                397 lines
+  validator.rs             228 lines
+  contracts.rs             199 lines
+  output.rs                223 lines
+  SUBTOTAL:             1,169 lines
+
+Validator Tools:
+  Cargo.toml                25 lines
+  main.rs                   91 lines
+  keygen.rs                298 lines
+  config.rs                181 lines
+  verify.rs                267 lines
+  SUBTOTAL:               862 lines
+
+Documentation:
+  PHASE6_MAINNET_PREP.md        ~500 lines
+  MAINNET_QUICK_START.md        ~300 lines
+  PHASE6_FILES_MANIFEST.txt     this file
+
+TOTAL RUST CODE:            3,866 lines
+TOTAL CARGO.TOML:              69 lines
+TOTAL DOCUMENTATION:        ~800 lines
+TOTAL FILES:                   20
+
+================================================================================
+VERSION & METADATA
+================================================================================
+
+Version:              0.1.0
+Edition:              2021 (Rust stable)
+License:              GPL-3.0-or-later
+Authors:              Meritium Team <dev@meritium.io>
+Repository:           https://github.com/meritium/meritium
+Homepage:             https://meritium.io
+
+Profile Settings:
+  Release: opt-level=3, lto=true, codegen-units=1
+  Bench:   Inherits release settings
+  Dev:     opt-level=0 (fast compilation)
+
+Error Handling:
+  - thiserror for custom error types
+  - anyhow for context propagation
+  - Complete Result<T, E> coverage
+
+Quality Assurance:
+  - Unit tests in all modules
+  - Integration test examples
+  - Comprehensive error messages
+  - Logging via tracing/tracing-subscriber
+
+================================================================================

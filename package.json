@@ -1,0 +1,69 @@
+{
+  "name": "meritium",
+  "version": "0.1.0",
+  "description": "Web4.0 EVM Layer-1 blockchain with AI Agent first-class citizens",
+  "private": true,
+  "workspaces": [
+    "contracts",
+    "packages/*",
+    "audit/tools"
+  ],
+  "scripts": {
+    "prepare": "husky install",
+    "lint": "npm run lint --workspaces",
+    "test": "npm test --workspaces",
+    "build": "npm run build --workspaces",
+    "clean": "npm run clean --workspaces",
+    "docs:build": "cd docs && npm run build",
+    "docs:serve": "cd docs && npm run serve",
+    "contracts:compile": "cd contracts && npm run compile",
+    "contracts:test": "cd contracts && npm test",
+    "contracts:deploy:testnet": "cd contracts && npm run deploy:testnet",
+    "agent:build": "cd packages/skill && npm run build",
+    "agent:test": "cd packages/skill && npm test",
+    "monad:build": "cd monad-fork && cargo build --release",
+    "monad:test": "cd monad-fork && cargo test",
+    "setup": "./scripts/development/setup-dev-env.sh",
+    "check": "npm run lint && npm test",
+    "all": "npm run build && npm test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meritium/meritium.git"
+  },
+  "keywords": [
+    "blockchain",
+    "evm",
+    "layer1",
+    "ai",
+    "agent",
+    "proof-of-work",
+    "monad",
+    "openclaw",
+    "web4",
+    "crypto"
+  ],
+  "author": "Meritium Team",
+  "license": "GPL-3.0",
+  "bugs": {
+    "url": "https://github.com/meritium/meritium/issues"
+  },
+  "homepage": "https://meritium.xyz",
+  "devDependencies": {
+    "husky": "^8.0.0",
+    "lint-staged": "^13.0.0",
+    "prettier": "^2.8.0"
+  },
+  "lint-staged": {
+    "*.{js,ts,json,md}": [
+      "prettier --write"
+    ],
+    "*.sol": [
+      "prettier --write --parser solidity"
+    ]
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=8.0.0"
+  }
+}

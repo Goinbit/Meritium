@@ -1,0 +1,55 @@
+{
+  "name": "@meritium/audit-tools",
+  "version": "1.0.0",
+  "description": "Meritium Skill Security Audit Tools - Level 1, 2, 3 Automated Audit Pipeline",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node",
+    "test": "jest --coverage",
+    "test:watch": "jest --watch",
+    "lint": "eslint src/**/*.ts",
+    "lint:fix": "eslint src/**/*.ts --fix",
+    "audit:scan": "ts-node skill-scanner.ts",
+    "audit:sandbox": "ts-node sandbox-analyzer.ts",
+    "audit:pipeline": "ts-node audit-pipeline.ts",
+    "clean": "rm -rf dist coverage"
+  },
+  "keywords": [
+    "meritium",
+    "blockchain",
+    "security",
+    "audit",
+    "skill",
+    "openclaw",
+    "agent"
+  ],
+  "author": "Meritium Team",
+  "license": "MIT",
+  "dependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.0.0",
+    "@typescript-eslint/eslint-plugin": "^6.0.0",
+    "@typescript-eslint/parser": "^6.0.0",
+    "eslint": "^8.0.0",
+    "jest": "^29.0.0",
+    "ts-jest": "^29.0.0",
+    "ts-node": "^10.0.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/meritium/meritium.git",
+    "directory": "audit/tools"
+  },
+  "bugs": {
+    "url": "https://github.com/meritium/meritium/issues"
+  },
+  "homepage": "https://github.com/meritium/meritium#readme"
+}

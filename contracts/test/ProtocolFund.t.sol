@@ -46,7 +46,7 @@ contract ProtocolFundTest is Test {
     function test_receive_emits_event() public {
         vm.expectEmit(true, false, false, true);
         emit ProtocolFund.FundsReceived(address(this), 1 ether);
-        (bool ok, ) = address(fund).call{value: 1 ether}("");
+        (bool ok,) = address(fund).call{ value: 1 ether }("");
         assertTrue(ok);
     }
 
@@ -77,7 +77,7 @@ contract ProtocolFundTest is Test {
         uint256 id = fund.propose(RECIPIENT, 10 ether, "dev salary");
 
         assertEq(id, 0);
-        (address to, uint256 amount,, uint256 approvalCount,, bool executed) = fund.proposals(id);
+        (address to, uint256 amount,, uint256 approvalCount,, bool executed,) = fund.proposals(id);
         assertEq(to, RECIPIENT);
         assertEq(amount, 10 ether);
         assertEq(approvalCount, 1); // auto-approved by proposer
@@ -98,7 +98,7 @@ contract ProtocolFundTest is Test {
 
     function test_propose_reverts_excessive_amount() public {
         vm.prank(MEMBER1);
-        vm.expectRevert("ProtocolFund: invalid amount");
+        vm.expectRevert("ProtocolFund: amount exceeds available balance");
         fund.propose(RECIPIENT, 999 ether, "too much");
     }
 
@@ -113,7 +113,7 @@ contract ProtocolFundTest is Test {
         vm.prank(MEMBER2);
         fund.approve(id);
 
-        (, , , uint256 approvalCount, uint256 readyAt, ) = fund.proposals(id);
+        (,,, uint256 approvalCount, uint256 readyAt,,) = fund.proposals(id);
         assertEq(approvalCount, 2);
         assertGt(readyAt, 0); // timelock started
     }
@@ -132,14 +132,14 @@ contract ProtocolFundTest is Test {
         uint256 id = fund.propose(RECIPIENT, 5 ether, "test");
 
         // After 1 approval, readyAt should still be 0
-        (, , , , uint256 readyAt1, ) = fund.proposals(id);
+        (,,,, uint256 readyAt1,,) = fund.proposals(id);
         assertEq(readyAt1, 0);
 
         // After 2nd approval (threshold met), readyAt should be set
         vm.prank(MEMBER2);
         fund.approve(id);
 
-        (, , , , uint256 readyAt2, ) = fund.proposals(id);
+        (,,,, uint256 readyAt2,,) = fund.proposals(id);
         assertEq(readyAt2, block.timestamp + fund.TIMELOCK_DURATION());
     }
 
@@ -164,7 +164,7 @@ contract ProtocolFundTest is Test {
 
         assertEq(RECIPIENT.balance, balBefore + 10 ether);
 
-        (, , , , , bool executed) = fund.proposals(id);
+        (,,,,, bool executed,) = fund.proposals(id);
         assertTrue(executed);
     }
 
@@ -226,7 +226,7 @@ contract ProtocolFundTest is Test {
         vm.warp(block.timestamp + fund.TIMELOCK_DURATION());
 
         vm.prank(MEMBER1);
-        vm.expectRevert("ProtocolFund: already executed");
+        vm.expectRevert("ProtocolFund: cancelled");
         fund.execute(id);
     }
 

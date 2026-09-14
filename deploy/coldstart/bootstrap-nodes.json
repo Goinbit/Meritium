@@ -1,0 +1,196 @@
+{
+  "description": "Bootstrap nodes for Meritium mainnet cold start",
+  "total_nodes": 3,
+  "chain_id": "888",
+  "chain_name": "meritium",
+  "generated_at": "2026-04-01T00:00:00Z",
+  "notes": "Bootstrap nodes serve as initial peer discovery points. Operate in stateless read-only mode.",
+  "nodes": [
+    {
+      "id": 1,
+      "node_id": "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0",
+      "moniker": "bootstrap-us-east-1",
+      "ip": "3.84.123.45",
+      "dns_name": "bootstrap-1.meritium.io",
+      "p2p_port": 26656,
+      "rpc_port": 26657,
+      "grpc_port": 9090,
+      "region": "us-east-1",
+      "availability_zone": "us-east-1a",
+      "instance_type": "t3.xlarge",
+      "ssh_user": "ubuntu",
+      "ssh_key": "meritium-bootstrap-1.pem",
+      "status": "pending",
+      "role": "bootstrap",
+      "capacity": {
+        "cpu": 4,
+        "memory_gb": 16,
+        "disk_gb": 500,
+        "bandwidth_gbps": 10
+      },
+      "monitoring": {
+        "prometheus_port": 26660,
+        "health_check_enabled": true,
+        "health_check_interval_sec": 30
+      }
+    },
+    {
+      "id": 2,
+      "node_id": "b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1",
+      "moniker": "bootstrap-eu-west-1",
+      "ip": "54.195.67.89",
+      "dns_name": "bootstrap-2.meritium.io",
+      "p2p_port": 26656,
+      "rpc_port": 26657,
+      "grpc_port": 9090,
+      "region": "eu-west-1",
+      "availability_zone": "eu-west-1b",
+      "instance_type": "t3.xlarge",
+      "ssh_user": "ubuntu",
+      "ssh_key": "meritium-bootstrap-2.pem",
+      "status": "pending",
+      "role": "bootstrap",
+      "capacity": {
+        "cpu": 4,
+        "memory_gb": 16,
+        "disk_gb": 500,
+        "bandwidth_gbps": 10
+      },
+      "monitoring": {
+        "prometheus_port": 26660,
+        "health_check_enabled": true,
+        "health_check_interval_sec": 30
+      }
+    },
+    {
+      "id": 3,
+      "node_id": "c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2",
+      "moniker": "bootstrap-ap-southeast-1",
+      "ip": "13.251.234.56",
+      "dns_name": "bootstrap-3.meritium.io",
+      "p2p_port": 26656,
+      "rpc_port": 26657,
+      "grpc_port": 9090,
+      "region": "ap-southeast-1",
+      "availability_zone": "ap-southeast-1a",
+      "instance_type": "t3.xlarge",
+      "ssh_user": "ubuntu",
+      "ssh_key": "meritium-bootstrap-3.pem",
+      "status": "pending",
+      "role": "bootstrap",
+      "capacity": {
+        "cpu": 4,
+        "memory_gb": 16,
+        "disk_gb": 500,
+        "bandwidth_gbps": 10
+      },
+      "monitoring": {
+        "prometheus_port": 26660,
+        "health_check_enabled": true,
+        "health_check_interval_sec": 30
+      }
+    }
+  ],
+  "bootstrap_peer_list": [
+    "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0@3.84.123.45:26656",
+    "b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1@54.195.67.89:26656",
+    "c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r8s9t0u1v2@13.251.234.56:26656"
+  ],
+  "bootstrap_dns_list": [
+    "bootstrap-1.meritium.io:26656",
+    "bootstrap-2.meritium.io:26656",
+    "bootstrap-3.meritium.io:26656"
+  ],
+  "configuration_template": {
+    "description": "Standard bootstrap node config template",
+    "file": "bootstrap-config.toml",
+    "parameters": {
+      "mode": "bootstrap",
+      "max_peers": 100,
+      "max_inbound_peers": 100,
+      "address_book_size": 5000,
+      "crawl_interval": "10m",
+      "seed_mode": true
+    }
+  },
+  "deployment_requirements": {
+    "os": "Ubuntu 20.04 LTS or Debian 11",
+    "docker": "20.10+",
+    "memory_min_gb": 16,
+    "disk_min_gb": 500,
+    "network_bw_gbps": 10,
+    "security_groups": [
+      {
+        "direction": "inbound",
+        "protocol": "tcp",
+        "port_range": "26656",
+        "source": "0.0.0.0/0",
+        "description": "P2P network"
+      },
+      {
+        "direction": "inbound",
+        "protocol": "tcp",
+        "port_range": "26657",
+        "source": "0.0.0.0/0",
+        "description": "RPC API (for peers)"
+      },
+      {
+        "direction": "inbound",
+        "protocol": "tcp",
+        "port_range": "26660",
+        "source": "10.0.0.0/8",
+        "description": "Prometheus metrics"
+      },
+      {
+        "direction": "inbound",
+        "protocol": "tcp",
+        "port_range": "22",
+        "source": "admin-ip/32",
+        "description": "SSH admin access"
+      },
+      {
+        "direction": "outbound",
+        "protocol": "tcp",
+        "port_range": "1-65535",
+        "destination": "0.0.0.0/0",
+        "description": "Unrestricted outbound"
+      }
+    ]
+  },
+  "launch_commands": {
+    "docker": "docker run -d --name meritium-bootstrap -v /data/meritium:/root/.meritium -p 26656:26656 -p 26657:26657 -p 9090:9090 meritium:mainnet start --seed-mode",
+    "systemd_service": "systemctl start meritium-boot-node",
+    "manual": "meritium start --home=/root/.meritium --seed-mode --moniker=bootstrap-X"
+  },
+  "health_check": {
+    "endpoint": "http://localhost:26657/status",
+    "expected_response": "sync_info.latest_block_height > 0",
+    "timeout_sec": 30,
+    "interval_sec": 30,
+    "retries": 3
+  },
+  "backup_strategy": {
+    "enabled": true,
+    "interval_hours": 24,
+    "retention_days": 7,
+    "destination": "s3://meritium-backups/bootstrap-nodes",
+    "encryption": "AES-256"
+  },
+  "monitoring_alerts": [
+    {
+      "name": "BootstrapNodeDown",
+      "condition": "node unreachable for 2 minutes",
+      "action": "alert ops team, attempt auto-restart"
+    },
+    {
+      "name": "LowPeerCount",
+      "condition": "connected peers < 10",
+      "action": "increase crawl rate, alert ops"
+    },
+    {
+      "name": "HighLatency",
+      "condition": "p2p latency > 500ms",
+      "action": "monitor, may indicate network issues"
+    }
+  ]
+}

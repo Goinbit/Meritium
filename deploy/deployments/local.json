@@ -1,0 +1,50 @@
+{
+  "network": "local",
+  "chainId": 31337,
+  "rpcUrl": "http://localhost:8545",
+  "deployer": "",
+  "deploymentTimestamp": 0,
+  "contracts": {
+    "agentRegistry": {
+      "address": "",
+      "deploymentBlock": 0,
+      "deploymentTx": "",
+      "verified": false,
+      "constructorArgs": {
+        "owner": ""
+      },
+      "description": "Agent 注册与身份管理合约"
+    },
+    "taskMarket": {
+      "address": "",
+      "deploymentBlock": 0,
+      "deploymentTx": "",
+      "verified": false,
+      "constructorArgs": {
+        "agentRegistryAddr": ""
+      },
+      "description": "任务市场与分配合约"
+    },
+    "reputationOracle": {
+      "address": "",
+      "deploymentBlock": 0,
+      "deploymentTx": "",
+      "verified": false,
+      "constructorArgs": {
+        "agentRegistry": ""
+      },
+      "description": "声誉分计算与管理合约"
+    }
+  },
+  "deploymentStatus": "pending",
+  "authorizations": {
+    "taskMarketInReputationOracle": false,
+    "description": "TaskMarket 在 ReputationOracle 中的授权状态"
+  },
+  "notes": [
+    "本文件是部署地址模板",
+    "部署脚本执行后会自动填充合约地址和部署哈希",
+    "在主网部署前务必验证所有合约地址",
+    "建议在版本控制中添加此文件用于追踪部署历史"
+  ]
+}

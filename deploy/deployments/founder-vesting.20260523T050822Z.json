@@ -1,0 +1,20 @@
+{
+  "kind": "founder-vesting",
+  "deployedAt": "2026-05-23T05:08:22Z",
+  "rpcUrl": "http://43.103.2.62:8545",
+  "chainId": 20260401,
+  "deployer": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+  "contract": {
+    "name": "FounderVesting",
+    "address": "0x9BeC62Ce53B129Eda9E242c7eCD765ecB412e543",
+    "txHash": "0x7fc9ff149d32026199097e173795e66cc6180961b9e7f1017b3ddc926b1b6a4f",
+    "blockNumber": 2127778
+  },
+  "schedule": {
+    "beneficiary": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+    "admin": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+    "startTs": 1779512885,
+    "cliffSeconds": 15552000,
+    "durationSeconds": 63072000
+  }
+}

@@ -1,0 +1,326 @@
+version: '3.8'
+
+# Meritium Mainnet (Chain ID 5067843 / 0x4D5443)
+# Production-grade Docker Compose with validators, RPC, monitoring, and backup
+
+services:
+  # ============================================================================
+  # VALIDATOR NODE — Executes consensus and block validation
+  # ============================================================================
+  validator-node:
+    build:
+      context: ../../
+      dockerfile: Dockerfile.validator
+      args:
+        RUST_VERSION: "1.75"
+        MONAD_BRANCH: "meritium/mainnet"
+    container_name: meritium-validator
+    restart: always
+    networks:
+      - meritium
+    environment:
+      RUST_LOG: "info,meritium=debug"
+      MONIKER: "${VALIDATOR_MONIKER:-Meritium-Validator-1}"
+      CHAIN_ID: "5067843"
+      NODE_ID: "${NODE_ID}"
+      PORT_P2P: "26656"
+      PORT_RPC: "26657"
+      PORT_GRPC: "9090"
+      GENESIS_URL: "${GENESIS_URL}"
+      GENESIS_CHECKSUM: "${GENESIS_CHECKSUM}"
+    volumes:
+      - validator_data:/root/.monad/data
+      - validator_config:/root/.monad/config
+      - ./validator-config.toml:/root/.monad/config/config.toml:ro
+      - ./genesis.json:/root/.monad/config/genesis.json:ro
+    ports:
+      - "26656:26656/tcp"  # P2P
+      - "26656:26656/udp"
+      - "26657:26657"      # Tendermint RPC
+      - "9090:9090"        # gRPC
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:26657/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      - init-genesis
+
+  # ============================================================================
+  # RPC NODE — Read-only RPC endpoint for public queries
+  # ============================================================================
+  rpc-node:
+    build:
+      context: ../../
+      dockerfile: Dockerfile.validator
+      args:
+        RUST_VERSION: "1.75"
+        MONAD_BRANCH: "meritium/mainnet"
+    container_name: meritium-rpc
+    restart: always
+    networks:
+      - meritium
+    environment:
+      RUST_LOG: "info,meritium=debug"
+      MONIKER: "Meritium-RPC-1"
+      CHAIN_ID: "5067843"
+      NODE_ID: "${RPC_NODE_ID}"
+      PORT_P2P: "26656"
+      PORT_RPC: "26657"
+      PORT_GRPC: "9090"
+      GENESIS_URL: "${GENESIS_URL}"
+      GENESIS_CHECKSUM: "${GENESIS_CHECKSUM}"
+    volumes:
+      - rpc_data:/root/.monad/data
+      - rpc_config:/root/.monad/config
+      - ./rpc-config.toml:/root/.monad/config/config.toml:ro
+      - ./genesis.json:/root/.monad/config/genesis.json:ro
+    ports:
+      - "26658:26656/tcp"  # P2P (internal only)
+      - "26658:26656/udp"
+      - "26659:26657"      # Tendermint RPC (for nginx proxy)
+      - "9091:9090"        # gRPC
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:26657/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      - init-genesis
+
+  # ============================================================================
+  # NGINX REVERSE PROXY — TLS termination, rate limiting, WebSocket
+  # ============================================================================
+  nginx:
+    image: nginx:1.26-alpine
+    container_name: meritium-proxy
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./tls/cert.pem:/etc/nginx/ssl/cert.pem:ro
+      - ./tls/key.pem:/etc/nginx/ssl/key.pem:ro
+      - nginx_cache:/var/cache/nginx
+      - nginx_logs:/var/log/nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      - rpc-node
+
+  # ============================================================================
+  # PROMETHEUS — Metrics collection
+  # ============================================================================
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: meritium-prometheus
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--query.max-concurrency=100"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # GRAFANA — Visualization and dashboards
+  # ============================================================================
+  grafana:
+    image: grafana/grafana:10.2.2
+    container_name: meritium-grafana
+    restart: always
+    networks:
+      - meritium
+    environment:
+      GF_SECURITY_ADMIN_USER: "admin"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD must be set in environment}"
+      GF_INSTALL_PLUGINS: "grafana-clock-panel,grafana-piechart-panel"
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: "${SMTP_HOST}"
+      GF_SMTP_PORT: "${SMTP_PORT:-587}"
+      GF_SMTP_USER: "${SMTP_USER}"
+      GF_SMTP_PASSWORD: "${SMTP_PASSWORD}"
+      GF_SMTP_FROM_ADDRESS: "${SMTP_FROM}"
+    secrets:
+      - aws_access_key
+      - aws_secret_key
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      - prometheus
+
+  # ============================================================================
+  # ALERTMANAGER — Alert routing and notifications
+  # ============================================================================
+  alertmanager:
+    image: prom/alertmanager:v0.26.0
+    container_name: meritium-alertmanager
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "9093:9093"
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9093/-/healthy"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # LOKI — Log aggregation
+  # ============================================================================
+  loki:
+    image: grafana/loki:2.9.4
+    container_name: meritium-loki
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - ./loki-config.yml:/etc/loki/local-config.yml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yml
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3100/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================================================
+  # PROMTAIL — Log shipper (collects logs from validator/rpc nodes)
+  # ============================================================================
+  promtail:
+    image: grafana/promtail:2.9.4
+    container_name: meritium-promtail
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - ./promtail-config.yml:/etc/promtail/config.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+
+  # ============================================================================
+  # AUTOMATED BACKUP SERVICE — Daily blockchain state backups
+  # ============================================================================
+  backup-service:
+    image: alpine:3.19
+    container_name: meritium-backup
+    restart: always
+    networks:
+      - meritium
+    volumes:
+      - validator_data:/validator-data:ro
+      - backup_storage:/backups
+      - ./backup-entrypoint.sh:/entrypoint.sh:ro
+    environment:
+      BACKUP_INTERVAL: "86400"  # 24 hours in seconds
+      BACKUP_RETENTION_DAYS: "30"
+      AWS_REGION: "${AWS_REGION:-us-east-1}"
+      S3_BUCKET: "${S3_BACKUP_BUCKET}"
+    secrets:
+      - aws_access_key
+      - aws_secret_key
+    entrypoint: sh
+    command: /entrypoint.sh
+    depends_on:
+      - validator-node
+
+  # ============================================================================
+  # GENESIS INITIALIZER — One-time initialization
+  # ============================================================================
+  init-genesis:
+    image: alpine:3.19
+    container_name: meritium-init
+    networks:
+      - meritium
+    volumes:
+      - validator_config:/root/.monad/config
+      - ./genesis.json:/genesis.json:ro
+    command: sh -c "
+      mkdir -p /root/.monad/config &&
+      cp /genesis.json /root/.monad/config/genesis.json &&
+      echo 'Genesis initialized'
+    "
+
+networks:
+  meritium:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  validator_data:
+    driver: local
+  validator_config:
+    driver: local
+  rpc_data:
+    driver: local
+  rpc_config:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  alertmanager_data:
+    driver: local
+  loki_data:
+    driver: local
+  nginx_cache:
+    driver: local
+  nginx_logs:
+    driver: local
+  backup_storage:
+    driver: local
+
+# ============================================================================
+# DOCKER SECRETS — For sensitive credentials (AWS, API keys, etc.)
+# ============================================================================
+# Usage: docker secret create aws_access_key <(echo $AWS_ACCESS_KEY_ID)
+# Note: Only available with docker swarm or docker-compose v1.13+
+# For development, map to environment but use these names in secrets
+# ============================================================================
+secrets:
+  aws_access_key:
+    external: true
+  aws_secret_key:
+    external: true

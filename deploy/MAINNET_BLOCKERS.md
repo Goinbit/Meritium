@@ -3,100 +3,257 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-04-21(Phase A 审计修复后)
+> 最后更新: 2026-06-16(H-07 portable restore + validator boot drill 验收)
 
 ---
 
 ## 🔴 CRITICAL — 主网启动前必须全部解决
 
-### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`)
-- **位置**: `monad-fork/monad-bft/monad-system-calls/src/lib.rs:49-51`
-- **现状**: 32 字节私钥硬编码在开源代码,任何人能签 Meritium 系统交易
-- **Phase A 缓解**: A2 加了 `MAX_REWARD_PER_BLOCK = 100 MTC` 上限 + A6 加 shape 校验,单笔伤害封顶
-- **主网方案**:
-  - 方案 A: 每个 validator 用自己的 BLS key 签系统交易,共识层聚合验证
-  - 方案 B: 用 threshold signature (FROST) 生成共享系统 key,2/3 validator 在线才能签
-  - 选 B:实施成本 ~2 周 C++ 改动,但上线后无法撤换(私钥必须协调所有节点)
+### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `monad-fork/monad-bft/monad-system-calls/src/lib.rs:51-95`
+  - `monad-fork/monad-bft/monad-system-calls/src/validator.rs:288,334` (测试引用同步)
+- **现状**:
+  - 生产路径不再使用仓库内硬编码系统私钥。
+  - system sender 私钥改为运行时读取 `MERITIUM_SYSTEM_SENDER_PRIV_KEY`（支持 `0x` 前缀或纯 64 hex）。
+  - 非测试构建缺失 env 会直接 panic fast-fail：`MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds`。
+  - 固定私钥仅保留在 `#[cfg(test)]` 常量 `TEST_SYSTEM_SENDER_PRIV_KEY`，用于单测可重复性。
+- **验证**:
+  - `cargo check -p monad-system-calls` 通过。
+  - `cargo test -p monad-system-calls --lib` 通过（10/10）。
 
-### M-02. VRF 是 placeholder,非真正可验证随机函数
-- **位置**: `chain/poaw-engine/src/vrf.rs`
-- **现状**: 用 XOR + wrapping_add 的字节运算模拟 Schnorr,不满足零知识性和不可伪造性
-- **Phase A 缓解**: A7 把 generate/verify 数学打通,让合法证明能通过(内部一致),但安全性没提高
-- **主网方案**: 换 `schnorrkel` crate 或 `vrf` crate 的 ECVRF 接口,~30 行封装
-- **阻塞级别**: 🔴 VRF 不真,审计抽样、验证者随机选择都可伪造
+### M-02. VRF 是 placeholder,非真正可验证随机函数 ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `chain/poaw-engine/src/vrf.rs:31-310`
+  - `chain/poaw-engine/Cargo.toml` (`schnorrkel` + `merlin` 依赖)
+- **现状**:
+  - `VRFEngine::generate()` 走 `schnorrkel` `vrf_sign` 路径，输出 `VRFPreOut + VRFProof`。
+  - `VRFEngine::verify()` 走 `vrf_verify`，并二次校验 `output` 字段防篡改。
+  - 已移除旧的 placeholder helper，注释明确标记由 schnorrkel 替代。
+- **验证**:
+  - `cargo test vrf::tests --lib` 通过（9/9）。
+  - `cargo test --lib` 全通过（125/125，2026-05-22），VRF 与 emission/heartbeat/scoring 路径一致性已收敛。
 
-### M-03. Agent State Table 是全局单例,并行 EVM 非确定性
-- **位置**: `monad-fork/monad/category/execution/ethereum/agent_state.hpp:70-148`
-- **现状**: `AgentStateTable::instance()` + 粗粒度 mutex,跟 Monad `BlockState` 投机执行模型不兼容
-- **Phase A 缓解**: 无(不碰,现在测试网单节点实际不触发)
-- **主网方案**: 把 table 改为 `BlockState` 成员,随 incarnation fork/merge
-- **B1 任务**: 约 16h
+### M-03. Agent State Table 全局单例回退路径 ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `monad-fork/monad/category/execution/ethereum/agent_state.cpp:37-50`
+  - `monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp:153-156`
+  - `monad-fork/monad/category/execution/ethereum/execute_transaction.cpp:430,458`
+  - `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:155,193`
+- **旧风险**: `AgentStateTable::current()` 可隐式回退到全局 `instance()`，并行执行时容易把“无上下文读”悄悄导向进程级状态。
+- **现状**:
+  - `current()` 无 scoped context 时直接断言，不再回退全局 singleton。
+  - precompile 读取改为 `try_current()`，无 context 直接 `EVMC_PRECOMPILE_FAILURE`。
+  - 生产执行路径统一由 `ScopedAgentStateTableContext` 绑定 block-scoped table。
+  - 回归测试新增“无 scoped context 必须失败”。
 
-### M-04. M5 Write Path 断链: AgentRegistry → AgentStateTable
-- **位置**: `agent_state.cpp:145-170` 有 `warm_from_triedb` / `export_to_commit` 函数但无调用点
-- **现状**: 链上 AgentRegistry.registerAgent 不会写入 C++ 端 Agent state,precompile `0x0101` 返回空数据
-- **Phase A 缓解**: 无
-- **主网方案**: B1 任务,打通 L6 合约到 L2 state partition 的事件监听 + 每块 commit
+### M-04. M5 Write Path 断链: AgentRegistry → AgentStateTable ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:66,152-206`
+  - `monad-fork/monad/cmd/monad/main.cpp:355,454`
+  - `monad-fork/monad/cmd/monad/runloop_monad.cpp:321`
+- **现状**:
+  - `0x1004` Agent 注册系统交易会解析并写入 `block_state_.agent_state_table().register_agent(...)`。
+  - 节点启动时先 `warm_from_triedb`，每块提交时 `export_to_commit` 持久化到 AGENT 分区。
+  - precompile 读取走同一 block-scoped table，上下文一致。
 
-### M-05. 1% 协议费在 C++ 执行层未校验
-- **位置**: `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:194-206`
-- **Phase A 现状**: Rust 端(A3)生成 5 笔 Agent reward + 1 笔 ProtocolFund reward,共 6 笔 0x1001 system tx。C++ 对每笔都做 `add_to_balance(agent_wallet, value)`,不区分 Agent vs ProtocolFund。**数学上协议费生效了**(0.03 MTC 进 ProtocolFund 地址)。
-- **但缺少**: C++ 侧主动校验"每块 ProtocolFund 得到的金额 == Σ(Agent 奖励 × 1%)"的守恒性。攻击者如果绕开 Rust 端 oracle 自己生成系统交易,C++ 不会 reject 不含 protocol fund 的 block(已被 Rust validator 的 A6 shape 校验拦截,但深度防御不够)。
-- **主网方案**: C++ `execute_system_transaction.cpp` 新增 per-block 聚合校验: 处理 block 结束时确认 ProtocolFund 收益占 reward 总和 ≈ 1%(±10 wei 容差)。
+### M-05. 1% 协议费在 C++ 执行层未校验 ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `monad-fork/monad/category/execution/monad/validate_monad_block.cpp:93-148`
+  - `monad-fork/monad/category/execution/monad/validate_monad_block_test.cpp`
+- **现状**:
+  - C++ 在 `static_validate_monad_body` 聚合 system reward tx，先校验每块累计 reward 不超过 `MAXIMUM_BLOCK_REWARD`。
+  - 对 `to=0x1001` 的奖励交易，按 calldata 中 wallet(32-byte agent_id 的后 20 字节)区分 Agent 与 ProtocolFund。
+  - 强制执行 `protocol_fund_total * 99 ~= agent_reward_total`，容差 `10 wei`；不满足直接 `InvalidRewardValue`。
+  - 因此“只发 Agent 奖励不发 ProtocolFund 奖励”的区块会在 C++ 验证层被拒绝。
+- **回归测试**:
+  - 允许多 reward 且总量受限: `multiple_reward_txns_ok_within_maximum`
+  - 比例正确通过: `meritium_phase_a_reward_ratio_valid`
+  - 比例错误拒绝: `meritium_phase_a_reward_ratio_invalid`
+  - 缺失 protocol fund 拒绝: `meritium_phase_a_missing_protocol_fund_fails`
 
-### M-06. `epoch_length = 1_000_000` 是永久 workaround 伪装成临时修复
-- **位置**: `monad-fork/monad-bft/monad-chain-config/src/lib.rs:248`
-- **原因**: 绕过 epoch 边界验证者注册的 EmptyValidatorSet panic
-- **影响**: 每个 epoch ~11.6 天,新验证者上线要等接近 2 周才被识别;DAO 快照频率过低
-- **主网方案**: C4 决策后实施(方案 B: ValidatorRegistry.sol + epoch 末 snapshot)
+### M-06. `epoch_length=1_000_000` workaround 残留 ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - `monad-fork/monad-bft/monad-chain-config/src/lib.rs:183,201`（testnet/mainnet 已回到 `SeqNum(50_000)`）
+  - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs:198-211`（epoch 边界统一走 `read_valset_at_block`，不再依赖本地 `validators.toml` 轮询切换）
+- **现状**:
+  - 旧的 `epoch_length=1_000_000` 长 epoch workaround 已从主链配置移除。
+  - 当前 epoch 参数恢复为常规 50k，验证者集更新在边界块通过 triedb 读取路径推进。
+  - 该条“拉长 epoch 兜底”已不再是主网硬阻塞；ValidatorRegistry 合约化增强继续作为后续演进项跟踪。
+- **验证**:
+  - `rg -n "epoch_length: SeqNum\\(1_000_000\\)" monad-fork/monad-bft/monad-chain-config/src/lib.rs` 无命中。
+  - `./deploy/scripts/check-mainnet-blockers.sh` 第 2 项通过。
 
-### M-07. Forkpoint 每次节点启动被污染,`meritium-restart.sh reset` 强制清 checkpoint
-- **位置**: `/root/meritium-restart.sh` (远端) + 多节点 forkpoint.toml 运行时写回
-- **现状**: crontab `@reboot meritium-restart.sh reset` 每次开机清 checkpoint
-- **主网风险**: 主网不能清 checkpoint,否则丢失共识历史 → 分叉
-- **主网方案**: 找到 monad-consensus-state 里写回 checkpoint 的路径,改为 append-only;或禁用 checkpoint 写回让共识依赖 MPT
+### M-07. 启动时 `reset` 清 checkpoint 风险 ✅ RESOLVED (2026-05-22)
+- **修复位置**:
+  - 运行态调度从 `@reboot meritium-restart.sh reset` 转为 systemd 接管（43: `meritium.service` + `meritium-watchdog.service`；47: `meritium-co-validator.service` + `meritium-co-watchdog.service`）。
+  - 日常任务保留为 `clean-forkpoints` / WAL prune，不再在开机路径执行 `reset`。
+- **现状**:
+  - 43.103.2.62: systemd 双服务 `enabled` + `active`；crontab 无 `@reboot reset`。
+  - 47.82.156.191: co-validator 双服务 `enabled` + `active`；crontab 无 `@reboot reset`。
+  - `/root/meritium-restart.sh` 保留 `reset` 子命令仅用于人工紧急处置，不在自动启动链路调用。
+- **验证（2026-05-22 UTC）**:
+  - 两机 `crontab -l` 均无 `@reboot meritium-restart.sh reset`。
+  - 两机 systemd 服务状态检查通过（对应各自 unit 名）。
 
 ---
 
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 
-### H-01. PoAW 排放模型参数未做博弈仿真校准
-- **现状**: quality=0.85 / 2× bonus / 500 reputation 等常量是拍脑袋
-- **风险**: 主网开放后攻击者可能找到"最优刷分策略"瓦解经济
-- **方案**: 用 Monte Carlo 跑 10 种对抗策略,至少证明"30% 恶意 Agent"不崩溃
+### H-01. PoAW 排放模型参数未做博弈仿真校准 ✅ RESOLVED (2026-05-23)
+- **修复位置**:
+  - `chain/poaw-engine/src/simulation.rs`（新增 H-01 仿真模块）
+  - `chain/poaw-engine/src/lib.rs`（对外导出仿真 API）
+- **现状**:
+  - 已实现 `run_h01_monte_carlo(MonteCarloConfig)`，默认配置固定 `30%` 恶意 Agent (`malicious_ratio_bps=3000`)。
+  - 覆盖 10 种对抗策略：`TaskConcentrationWhale`、`SybilSwarm`、`SpeedGaming`、`QualityInflation`、`ReputationStuffing`、`LowEffortSpam`、`CollusiveApproval`、`EpochBoundaryBurst`、`RewardSplitEvasion`、`MixedAdaptive`。
+  - 每个策略输出接受率、诚实/恶意奖励份额、是否 collapse（含原因），并用统一阈值判定韧性：
+    - honest reward share ≥ 55%
+    - acceptance rate ≥ 60%
+- **验证**:
+  - `cargo test simulation::tests::test_monte_carlo_resilience_at_30_percent_malicious --lib`
+  - `cargo test simulation::tests::test_attack_strategy_count --lib`
 
 ### H-02. 所有密钥存在同一台 goinmax.com 服务器
 - **影响**: 一次 SSH 私钥泄漏 = 全盘通杀
+- **2026-05-24 进展**:
+  - 新增执行手册 `deploy/mainnet/H02-key-isolation-runbook.md`，明确了 `EnvironmentFile=/etc/meritium/system-sender.env`、权限 `600`、以及 founder/multisig 物理隔离步骤。
+  - 新增检查脚本 `deploy/scripts/check-key-isolation-readiness.sh`：
+    - 本地静态检查：生产路径无硬编码系统私钥、deploy 脚本无明文私钥赋值、`founders.json` 无私钥字段；
+    - 远端可选检查（提供 `SSH_PASSWORD` 时）：验证 `/etc/meritium/system-sender.env` 存在且权限为 `600`。
+- **2026-05-26 进展**:
+  - 已执行 `SSH_PASSWORD=*** ./deploy/scripts/check-key-isolation-readiness.sh`，结果 `PASS=5 FAIL=0 WARN=0`。
+  - 远端两机（43/47）`/etc/meritium/system-sender.env` 存在且权限符合 `600`。
+  - 说明当前“系统交易私钥从仓库剥离 + 运行态文件权限”链路已收敛；剩余风险聚焦于“物理隔离”本身（见下方方案）。
 - **方案**: validator BLS 用 HSM/KMS,创始人主钱包用 Ledger,多签成员物理分离
 
-### H-03. Docker QEMU build 不稳定,Apple Silicon 上 v1-v16 迭代
+### H-03. Docker QEMU build 不稳定,Apple Silicon 上 v1-v16 迭代 ✅ RESOLVED (2026-05-26)
 - **现状**: 20GB buildx 缓存 + 7 次失败后成功
+- **2026-05-22 进展**: `deploy/scripts/buildx-build.sh` 已支持 `BUILDER=default` 与 `DOCKER_CONTEXT` 回退，能绕过 `docker-container` builder 的 bootstrapping 卡死；但 DockerHub layer 下载仍存在长时间无进展（linux/amd64 on arm64/QEMU）。
+- **2026-05-23 进展**: `deploy/scripts/buildx-build.sh` 新增 `BUILD_RETRIES`/`RETRY_SLEEP_SEC` 自动重试，并在首轮失败时自动切换到 `default` builder + context fallback，减少“卡住后整轮重跑”成本。
+- **2026-05-26 进展**:
+  - 新增 `deploy/scripts/check-amd64-builder-readiness.sh`，可远端校验 `x86_64 + docker + buildx` 并执行 `linux/amd64` smoke build。
+  - 新增执行手册 `deploy/mainnet/H03-amd64-build-reliability-runbook.md`，当时把 47 机作为 native amd64 构建主机。
+  - 历史实测：`TARGET_HOSTS=47.82.156.191 RUN_REMOTE_SMOKE=1` 检查通过（`PASS=7 FAIL=0 WARN=0`）。
+  - 历史实测：47 上 runtime 构建已越过历史失败点（`COPY monad-fork/monad/scripts/ubuntu-build`），进入真实依赖安装与编译阶段；该路径已不依赖 Apple Silicon QEMU。
+  - 新增 preflight：`check-amd64-builder-readiness.sh` 会检查远端 `third_party/blst/build/assembly.S`，避免 `monad-cxx` 在编译后段因缺失源文件失败。
+  - 根因修复：47 机源码缺失 `monad-fork/monad/third_party/blst/build` 目录（历史同步不完整），已补齐后重跑构建通过。
+  - 验收结果：`buildx-build.sh runtime` 完成，镜像产物 `meritium-node:h03-canary-20260526-runtime`（image id `c27e991ad693`）已生成。
+- **结论**:
+  - 主网发布构建已切换到 native amd64 主机路径，H-03 不再阻塞主网。
+- **2026-06-13 现实状态更新**:
+  - `47.239.143.161` 已到期，不再作为构建目标。
+  - 当前只剩一台服务器时，禁止把唯一生产/运行服务器当作重型 buildx 构建机。
+  - `deploy/scripts/check-amd64-builder-readiness.sh` 已取消默认目标，必须显式传 `TARGET_HOSTS=<new-builder-ip>`，防止误连旧主机。
+  - SMC-07/SMC-08 的 live proof 仍需要新 native amd64 构建机重新跑完整 `monad-node` 构建。
 - **方案**: 租 x86-64 CI runner (GitHub Actions self-hosted / Hetzner ~¥100/月)
 
-### H-04. 创始人奖励直进 EOA,没有 vesting 包装
+### H-04. 创始人奖励直进 EOA,没有 vesting 包装 ✅ RESOLVED (2026-05-26)
 - **位置**: `chain/meritium-node/src/node_bundle.rs` (Phase A 后) + execute_system_transaction.cpp
 - **风险**: 众筹法律审查可能被定性为变相预挖
+- **2026-05-23 进展**:
+  - 已新增 `contracts/src/FounderVesting.sol`（**原生 MTC 托管**，24 月线性 + 6 月 cliff，可由 founder/admin 触发释放，支持 beneficiary 轮换）。
+  - 已新增 `contracts/test/FounderVesting.t.sol`（8 个单测通过，覆盖 cliff 前不可释放、分段线性释放、到期全额释放、权限控制）。
+  - 已新增 `contracts/script/DeployFounderVesting.s.sol`，支持通过环境变量配置 beneficiary/admin/start/cliff/duration 并广播部署。
+  - 已新增 `deploy/scripts/deploy-founder-vesting.sh`，将部署结果写入 `deploy/deployments/founder-vesting.<timestamp>.json`，并自动回填 `deploy/config/founders.json` 的 `founder_vesting.address`。
+  - 已新增 `deploy/scripts/apply-founder-vesting-address.sh`，可一键把 `founder_vesting_address` 写入 `43/47` 两台节点 `node.toml` 并重启服务后做块高差采样。
+  - `monad-node-config` 新增可选字段 `founder_vesting_address`（40 hex + 非零地址校验），并透传到 oracle bundle。
+  - `chain/meritium-node/src/node_bundle.rs` 已支持当 `founder_vesting_address` 配置时，将 99% founder 奖励路由到该单地址（保留 5 笔 reward 结构以维持兼容）。
+  - 验证命令：`FOUNDRY_OFFLINE=true forge test --offline --match-path test/FounderVesting.t.sol --skip test/ProtocolFund.t.sol`
+  - 验证命令：`cargo test -p monad-node-config --lib`；`MERITIUM_SYSTEM_SENDER_PRIV_KEY=0x... cargo test` (in `chain/meritium-node`)
+- **2026-05-24 进展**:
+  - `deploy/scripts/apply-founder-vesting-address.sh` 新增 `TARGETS=both|a|b`/`--targets`，支持在“43 冷备、47 主运行”拓扑下仅对目标节点切换，避免双机强依赖导致 cutover 失败。
+  - `deploy/scripts/deploy-founder-vesting.sh` 新增 `RPC_URL_CANDIDATES`（默认 `47 -> 43`）自动可用 RPC 选择，43 冷备时无需手工改脚本默认值。
+  - `deploy/scripts/check-mainnet-blockers.sh` 已加入上述两项能力的发布前回归检查（H-04 自动化闭环）。
+- **2026-05-26 进展**:
+  - 新增验证侧对齐: `monad-system-calls` 在 `validate_system_transactions_input` 路径会按运行时 `MeritiumSystemCallConfig` 追加并校验 Meritium system calls（reward/audit/verification），避免“提案侧有 Meritium tx、验证侧 expected=[]”导致 `unexpected system transactions length` 停高。
+  - `monad-node` 启动时已把 `[meritium]` 配置注入验证侧配置（`set_meritium_system_call_config`），与 txpool 生成侧开关一致。
+  - 已支持按区块高度切换 founder vesting：`founder_vesting_activation_seq`（`monad-node-config` + proposer/validator 两侧 reward 生成路径），可在切换前保持旧地址、到达激活高度后再切到 vesting 地址。
+  - `deploy/scripts/apply-founder-vesting-address.sh` 已支持 `--activation-seq <u64>` / `--clear-activation-seq`，并可与 `--targets both|a|b` 组合使用。
+  - `deploy/scripts/apply-founder-vesting-address.sh` 二进制预检新增 validation-alignment marker（`configured meritium system-call validation alignment`），防止误切到仅支持 `founder_vesting_address` 但验证侧未对齐的旧二进制。
+  - 2026-05-26 09:25~09:45 CST 冷切换演练（双机停机窗口 + 同轮写入）结果: 仍在 `seq_num=338113` 停高，日志持续出现 `qc.block_id not coherent, not proposing`。
+  - 已执行低风险回滚（恢复 `node.toml.bak.20260526-042515` / `node.toml.bak.20260526-042545` + 重启）后恢复出块。
+  - 2026-05-26 12:40~12:55 CST 二次演练（仅切换 43，47 停机隔离）仍复现停高：卡在 `seq_num=340366`，日志稳定重复 `qc.block_id not coherent, not proposing`，说明不是 47 干扰导致。
+  - 进一步尝试 `restart-pristine`（仅重置 forkpoint，不清 triedb）在当前链高度下会触发 `no validator set <= block.epoch` panic，不能作为 H-04 切换手段。
+  - 恢复路径已验证：回填切换前 `node.toml` + 回填 `forkpoint.genesis.toml.<seq>.<round>` 备份后重启，链可恢复连续出块。
+  - 运维硬化：43/47 service `TimeoutStopSec` 已上调到 `120s`，减少 cutover 期间 stop 超时强杀概率。
+  - 运维硬化补充：47 `meritium-co-validator.service` 的 `KillMode` 已从 `mixed` 调整为 `control-group`，避免失败重启窗口残留 `monad`/`monad-rpc` 孤儿进程。
+  - 启动器硬化：47 `/root/launch-validator-co.sh` 已增加 fail-fast + trap 清理逻辑（`monad-node` 早退时主动终止 `monad`/`monad-rpc`），避免服务异常循环时进程泄漏。
+  - 演练验收（2026-05-26 UTC）：47 重启后 `monad-node/monad/monad-rpc=1/1/1`，两机块高差采样 `4 -> 2 -> 2`，均持续增长。
+  - 历史结论(旧): H-04 代码能力已具备，但生产切换验收未通过，曾属于主网前阻塞项。
+  - 2026-05-26 16:30~17:10 CST 最终修复与验收:
+    - 根因修复: proposer/validator 奖励构造路径统一到 `monad-system-calls::build_meritium_reward_entries_for_seq(...)`，消除切换时 system-tx 预期漂移。
+    - 运行态修复: 43/47 两机 launcher 生成 `node.rpc.toml` 时统一剔除 `founder_vesting_(address|activation_seq)`，避免 `monad-rpc` 解析未知字段崩溃。
+    - 双机二进制指纹一致: `a93d921539af7d575d174d3928e6c849`。
+    - 激活序列演练: 两机写入 `founder_vesting_activation_seq=365089` 后跨越激活高度仍持续出块（跨越采样: `h43=365132`, `h47=365134`, `gap=2`）。
+    - 奖励路由验收(激活后):
+      - 43 RPC 20s 采样: `blocks +70`, `vesting +204.93 MTC`, `fund +2.07 MTC`, `legacy founder wallets delta=0`。
+      - 47 RPC 20s 采样: `blocks +69`, `vesting +204.93 MTC`, `fund +2.07 MTC`, `legacy founder wallets delta=0`。
+  - 结论(现): H-04 已通过生产链路验收，不再是主网阻塞项。
 - **方案**: Phase C 决策 C1 后实施 FounderVesting.sol(24 月线性 + 6 月 cliff)
 
-### H-05. 所有 3 个验证者节点物理上跑在同一台 7.5GB 机器
-- **风险**: 单点故障灭全网;33% voting power 只需串通 1 台机
-- **方案**: Phase D 决策 D2 后实施(3 台独立 ECS,¥6k/年)
+### H-05. 验证者身份仍未物理去中心化（当前为同一 identity 的双机 HA）
+- **风险**:
+  - 当前 43/47 运行的是同一 `node_id`，属于高可用副本，不是独立验证者去中心化。
+  - 任一身份密钥泄漏仍可能导致共识层单点风险。
+- **2026-05-26 进展**:
+  - 新增 `deploy/scripts/check-validator-distribution-readiness.sh`，按运行中 `monad-node --node-config` 自动定位活跃 `validators.toml` 并统计 unique validator identities。
+  - 新增执行手册 `deploy/mainnet/H05-validator-distribution-plan.md`。
+  - 实测：`TARGET_HOSTS=43,47 MIN_UNIQUE_VALIDATORS=3` 返回 `PASS=2 FAIL=1 WARN=1`，当前 unique validator identities = `1`（两机同一 `node_id`）。
+  - 最新复核（2026-05-26 UTC）：43/47 块高持续增长（`h43=0x5d763`, `h47=0x5d771`, `gap=14`），但身份拓扑仍为单 identity HA，H-05 继续阻塞。
+- **方案**: 按 H05 runbook 扩容到至少 3 个独立 validator identities（不同主机 + 不同密钥 + 同步 validator set）
 
-### H-06. `chain/precompile/mod.rs:58` 残留废弃 0x10 地址常量
-- **现状**: 孤立 Rust 模块,跟 monad-bft 无依赖关系,但地址值跟 C++ 实际部署(0x0101)不一致
-- **方案**: 直接删该文件/模块或 `#[deprecated]` 标注
+### H-06. `chain/precompile/mod.rs` 历史 0x10 地址常量 ✅ RESOLVED (2026-05-22)
+- **现状**: 主地址常量已统一为 `0x0101`，旧 `0x0010` 仅保留为 `#[deprecated]` 兼容说明，不作为默认地址路径。
+- **位置**: `chain/precompile/mod.rs:57-65`
+
+### H-07. 单节点 ledger/forkpoint 恢复链路不完整 🟡 PARTIAL (portable restore + boot drill passed 2026-06-16)
+- **风险**:
+  - `43.103.2.62` 是当前生产/测试网运行节点；`47.239.143.161` 已恢复为恢复演练机，但资源紧张（约 3.4GiB RAM、根分区约 90%），不能作为重型 build target。
+  - 43 已通过用户授权的 full reset 从 genesis 恢复出块，但这是测试网兜底处置，不是主网可接受的历史恢复方案。
+  - 事故根因是 forkpoint 指向的 ledger body 文件存在但为 `0` 字节，单节点无 peer 时 blocksync 无法补齐。
+  - 现有 `/root/snapshots/meritium-blk1278933-20260531-0300.tar.zst` 只是 `monad-mpt --archive` triedb 包，不包含 `data/ledger` 或 `config/forkpoint`，不能作为完整节点恢复源。
+- **证据（2026-06-14）**:
+  - 缺失 payload: `23503c27cd409cf0b309ce52a951a7965b4b62157b02654cdec0c72d42aaa942`
+  - body 文件: `/root/devnet/validator-1/data/ledger/bodies/23503c27cd409cf0b309ce52a951a7965b4b62157b02654cdec0c72d42aaa942`，大小 `0`
+  - triedb 仍可读: history `394504 -> 1508727`，latest finalized `1508725`
+  - 5/31 快照 SHA256 通过，但顶层仅 `cnv/` 和 `seq/`
+  - 用户选择 option `3` full reset 后，43 验证块高持续增长：`55 -> 93`（15s +38），`166 -> 241`（30s +75），最新复核 `705 -> 730`（10s +25）
+  - reset 后额外修复：`validators.toml` 从 epoch 31 运行配置恢复为 `validators.toml.1`，匹配 genesis forkpoint epoch 1
+  - 2026-06-15 已创建 reset 后第一份完整节点快照：`/root/snapshots/meritium-full-node-283327-20260615-123103.tar.zst`，大小 `1.9G`，SHA256 `a3b194e00bef5e80266a49f77715a535429730e8fb4b841eeb14b1de455a76ef`
+  - 快照结构验证通过：包含 `triedb/`、`data/ledger/`、`config/forkpoint.genesis.toml`、`config/forkpoint.genesis.rlp`、`data/ledger/bodies`
+  - 快照后服务恢复验证：`meritium.service`/`meritium-watchdog.service` active，精确进程 `monad-node=1 monad=1 monad-rpc=1`，块高 `283807 -> 283832`（10s +25）
+  - 2026-06-15 已完成非破坏性 restore drill：`/root/recovery-tools/deploy/scripts/drill-node-recovery-snapshot.sh` 对该快照执行 checksum、结构检查、关键 `forkpoint.genesis.{toml,rlp}` 抽取，结果 `PASS=6 FAIL=0`
+  - 2026-06-15 跨机 drill 发现 raw `triedb/test.db` tar 不可作为 portable 恢复源：`monad-mpt` 报错 `You should use the monad-mpt tool to copy and move databases around, NOT by copying partition contents!`
+  - 2026-06-15 已创建 portable 恢复包：`/root/snapshots/meritium-portable-node-296064-20260615-140635.tar.zst`，大小 `2.0G`，SHA256 `3edf20c1716f1753c1d22c6bae049a075456c19224fb857698aa011a9eb15f8f`
+  - portable 包结构验证通过：包含 `triedb.monad-mpt.archive.zst`、`data/ledger/`、`config/forkpoint.genesis.toml`、`config/forkpoint.genesis.rlp`
+  - 47.239.143.161 portable restore drill 通过：`monad-mpt --restore` 后 MPT history `0 -> 296064`，latest finalized `296062`
+  - 47.239.143.161 本地 RPC 读验证通过：`eth_chainId=0x1352631`，`eth_blockNumber=0x4847f`
+  - 2026-06-16 用户明确授权后，43 的 `/etc/meritium/system-sender.env` 已复制到 47，权限 `600 root:root`，hash 匹配；诊断日志已确认无未脱敏私钥残留。
+  - 47.239.143.161 validator boot drill 通过：从 portable restore 目录短时启动 `monad-node + monad + monad-rpc`，本地 RPC `eth_chainId=0x1352631`，块高 `296072 -> 296122`（20s +50）。
+  - boot drill 的两个关键运维前提：不要改 `peer_discovery.self_address`（它绑定 name-record 签名）；启动前临时设置 `net.core.rmem_max/wmem_max >= 62500000`。
+  - boot drill 后收尾验证：47 无演练进程残留，`net.core.rmem_max/wmem_max/vm.nr_hugepages` 已恢复；43 服务仍 active，精确三进程运行，块高 `415940 -> 415965`（10s +25）。
+- **当前决策**:
+  - 不在 43 或 47 上运行重型 build / C++ 编译 / buildx。
+  - 不把 triedb-only archive 当完整节点快照恢复。
+  - 不把 raw triedb tar 当跨机 portable 恢复方案；跨机恢复必须使用 `monad-mpt --archive/--restore`。
+  - 旧测试网历史与余额已在本次 full reset 中作废；后续不能把 reset 当作主网恢复手段。
+- **主网前必须补齐**:
+  - 至少一个可长期运行、可 blocksync 的 peer/独立 validator，避免单节点缺 payload 后无法自救；该事项继续由 H-05 去中心化/独立 validator 任务承接。
+  - 下一台正式备用机上线后，使用 `deploy/scripts/drill-portable-node-validator-boot.sh` 重跑 portable restore + validator boot drill。
+- **Runbook**: `deploy/mainnet/H06-single-node-ledger-recovery-runbook.md`
 
 ---
 
 ## 📋 MEDIUM — Year 1 Q1 前修
 
-- `scoring.rs:362-396` 接受 quality_score=0 (无效任务)
-- `emission.rs:115` Genesis rate = 100 MTC 跟实际 3 MTC 冲突
-- `emission.rs:27` EPOCH_LENGTH=100k 跟运行时 1M 不一致
-- `emission.rs:324,390` supply_percentage u64 截断
-- `agent_state.cpp:172-201` `compute_root()` 用 flat Keccak 不是真 MPT root
-- `block.hpp:78` `sizeof(BlockHeader)` 宽松断言容许 ABI 漂移
-- `chain/poaw-engine` 17 个失败测试需对齐
+- `[✅ 2026-05-22 已修复] scoring.rs` 接受 quality_score=0 (无效任务)
+- `[✅ 2026-05-22 已修复] emission.rs:115` 基础排放已对齐为 3 MTC/块
+- `[✅ 2026-05-22 已修复] emission.rs:27` EPOCH_LENGTH 已对齐运行时 50k
+- `[✅ 2026-05-22 已确认] emission.rs supply_percentage` 计算路径已使用 `u128`，`get_progress_percentage` 最终值范围 0..=100 后再转 `u64`
+- `[✅ 2026-05-23 已修复] agent_state.cpp` `compute_root()` 已降级为 deprecated 兼容别名，语义改名为 `compute_fingerprint()`；文档与调用侧明确“canonical MPT root 只能来自 TrieDb::agent_state_root()`
+- `[✅ 2026-05-23 已修复] block.hpp` ABI 断言从“宽松 OR”改为按 STL 实现分支的精确 size pin（libc++/libstdc++）
+- `[✅ 2026-05-22 已收敛] chain/poaw-engine` 历史 11 个失败测试已清零 (`cargo test --lib` = 125/125)
 
 ---
 
@@ -109,9 +266,9 @@
 ```
 
 脚本检查:
-1. `grep -rn "SYSTEM_SENDER_PRIV_KEY" monad-fork/monad-bft/ | grep "hex!"` 不应出现(主网前必须删)
+1. `rg -n "DEV_FALLBACK_SYSTEM_SENDER_PRIV_KEY|const SYSTEM_SENDER_PRIV_KEY" monad-fork/monad-bft/monad-system-calls/src` 应为空
 2. `grep -n "epoch_length: SeqNum(1_000_000)" monad-fork/monad-bft/monad-chain-config/src/lib.rs` 主网分支不应出现
-3. `grep -rn "placeholder VRF" chain/poaw-engine/` 不应出现
+3. `rg -n "vrf_sign|vrf_verify|use schnorrkel" chain/poaw-engine/src/vrf.rs` 应命中
 4. `grep -n "meritium-restart.sh reset" deploy/` crontab 应已改成不 reset
 5. `git log --oneline MAINNET_BLOCKERS.md` 应有 M-01 ~ M-07 全部"resolved"标记
 

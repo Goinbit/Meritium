@@ -1,0 +1,66 @@
+# Dockerfile.cpptest — Build & run focused Monad C++ tests
+# Used to validate Meritium's in-tree patches (BlockHeader Agent fields, chain_id, RLP roundtrip).
+#
+# Targets built:
+#   - test_block_rlp          (ethereum block header RLP roundtrip)
+#   - test_monad_block_rlp    (monad consensus block RLP)
+#   - test_monad_chain        (Meritium chain_id 5067843/4/5)
+#   - test_transaction        (tx encoding, uses devnet chain_id)
+#
+# Usage (from repo root):
+#   docker buildx build \
+#     --platform linux/amd64 \
+#     --file deploy/Dockerfile.cpptest \
+#     --tag meritium-cpptest:dev \
+#     --load \
+#     .
+#
+# On Apple Silicon: expect 1-3 hours under QEMU emulation.
+# On Linux x86-64: expect ~20-40 minutes for these 4 targets only.
+
+# ============================================================================
+# Stage 1: Base — Monad's Ubuntu + deps
+# ============================================================================
+FROM --platform=linux/amd64 ubuntu:25.10 AS cpp-base
+
+COPY monad-fork/monad/scripts/ubuntu-build/ /opt/ubuntu-build/
+
+RUN apt-get update && \
+    apt-get upgrade -y && \
+    /opt/ubuntu-build/install-boost.sh && \
+    /opt/ubuntu-build/install-tools.sh && \
+    /opt/ubuntu-build/install-deps.sh && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* /opt/ubuntu-build
+
+# ============================================================================
+# Stage 2: Build & run the targeted tests
+# ============================================================================
+FROM cpp-base AS cpptest
+
+ARG CC=gcc-15
+ARG CXX=g++-15
+ARG CMAKE_BUILD_TYPE=Release
+
+WORKDIR /src
+COPY monad-fork/monad/ /src/
+
+# Configure only — single-target build saves hours vs `--target all`
+RUN CC=${CC} CXX=${CXX} CMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE} \
+    CFLAGS="-march=haswell" CXXFLAGS="-march=haswell" ASMFLAGS="-march=haswell" \
+    ./scripts/configure.sh
+
+# Build only the 4 test targets (plus their transitive deps)
+RUN cmake --build build \
+    --target test_block_rlp test_monad_block_rlp test_monad_chain test_transaction test_agent_precompile test_agent_state test_trie_db_agent test_agent_sync \
+    -j$(nproc)
+
+# Smoke-run each test; `|| true` wouldn't catch failures, so we let non-zero exit fail the build.
+# Comment the next RUN if you want to exec tests manually afterwards.
+RUN ctest --test-dir build --output-on-failure \
+    -R "^(test_block_rlp|test_monad_block_rlp|test_monad_chain|test_transaction)$"
+
+# Entrypoint lets you `docker run meritium-cpptest:dev <any-ctest-args>`
+WORKDIR /src/build
+ENTRYPOINT ["ctest", "--output-on-failure"]
+CMD ["-R", "^(test_block_rlp|test_monad_block_rlp|test_monad_chain|test_transaction)$"]

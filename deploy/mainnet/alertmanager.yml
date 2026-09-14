@@ -1,0 +1,284 @@
+global:
+  resolve_timeout: 5m
+  slack_api_url: "${SLACK_WEBHOOK_URL:?SLACK_WEBHOOK_URL must be set}"
+  pagerduty_url: "https://events.pagerduty.com/v2/enqueue"
+  opsgenie_api_key: "${OPSGENIE_API_KEY:?OPSGENIE_API_KEY must be set}"
+  opsgenie_api_url: "https://api.opsgenie.com/"
+
+# Alert templates — create /etc/alertmanager/templates/meritium.tmpl with required template definitions
+# Required templates:
+#   - pagerduty.default.instances (for PagerDuty firing alerts)
+#   - slack.meritium.text (for Slack message formatting)
+#   - email.meritium.html (for email notifications)
+templates:
+  - '/etc/alertmanager/templates/meritium.tmpl'
+
+route:
+  # Default receiver
+  receiver: 'default'
+  group_by: ['alertname', 'cluster', 'instance']
+  group_wait: 10s
+  group_interval: 10s
+  repeat_interval: 12h
+
+  # Child routes for specific alert types
+  routes:
+    # CRITICAL alerts: immediate page duty escalation
+    - match:
+        severity: 'critical'
+      receiver: 'pagerduty-critical'
+      group_wait: 0s
+      group_interval: 5s
+      repeat_interval: 1h
+      continue: false
+
+    # HIGH priority: to on-call engineer via multiple channels
+    - match:
+        severity: 'high'
+      receiver: 'oncall-team'
+      group_wait: 5s
+      group_interval: 5s
+      repeat_interval: 4h
+      continue: false
+
+    # MEDIUM: Discord + email
+    - match:
+        severity: 'medium'
+      receiver: 'discord-medium'
+      group_wait: 30s
+      group_interval: 10s
+      repeat_interval: 24h
+      continue: false
+
+    # LOW: Email digest only
+    - match:
+        severity: 'low'
+      receiver: 'email-digest'
+      group_wait: 2m
+      group_interval: 30m
+      repeat_interval: 7d
+      continue: false
+
+    # Validator-specific alerts
+    - match_re:
+        alertname: '(ValidatorDown|ValidatorSlashed|ValidatorBehind)'
+      receiver: 'validator-team'
+      group_wait: 10s
+      group_interval: 5s
+      repeat_interval: 2h
+      continue: false
+
+    # Agent system alerts
+    - match_re:
+        alertname: '(AgentStuck|TaskMarketDown|ReputationOracleLag)'
+      receiver: 'agent-ops'
+      group_wait: 15s
+      group_interval: 10s
+      repeat_interval: 2h
+      continue: false
+
+inhibit_rules:
+  # Suppress LOW/MEDIUM if CRITICAL is firing
+  - source_match:
+      severity: 'critical'
+    target_match_re:
+      severity: '(medium|low)'
+    equal: ['alertname', 'instance']
+
+  # Suppress MEDIUM if HIGH is firing
+  - source_match:
+      severity: 'high'
+    target_match:
+      severity: 'medium'
+    equal: ['alertname', 'instance']
+
+  # Suppress instance alerts if cluster is down
+  - source_match:
+      alertname: 'MeritiumClusterDown'
+    target_match_re:
+      alertname: '.*'
+    equal: ['cluster']
+
+receivers:
+  # =========================================================================
+  # DEFAULT RECEIVER — fallback for unmatched alerts
+  # =========================================================================
+  - name: 'default'
+    discord_configs:
+      - send_resolved: true
+        webhook_url: "${DISCORD_WEBHOOK_ALERTS}"
+        title: 'Meritium Alert'
+        message: '{{ .GroupLabels.alertname }}'
+
+  # =========================================================================
+  # CRITICAL SEVERITY — PagerDuty + OpsGenie + Slack
+  # =========================================================================
+  - name: 'pagerduty-critical'
+    pagerduty_configs:
+      - routing_key: "${PAGERDUTY_INTEGRATION_KEY:?PAGERDUTY_INTEGRATION_KEY must be set}"
+        send_resolved: true
+        client: 'Meritium Alertmanager'
+        description: '{{ .CommonAnnotations.summary }}'
+        details:
+          firing: '{{ template "pagerduty.default.instances" .Alerts.Firing }}'
+        # Note: Use 'routing_key' for Events API v2, not 'service_key' (deprecated)
+    slack_configs:
+      - channel: '#incidents-critical'
+        send_resolved: true
+        title: 'CRITICAL: {{ .GroupLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+        actions:
+          - type: button
+            text: 'View Incident'
+            url: '{{ .ExternalURL }}'
+    opsgenie_configs:
+      - api_key: "${OPSGENIE_API_KEY}"
+        responders:
+          - name: 'oncall-team'
+            type: 'team'
+        priority: 'P1'
+        message: '[CRITICAL] {{ .GroupLabels.alertname }}'
+        description: '{{ .CommonAnnotations.description }}'
+    email_configs:
+      - to: '${ONCALL_EMAIL}'
+        from: 'alertmanager@meritium.com'
+        smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+        auth_username: '${SMTP_USER}'
+        auth_password: '${SMTP_PASSWORD}'
+        headers:
+          Subject: '[CRITICAL] Meritium Mainnet Alert'
+
+  # =========================================================================
+  # HIGH SEVERITY — Multi-channel escalation
+  # =========================================================================
+  - name: 'oncall-team'
+    slack_configs:
+      - channel: '#incidents-high'
+        send_resolved: true
+        title: '⚠️ HIGH: {{ .GroupLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+        color: 'warning'
+    discord_configs:
+      - send_resolved: true
+        webhook_url: "${DISCORD_WEBHOOK_HIGH}"
+        title: 'HIGH: {{ .GroupLabels.alertname }}'
+        message: '{{ .CommonAnnotations.description }}'
+    email_configs:
+      - to: '${TEAM_EMAIL}'
+        from: 'alertmanager@meritium.com'
+        smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+        auth_username: '${SMTP_USER}'
+        auth_password: '${SMTP_PASSWORD}'
+        headers:
+          Subject: '[HIGH] Meritium Alert: {{ .GroupLabels.alertname }}'
+
+  # =========================================================================
+  # MEDIUM SEVERITY — Discord + email
+  # =========================================================================
+  - name: 'discord-medium'
+    discord_configs:
+      - send_resolved: true
+        webhook_url: "${DISCORD_WEBHOOK_MEDIUM}"
+        title: '⚡ MEDIUM: {{ .GroupLabels.alertname }}'
+        message: '{{ .CommonAnnotations.description }}'
+        color: '16776960'  # Yellow
+
+  # =========================================================================
+  # LOW SEVERITY — Email digest
+  # =========================================================================
+  - name: 'email-digest'
+    email_configs:
+      - to: '${DEVOPS_EMAIL}'
+        from: 'alertmanager@meritium.com'
+        smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+        auth_username: '${SMTP_USER}'
+        auth_password: '${SMTP_PASSWORD}'
+        headers:
+          Subject: '[LOW] Meritium Daily Alert Digest'
+
+  # =========================================================================
+  # VALIDATOR TEAM — Dedicated receiver for validator alerts
+  # =========================================================================
+  - name: 'validator-team'
+    slack_configs:
+      - channel: '#validators'
+        send_resolved: true
+        title: '🔒 Validator: {{ .GroupLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+        color: 'danger'
+    email_configs:
+      - to: '${VALIDATOR_TEAM_EMAIL}'
+        from: 'alertmanager@meritium.com'
+        smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+        auth_username: '${SMTP_USER}'
+        auth_password: '${SMTP_PASSWORD}'
+
+  # =========================================================================
+  # AGENT OPS TEAM — Agent and task market alerts
+  # =========================================================================
+  - name: 'agent-ops'
+    slack_configs:
+      - channel: '#agent-operations'
+        send_resolved: true
+        title: '🤖 Agent System: {{ .GroupLabels.alertname }}'
+        text: '{{ .CommonAnnotations.description }}'
+    discord_configs:
+      - send_resolved: true
+        webhook_url: "${DISCORD_WEBHOOK_AGENTS}"
+
+# =========================================================================
+# ALERT TEMPLATES
+# =========================================================================
+# Create /etc/alertmanager/templates/meritium.tmpl with the following templates:
+#
+# {{ define "pagerduty.default.instances" }}
+# Fired instances:
+# {{ range . }}
+#   - {{ .Labels.instance }}: {{ .Annotations.description }}
+# {{ end }}
+# {{ end }}
+#
+# {{ define "slack.meritium.text" }}
+# Alert: {{ .GroupLabels.alertname }}
+# Summary: {{ .CommonAnnotations.summary }}
+# Description: {{ .CommonAnnotations.description }}
+# {{ if gt (len .Alerts.Firing) 0 }}
+# Firing ({{ len .Alerts.Firing }}):
+# {{ range .Alerts.Firing }}
+#   • {{ .Labels.instance }}: {{ .Annotations.description }}
+# {{ end }}
+# {{ end }}
+# {{ if gt (len .Alerts.Resolved) 0 }}
+# Resolved ({{ len .Alerts.Resolved }}):
+# {{ range .Alerts.Resolved }}
+#   ✓ {{ .Labels.instance }}
+# {{ end }}
+# {{ end }}
+# {{ end }}
+#
+# {{ define "email.meritium.html" }}
+# <h2>{{ .GroupLabels.alertname }}</h2>
+# <p><strong>Severity:</strong> {{ .GroupLabels.severity }}</p>
+# <p>{{ .CommonAnnotations.description }}</p>
+# <h3>Affected Instances:</h3>
+# <ul>
+# {{ range .Alerts.Firing }}<li>{{ .Labels.instance }}</li>{{ end }}
+# </ul>
+# {{ end }}
+#
+# Environment Variables Required:
+#   SLACK_WEBHOOK_URL — Slack webhook for default notifications
+#   PAGERDUTY_INTEGRATION_KEY — PagerDuty Events API v2 key
+#   OPSGENIE_API_KEY — OpsGenie integration key
+#   DISCORD_WEBHOOK_ALERTS — Discord webhook for alerts
+#   DISCORD_WEBHOOK_HIGH — Discord webhook for high-severity alerts
+#   DISCORD_WEBHOOK_MEDIUM — Discord webhook for medium-severity alerts
+#   DISCORD_WEBHOOK_AGENTS — Discord webhook for agent system alerts
+#   ONCALL_EMAIL — On-call engineer email
+#   TEAM_EMAIL — Team email for HIGH severity alerts
+#   VALIDATOR_TEAM_EMAIL — Validator team email
+#   DEVOPS_EMAIL — DevOps team email for LOW severity digests
+#   SMTP_HOST — SMTP server hostname
+#   SMTP_PORT — SMTP port (default: 587)
+#   SMTP_USER — SMTP authentication username
+#   SMTP_PASSWORD — SMTP authentication password

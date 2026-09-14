@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT_DIR"
+
+pass_count=0
+fail_count=0
+
+pass() {
+  pass_count=$((pass_count + 1))
+  printf '[PASS] %s\n' "$1"
+}
+
+fail() {
+  fail_count=$((fail_count + 1))
+  printf '[FAIL] %s\n' "$1"
+}
+
+check_no_match() {
+  local label="$1"
+  local pattern="$2"
+  shift 2
+  if rg -n "$pattern" --glob '!deploy/scripts/check-mainnet-blockers.sh' "$@" >/tmp/meritium-blocker-check.out 2>/dev/null; then
+    fail "$label"
+    sed -n '1,20p' /tmp/meritium-blocker-check.out
+  else
+    pass "$label"
+  fi
+}
+
+check_has_match() {
+  local label="$1"
+  local pattern="$2"
+  shift 2
+  if rg -n "$pattern" "$@" >/tmp/meritium-blocker-check.out 2>/dev/null; then
+    pass "$label"
+  else
+    fail "$label"
+  fi
+}
+
+# 1) No production hardcoded system sender key path.
+check_no_match \
+  "No hardcoded production system sender key constants" \
+  "DEV_FALLBACK_SYSTEM_SENDER_PRIV_KEY|const SYSTEM_SENDER_PRIV_KEY" \
+  monad-fork/monad-bft/monad-system-calls/src
+
+# 2) Mainnet branch must not keep the epoch_length workaround.
+check_no_match \
+  "No epoch_length=1_000_000 workaround in monad-chain-config" \
+  "epoch_length: SeqNum\\(1_000_000\\)" \
+  monad-fork/monad-bft/monad-chain-config/src/lib.rs
+
+# 3) VRF path should contain schnorrkel sign/verify usage.
+check_has_match \
+  "VRF implementation uses schnorrkel sign/verify path" \
+  "vrf_sign|vrf_verify|use schnorrkel" \
+  chain/poaw-engine/src/vrf.rs
+
+# 4) Deployment scripts/config should not include restart reset at boot.
+check_no_match \
+  "No meritium-restart.sh reset in deploy scripts/config" \
+  "meritium-restart\\.sh reset" \
+  deploy/scripts deploy/config
+
+# 5) For release-candidate state, M-01..M-07 should all be marked resolved.
+if rg -n "^### M-0[1-7]\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md >/tmp/meritium-blocker-check.out 2>/dev/null; then
+  resolved_count="$(wc -l < /tmp/meritium-blocker-check.out | tr -d ' ')"
+else
+  resolved_count="0"
+fi
+if [[ "$resolved_count" == "7" ]]; then
+  pass "MAINNET_BLOCKERS M-01..M-07 all marked RESOLVED"
+else
+  fail "MAINNET_BLOCKERS M-01..M-07 all marked RESOLVED (current=${resolved_count}, expected=7)"
+fi
+
+# 6) H-01 Monte Carlo guardrails should exist in poaw-engine.
+check_has_match \
+  "H-01 Monte Carlo defines exactly 10 adversarial strategies" \
+  "H01_ATTACK_STRATEGY_COUNT:\\s*usize\\s*=\\s*10" \
+  chain/poaw-engine/src/simulation.rs
+
+check_has_match \
+  "H-01 30% malicious resilience test exists" \
+  "test_monte_carlo_resilience_at_30_percent_malicious" \
+  chain/poaw-engine/src/simulation.rs
+
+check_has_match \
+  "H-04 founder vesting config field exists" \
+  "founder_vesting_address" \
+  monad-fork/monad-bft/monad-node-config/src/meritium.rs
+
+check_has_match \
+  "H-04 reward routing supports founder vesting address override" \
+  "founder_vesting_address" \
+  chain/meritium-node/src/node_bundle.rs
+
+check_has_match \
+  "H-04 reward routing supports activation-by-seq cutover" \
+  "founder_vesting_activation_seq" \
+  chain/meritium-node/src/node_bundle.rs monad-fork/monad-bft/monad-system-calls/src/lib.rs
+
+check_has_match \
+  "H-04 cutover script supports target selection for cold-standby topology" \
+  "TARGETS=|--targets" \
+  deploy/scripts/apply-founder-vesting-address.sh
+
+check_has_match \
+  "H-04 cutover script supports activation flags" \
+  "activation-seq|clear-activation-seq" \
+  deploy/scripts/apply-founder-vesting-address.sh
+
+check_has_match \
+  "H-04 cutover script enforces validation-alignment binary marker preflight" \
+  "validation alignment|configured meritium system-call validation alignment" \
+  deploy/scripts/apply-founder-vesting-address.sh
+
+check_has_match \
+  "H-04 deploy script supports RPC failover candidates (47->43)" \
+  "RPC_URL_CANDIDATES" \
+  deploy/scripts/deploy-founder-vesting.sh
+
+check_has_match \
+  "H-02 key isolation runbook exists" \
+  "H-02 Key Isolation Runbook|system-sender.env" \
+  deploy/mainnet/H02-key-isolation-runbook.md
+
+check_has_match \
+  "H-02 key isolation readiness checker exists" \
+  "check-key-isolation-readiness\\.sh|Remote key-env check" \
+  deploy/scripts/check-key-isolation-readiness.sh
+
+check_has_match \
+  "H-03 amd64 builder readiness checker exists" \
+  "check-amd64-builder-readiness\\.sh|linux/amd64 smoke build" \
+  deploy/scripts/check-amd64-builder-readiness.sh
+
+check_has_match \
+  "H-03 amd64 build runbook exists" \
+  "H-03 amd64 Build Reliability Runbook|x86_64 build host" \
+  deploy/mainnet/H03-amd64-build-reliability-runbook.md
+
+check_has_match \
+  "H-05 validator distribution checker exists" \
+  "check-validator-distribution-readiness\\.sh|Unique validator identities" \
+  deploy/scripts/check-validator-distribution-readiness.sh
+
+check_has_match \
+  "H-05 validator distribution plan exists" \
+  "H-05 Validator Distribution Plan|independent validator identities" \
+  deploy/mainnet/H05-validator-distribution-plan.md
+
+check_has_match \
+  "H-07 node recovery runbook records ledger/forkpoint requirements" \
+  "data/ledger/|forkpoint.genesis|triedb-only" \
+  deploy/mainnet/H06-single-node-ledger-recovery-runbook.md
+
+check_has_match \
+  "H-07 full node snapshot shape checker exists" \
+  "monad-mpt triedb archive only|config/forkpoint.genesis.toml|data/ledger/" \
+  deploy/scripts/check-node-recovery-snapshot.sh
+
+check_has_match \
+  "H-07 full node recovery snapshot creator exists" \
+  "Full Node Recovery Snapshot|data/ledger|forkpoint.genesis" \
+  deploy/scripts/create-full-node-recovery-snapshot.sh
+
+check_has_match \
+  "H-07 restore drill checker exists" \
+  "Snapshot Restore Drill|EXTRACT_FULL|forkpoint.genesis" \
+  deploy/scripts/drill-node-recovery-snapshot.sh
+
+check_has_match \
+  "H-07 portable recovery bundle creator exists" \
+  "monad-mpt --archive|triedb\\.monad-mpt\\.archive\\.zst|Portable Node Recovery Bundle" \
+  deploy/scripts/create-portable-node-recovery-bundle.sh
+
+check_has_match \
+  "H-07 portable restore drill checker exists" \
+  "monad-mpt --restore|RESTORE_TRIEDB|TRIEDB_STORAGE_SIZE" \
+  deploy/scripts/drill-portable-node-recovery-bundle.sh
+
+check_has_match \
+  "H-07 portable validator boot drill script exists" \
+  "self_address/self_auth_port|NET_BUFFER_MAX|validator boot drill block growth|SYSTEM_SENDER_ENV contents are intentionally not printed" \
+  deploy/scripts/drill-portable-node-validator-boot.sh
+
+check_has_match \
+  "H-07 MAINNET_BLOCKERS records triedb-only snapshot risk" \
+  "H-07.*ledger/forkpoint|triedb.*archive|完整节点快照" \
+  deploy/MAINNET_BLOCKERS.md
+
+printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
+if [[ "$fail_count" -ne 0 ]]; then
+  exit 1
+fi

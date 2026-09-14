@@ -28,6 +28,12 @@ serde_json = "1.0"
 [dev-dependencies]
 # For the end-to-end integration test.
 monad-chain-config = { path = "../../monad-fork/monad-bft/monad-chain-config" }
+# Feature-unifies only under `cargo test`: lets the system-sender signer fall
+# back to the test key so end_to_end_* tests don't require the env var.
+# Release builds do NOT see dev-dependencies and keep the env-var requirement.
+monad-system-calls = { path = "../../monad-fork/monad-bft/monad-system-calls", features = [
+    "test-system-sender-key",
+] }
 
 [workspace]
 # Standalone — this crate is outside the monad-bft workspace so that it can

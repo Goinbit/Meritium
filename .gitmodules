@@ -3,7 +3,9 @@
 	url = https://github.com/foundry-rs/forge-std
 [submodule "monad-fork/monad-bft"]
 	path = monad-fork/monad-bft
-	url = https://github.com/category-labs/monad-bft.git
+	url = https://github.com/Goinbit/monad-bft.git
+	branch = meritium/chain-id-888-rust
 [submodule "monad-fork/monad"]
 	path = monad-fork/monad
-	url = https://github.com/category-labs/monad.git
+	url = https://github.com/Goinbit/monad.git
+	branch = meritium/main

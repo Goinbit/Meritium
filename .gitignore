@@ -111,8 +111,5 @@ __pycache__/
 chain/meritium-node/target/
 chain/poaw-engine/target/
 
-# Foundry vendored dependencies — reproducible via `forge install`
-contracts/lib/
-
 # Claude Code local settings + agent worktrees (contain full repo copies)
 .claude/

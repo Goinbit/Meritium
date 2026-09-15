@@ -107,10 +107,10 @@ contract ProxyAdmin {
         require(bytes(_reason).length > 0, "ProxyAdmin: reason required");
 
         // 获取当前实现 / Get current implementation
-        address oldImplementation = MeritiumProxy(_proxy).implementation();
+        address oldImplementation = IMeritiumProxy(_proxy).implementation();
 
         // 调用代理的升级函数 / Call proxy's upgrade function
-        MeritiumProxy(_proxy).upgradeTo(_newImplementation);
+        IMeritiumProxy(_proxy).upgradeTo(_newImplementation);
 
         // 记录升级历史 / Record upgrade history
         upgradeHistory.push(
@@ -146,10 +146,10 @@ contract ProxyAdmin {
         require(bytes(_reason).length > 0, "ProxyAdmin: reason required");
 
         // 获取当前实现 / Get current implementation
-        address oldImplementation = MeritiumProxy(_proxy).implementation();
+        address oldImplementation = IMeritiumProxy(_proxy).implementation();
 
         // 升级代理 / Upgrade proxy
-        MeritiumProxy(_proxy).upgradeTo(_newImplementation);
+        IMeritiumProxy(_proxy).upgradeTo(_newImplementation);
 
         // 执行初始化调用 / Execute initialization call
         if (_initData.length > 0) {
@@ -191,7 +191,7 @@ contract ProxyAdmin {
         require(_proxy != address(0), "ProxyAdmin: invalid proxy");
         require(_newAdmin != address(0), "ProxyAdmin: invalid admin");
 
-        MeritiumProxy(_proxy).changeAdmin(_newAdmin);
+        IMeritiumProxy(_proxy).changeAdmin(_newAdmin);
     }
 
     /**
@@ -202,7 +202,7 @@ contract ProxyAdmin {
      * @return 实现合约地址 / Implementation address
      */
     function getProxyImplementation(address _proxy) external view returns (address) {
-        return MeritiumProxy(_proxy).implementation();
+        return IMeritiumProxy(_proxy).implementation();
     }
 
     /**
@@ -213,7 +213,7 @@ contract ProxyAdmin {
      * @return 管理员地址 / Admin address
      */
     function getProxyAdmin(address _proxy) external view returns (address) {
-        return MeritiumProxy(_proxy).admin();
+        return IMeritiumProxy(_proxy).admin();
     }
 
     /**
@@ -313,7 +313,7 @@ contract ProxyAdmin {
 /**
  * MeritiumProxy 接口 / MeritiumProxy Interface
  */
-interface MeritiumProxy {
+interface IMeritiumProxy {
     function upgradeTo(address newImplementation) external;
 
     function changeAdmin(address newAdmin) external;

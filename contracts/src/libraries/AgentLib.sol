@@ -116,18 +116,6 @@ library AgentLib {
     }
 
     /**
-     * 验证声誉分有效性
-     * Validate reputation score
-     *
-     * @param reputation 要验证的声誉分 / Reputation score to validate
-     * @return 是否有效 / Whether it's valid
-     */
-    function isValidReputation(uint256 reputation) internal pure returns (bool) {
-        // 声誉分应该是非负的 / Reputation should be non-negative
-        return reputation >= 0;
-    }
-
-    /**
      * PoAW 评分计算：baseReward × qualityScore × speedCoefficient × (reputation / 500) × tierMultiplier
      * PoAW scoring calculation
      *

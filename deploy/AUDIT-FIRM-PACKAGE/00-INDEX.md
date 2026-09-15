@@ -14,6 +14,9 @@
 | 01 | `01-CONTRACTS-SELF-REVIEW.md` | 内部自查报告(4 合约) | 主审 + Lead auditor |
 | 02 | `02-RFP-TEMPLATE-CN.md` | 询价书模板(中) | 招标用 — 创始人填写发送 |
 | 02 | `02-RFP-TEMPLATE-EN.md` | RFP template (EN) | International firms |
+| 03 | `03-STATIC-ANALYSIS-COVERAGE.md` | 静态分析 + 覆盖率证据(2026-09-15) | Lead auditor |
+
+> 配套: `contracts/SLITHER-TRIAGE-2026-09-15.md` — Slither 全量分诊（High 逐条核实记录）。
 
 ## 跟其他文档的关系
 

@@ -97,33 +97,16 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          version: 8
-
-      - name: Get pnpm store directory
-        id: pnpm-cache
-        shell: bash
-        run: |
-          echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
-
-      - name: Setup pnpm cache
-        uses: actions/cache@v3
-        with:
-          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
-          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-store-
-
+      # Repo uses npm workspaces (root package.json); no pnpm-lock.yaml is
+      # committed (gitignored), so pnpm --frozen-lockfile could never work.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: npm install --ignore-scripts
 
       - name: Build packages
-        run: pnpm -r build
+        run: npm run build --workspaces --if-present
 
       - name: Run tests
-        run: pnpm -r test
+        run: npm test --workspaces --if-present
 
       - name: Lint
-        run: pnpm -r lint
+        run: npm run lint --workspaces --if-present

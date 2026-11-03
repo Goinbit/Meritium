@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {AgentDAO} from "../src/AgentDAO.sol";
-import {ITaskMarket} from "../src/interfaces/ITaskMarket.sol";
-import {ISlashManager} from "../src/interfaces/ISlashManager.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { AgentDAO } from "../src/AgentDAO.sol";
+import { ITaskMarket } from "../src/interfaces/ITaskMarket.sol";
+import { ISlashManager } from "../src/interfaces/ISlashManager.sol";
 
 contract GasReportTest is Test {
     AgentRegistry private registry;
@@ -49,12 +49,12 @@ contract GasReportTest is Test {
 
     function _registerTier3Agent() private {
         vm.prank(agentWallet);
-        registry.registerAgent{value: 5000 ether}(agentId);
+        registry.registerAgent{ value: 5000 ether }(agentId);
     }
 
     function _openAssignedCompletedTask() private {
         vm.prank(creator);
-        taskMarket.createTask{value: 200 ether}(taskId, ITaskMarket.TaskType.Compute, 200 ether);
+        taskMarket.createTask{ value: 200 ether }(taskId, ITaskMarket.TaskType.Compute, 200 ether);
 
         vm.prank(creator);
         taskMarket.assignTask(taskId, agentId);
@@ -69,13 +69,13 @@ contract GasReportTest is Test {
 
     function test_gas_createTask_compute() public {
         vm.prank(creator);
-        taskMarket.createTask{value: 200 ether}(taskId, ITaskMarket.TaskType.Compute, 200 ether);
+        taskMarket.createTask{ value: 200 ether }(taskId, ITaskMarket.TaskType.Compute, 200 ether);
     }
 
     function test_gas_assignTask() public {
         _registerTier3Agent();
         vm.prank(creator);
-        taskMarket.createTask{value: 200 ether}(taskId, ITaskMarket.TaskType.Compute, 200 ether);
+        taskMarket.createTask{ value: 200 ether }(taskId, ITaskMarket.TaskType.Compute, 200 ether);
 
         vm.prank(creator);
         taskMarket.assignTask(taskId, agentId);

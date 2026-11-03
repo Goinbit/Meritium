@@ -83,7 +83,7 @@ contract RegisterFounderAgents is Script {
         string memory label
     ) internal {
         vm.startBroadcast(wallet);
-        registry.registerAgent{value: TIER4_STAKE}(agentId);
+        registry.registerAgent{ value: TIER4_STAKE }(agentId);
         vm.stopBroadcast();
 
         AgentRegistry.AgentInfo memory info = registry.getAgent(agentId);

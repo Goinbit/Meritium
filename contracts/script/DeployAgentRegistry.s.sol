@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script} from "forge-std/Script.sol";
-import {console} from "forge-std/console.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
+import { Script } from "forge-std/Script.sol";
+import { console } from "forge-std/console.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
 
 /**
  * @title DeployAgentRegistry
@@ -11,8 +11,10 @@ import {AgentRegistry} from "../src/AgentRegistry.sol";
  * Deployment script for AgentRegistry contract
  *
  * Usage:
- * - Testnet: forge script script/DeployAgentRegistry.s.sol --rpc-url http://localhost:8545 --broadcast
- * - Mainnet: forge script script/DeployAgentRegistry.s.sol --rpc-url [MAINNET_RPC] --broadcast --verify
+ * - Testnet: forge script script/DeployAgentRegistry.s.sol --rpc-url http://localhost:8545
+ * --broadcast
+ * - Mainnet: forge script script/DeployAgentRegistry.s.sol --rpc-url [MAINNET_RPC] --broadcast
+ * --verify
  */
 contract DeployAgentRegistry is Script {
     // =========================================================================
@@ -54,10 +56,7 @@ contract DeployAgentRegistry is Script {
             deployer = vm.addr(vm.parseUint(privateKeyEnv));
         } else {
             deployer = msg.sender;
-            console.log(
-                "Warning: PRIVATE_KEY not set, using msg.sender:",
-                msg.sender
-            );
+            console.log("Warning: PRIVATE_KEY not set, using msg.sender:", msg.sender);
         }
 
         // Log deployment info
@@ -113,28 +112,16 @@ contract DeployAgentRegistry is Script {
     function _verifyConstants() internal view {
         console.log("\n[Verification] Checking contract constants...");
 
-        require(
-            agentRegistry.TIER1_STAKE() == 500 ether,
-            "TIER1_STAKE mismatch"
-        );
+        require(agentRegistry.TIER1_STAKE() == 500 ether, "TIER1_STAKE mismatch");
         console.log("[OK] TIER1_STAKE: 500 MTC");
 
-        require(
-            agentRegistry.TIER2_STAKE() == 2000 ether,
-            "TIER2_STAKE mismatch"
-        );
+        require(agentRegistry.TIER2_STAKE() == 2000 ether, "TIER2_STAKE mismatch");
         console.log("[OK] TIER2_STAKE: 2000 MTC");
 
-        require(
-            agentRegistry.TIER3_STAKE() == 5000 ether,
-            "TIER3_STAKE mismatch"
-        );
+        require(agentRegistry.TIER3_STAKE() == 5000 ether, "TIER3_STAKE mismatch");
         console.log("[OK] TIER3_STAKE: 5000 MTC");
 
-        require(
-            agentRegistry.TIER4_STAKE() == 15000 ether,
-            "TIER4_STAKE mismatch"
-        );
+        require(agentRegistry.TIER4_STAKE() == 15_000 ether, "TIER4_STAKE mismatch");
         console.log("[OK] TIER4_STAKE: 15000 MTC");
 
         require(agentRegistry.MAX_TIER() == 4, "MAX_TIER mismatch");
@@ -158,8 +145,6 @@ contract DeployAgentRegistry is Script {
      * Log separator line
      */
     function _logSeparator() internal pure {
-        console.log(
-            "============================================================================"
-        );
+        console.log("============================================================================");
     }
 }

@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {AgentDAO} from "../src/AgentDAO.sol";
-import {SubWalletFactory} from "../src/SubWalletFactory.sol";
-import {MTCToken} from "../src/MTCToken.sol";
-import {ITaskMarket} from "../src/interfaces/ITaskMarket.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
-import {ISlashManager} from "../src/interfaces/ISlashManager.sol";
-import {IAgentDAO} from "../src/interfaces/IAgentDAO.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { AgentDAO } from "../src/AgentDAO.sol";
+import { SubWalletFactory } from "../src/SubWalletFactory.sol";
+import { MTCToken } from "../src/MTCToken.sol";
+import { ITaskMarket } from "../src/interfaces/ITaskMarket.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
+import { ISlashManager } from "../src/interfaces/ISlashManager.sol";
+import { IAgentDAO } from "../src/interfaces/IAgentDAO.sol";
 
 contract MeritiumIntegrationTest is Test {
     AgentRegistry private registry;
@@ -62,10 +62,10 @@ contract MeritiumIntegrationTest is Test {
 
     function test_integration_taskLifecycle() public {
         vm.prank(agent1Wallet);
-        registry.registerAgent{value: 5000 ether}(agent1Id);
+        registry.registerAgent{ value: 5000 ether }(agent1Id);
 
         vm.prank(creator);
-        taskMarket.createTask{value: 200 ether}(taskId, ITaskMarket.TaskType.Compute, 200 ether);
+        taskMarket.createTask{ value: 200 ether }(taskId, ITaskMarket.TaskType.Compute, 200 ether);
 
         vm.prank(creator);
         taskMarket.assignTask(taskId, agent1Id);
@@ -84,7 +84,7 @@ contract MeritiumIntegrationTest is Test {
 
     function test_integration_slashFlow() public {
         vm.prank(agent1Wallet);
-        registry.registerAgent{value: 5000 ether}(agent1Id);
+        registry.registerAgent{ value: 5000 ether }(agent1Id);
 
         IAgentRegistry.AgentInfo memory beforeInfo = registry.getAgent(agent1Id);
         slashManager.slash(agent1Id, ISlashManager.SlashLevel.MINOR, "integration-slash");
@@ -96,13 +96,14 @@ contract MeritiumIntegrationTest is Test {
 
     function test_integration_daoFlow() public {
         vm.prank(agent1Wallet);
-        registry.registerAgent{value: 5000 ether}(agent1Id);
+        registry.registerAgent{ value: 5000 ether }(agent1Id);
 
         vm.prank(agent2Wallet);
-        registry.registerAgent{value: 500 ether}(agent2Id);
+        registry.registerAgent{ value: 500 ether }(agent2Id);
 
         vm.prank(agent1Wallet);
-        uint256 proposalId = dao.propose(agent1Id, "integration-proposal", "integration-description");
+        uint256 proposalId =
+            dao.propose(agent1Id, "integration-proposal", "integration-description");
 
         vm.roll(block.number + 1);
 

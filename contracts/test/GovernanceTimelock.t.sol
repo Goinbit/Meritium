@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {MTCToken} from "../src/MTCToken.sol";
+import { Test } from "forge-std/Test.sol";
+import { TimelockController } from "@openzeppelin/contracts/governance/TimelockController.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { MTCToken } from "../src/MTCToken.sol";
 
 /**
  * @title GovernanceTimelockTest

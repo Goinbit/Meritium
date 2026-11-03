@@ -11,40 +11,29 @@ interface IAgentRegistry {
      * @dev Agent 信息结构体 / Agent Information Structure
      */
     struct AgentInfo {
-        bytes32 agentId;          // 唯一 Agent ID / Unique Agent Identifier
-        address masterWallet;     // 主钱包地址 / Master Wallet Address
-        uint8 tier;               // 等级 (1-4) / Tier (1-4)
-        uint256 reputation;       // 声誉分 / Reputation Score
-        uint256 stakedAmount;     // 质押金额 / Staked Amount (in wei)
-        uint64 registeredAt;      // 注册时间戳 / Registration Timestamp
-        bool isActive;            // 是否活跃 / Is Active
+        bytes32 agentId; // 唯一 Agent ID / Unique Agent Identifier
+        address masterWallet; // 主钱包地址 / Master Wallet Address
+        uint8 tier; // 等级 (1-4) / Tier (1-4)
+        uint256 reputation; // 声誉分 / Reputation Score
+        uint256 stakedAmount; // 质押金额 / Staked Amount (in wei)
+        uint64 registeredAt; // 注册时间戳 / Registration Timestamp
+        bool isActive; // 是否活跃 / Is Active
     }
 
     /**
      * @dev Agent 注册事件 / Agent Registered Event
      */
-    event AgentRegistered(
-        bytes32 indexed agentId,
-        address indexed wallet,
-        uint8 tier
-    );
+    event AgentRegistered(bytes32 indexed agentId, address indexed wallet, uint8 tier);
 
     /**
      * @dev Agent 停用事件 / Agent Deactivated Event
      */
-    event AgentDeactivated(
-        bytes32 indexed agentId,
-        address indexed wallet
-    );
+    event AgentDeactivated(bytes32 indexed agentId, address indexed wallet);
 
     /**
      * @dev 等级升级事件 / Tier Upgraded Event
      */
-    event TierUpgraded(
-        bytes32 indexed agentId,
-        uint8 oldTier,
-        uint8 newTier
-    );
+    event TierUpgraded(bytes32 indexed agentId, uint8 oldTier, uint8 newTier);
 
     /**
      * @dev 注册新 Agent
@@ -88,10 +77,7 @@ interface IAgentRegistry {
      * @param wallet 主钱包地址 / Master wallet address
      * @return AgentInfo 结构体 / Agent Information struct
      */
-    function getAgentByWallet(address wallet)
-        external
-        view
-        returns (AgentInfo memory);
+    function getAgentByWallet(address wallet) external view returns (AgentInfo memory);
 
     /**
      * @dev 升级 Agent 等级

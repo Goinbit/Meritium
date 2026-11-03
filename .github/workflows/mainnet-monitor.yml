@@ -1,9 +1,9 @@
 name: Mainnet Continuous Monitoring
 
+# 2026-11-04: schedule 触发已停用 — 目标 RPC(rpc.meritium.io / 43 服务器)尚不存在,
+# 每 5 分钟一次的定时失败是纯噪音。主网启动前保持 workflow_dispatch 手动触发;
+# 上线时恢复 cron 并把 RPC_URL 指到真实端点。
 on:
-  schedule:
-    # Run every 5 minutes during mainnet operations
-    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:
@@ -172,7 +172,7 @@ jobs:
 
       - name: Store metrics in GitHub Pages
         if: always()
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: metrics-${{ github.run_number }}
           path: /tmp/*.txt
@@ -379,7 +379,7 @@ jobs:
           cat performance-report.md
 
       - name: Archive report
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: performance-report-${{ github.run_number }}
           path: performance-report.md

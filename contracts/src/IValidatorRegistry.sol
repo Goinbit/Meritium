@@ -36,14 +36,14 @@ interface IValidatorRegistry {
     /// @dev Solidity 没有 bytes48 / bytes64 类型,大于 32 字节的只能用 dynamic `bytes`
     ///      代价是每次读多花 ~2k gas,但只在 epoch boundary 读一次,可接受
     struct Validator {
-        bytes32 secpPubkey;       // 33-byte compressed secp256k1 pubkey 去掉 prefix byte
-        bytes blsPubkey;          // 48-byte BLS12-381 pubkey
-        bytes nameRecordSig;      // 64-byte NameRecord signature
+        bytes32 secpPubkey; // 33-byte compressed secp256k1 pubkey 去掉 prefix byte
+        bytes blsPubkey; // 48-byte BLS12-381 pubkey
+        bytes nameRecordSig; // 64-byte NameRecord signature
         uint128 stake;
         uint64 registeredAtEpoch;
         uint64 exitsAtEpoch;
         address operator;
-        string ipPort;            // "47.82.156.191:8000"
+        string ipPort; // "47.82.156.191:8000"
     }
 
     /// @notice operator 地址 → validator 状态
@@ -57,24 +57,11 @@ interface IValidatorRegistry {
     // =========================================================================
 
     event ValidatorRegistered(
-        address indexed operator,
-        bytes32 secpPubkey,
-        uint128 stake,
-        uint64 effectiveEpoch
+        address indexed operator, bytes32 secpPubkey, uint128 stake, uint64 effectiveEpoch
     );
-    event ValidatorExitRequested(
-        address indexed operator,
-        uint64 exitsAtEpoch
-    );
-    event ValidatorExited(
-        address indexed operator,
-        uint128 stakeReturned
-    );
-    event ValidatorSlashed(
-        address indexed operator,
-        uint128 amount,
-        string reason
-    );
+    event ValidatorExitRequested(address indexed operator, uint64 exitsAtEpoch);
+    event ValidatorExited(address indexed operator, uint128 stakeReturned);
+    event ValidatorSlashed(address indexed operator, uint128 amount, string reason);
 
     // =========================================================================
     // Mutators (state-changing functions)
@@ -101,11 +88,7 @@ interface IValidatorRegistry {
 
     /// @notice SlashManager 调用,扣减质押。跌破 MIN_STAKE 强制退出
     /// @dev onlySlashManager modifier
-    function slash(
-        address operator,
-        uint128 amount,
-        string calldata reason
-    ) external;
+    function slash(address operator, uint128 amount, string calldata reason) external;
 
     // =========================================================================
     // View — Rust 端 epoch boundary 读取入口
@@ -117,12 +100,15 @@ interface IValidatorRegistry {
     /// @return blsPubkeys 用作 BFT cert_pubkey
     /// @return stakes 用作 BFT 投票权重
     /// @return ipPorts 用作 P2P bootstrap address
-    function snapshot() external view returns (
-        bytes32[] memory secpPubkeys,
-        bytes[] memory blsPubkeys,
-        uint128[] memory stakes,
-        string[] memory ipPorts
-    );
+    function snapshot()
+        external
+        view
+        returns (
+            bytes32[] memory secpPubkeys,
+            bytes[] memory blsPubkeys,
+            uint128[] memory stakes,
+            string[] memory ipPorts
+        );
 
     /// @notice 当前 epoch(由 chain runtime 通过 0x0102 precompile 提供)
     function currentEpoch() external view returns (uint256);

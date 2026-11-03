@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {IMTCToken} from "./interfaces/IMTCToken.sol";
-import {IAgentRegistry} from "./interfaces/IAgentRegistry.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { IMTCToken } from "./interfaces/IMTCToken.sol";
+import { IAgentRegistry } from "./interfaces/IAgentRegistry.sol";
 
 /**
  * @title MTCToken
@@ -60,13 +60,13 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
     // =========================================================================
 
     enum EmissionPhase {
-        Genesis,     // 0: 创世挖矿期
-        ColdStart,   // 1: 冷启动期
-        Growth,      // 2: 生长期
-        Maturity,    // 3: 成熟期
-        Stable,      // 4: 稳定期
-        Deflation,   // 5: 通缩期
-        Equilibrium  // 6: 均衡期
+        Genesis, // 0: 创世挖矿期
+        ColdStart, // 1: 冷启动期
+        Growth, // 2: 生长期
+        Maturity, // 3: 成熟期
+        Stable, // 4: 稳定期
+        Deflation, // 5: 通缩期
+        Equilibrium // 6: 均衡期
     }
 
     // =========================================================================
@@ -146,13 +146,8 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      *
      * @param agentRegistryAddress AgentRegistry 合约地址 / AgentRegistry contract address
      */
-    constructor(address agentRegistryAddress)
-        Ownable(msg.sender)
-    {
-        require(
-            agentRegistryAddress != address(0),
-            "MTCToken: invalid agentRegistry address"
-        );
+    constructor(address agentRegistryAddress) Ownable(msg.sender) {
+        require(agentRegistryAddress != address(0), "MTCToken: invalid agentRegistry address");
 
         agentRegistry = IAgentRegistry(agentRegistryAddress);
 
@@ -228,11 +223,7 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      * @param amount 转账金额 / Transfer amount
      * @return bool 是否成功 / Success flag
      */
-    function transferFrom(
-        address from,
-        address to,
-        uint256 amount
-    ) external returns (bool) {
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
         uint256 allowed = _allowances[from][msg.sender];
         require(allowed >= amount, "MTCToken: insufficient allowance");
 
@@ -249,11 +240,7 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      * @param spender 被授权地址 / Spender address
      * @return uint256 授权额度 / Allowance amount
      */
-    function allowance(address owner, address spender)
-        external
-        view
-        returns (uint256)
-    {
+    function allowance(address owner, address spender) external view returns (uint256) {
         return _allowances[owner][spender];
     }
 
@@ -278,11 +265,7 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      * @param amount 铸造金额 / Mint amount
      * @param taskId 相关任务 ID / Related task ID
      */
-    function mintReward(
-        bytes32 agentId,
-        uint256 amount,
-        bytes32 taskId
-    ) external nonReentrant {
+    function mintReward(bytes32 agentId, uint256 amount, bytes32 taskId) external nonReentrant {
         // 验证调用者是授权 minter / Verify caller is authorized minter
         require(_minters[msg.sender], "MTCToken: unauthorized minter");
 
@@ -290,15 +273,10 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
         require(amount > 0, "MTCToken: amount must be positive");
 
         // 检查是否超过硬顶 / Check max supply cap
-        require(
-            _totalMinted + amount <= MAX_SUPPLY,
-            "MTCToken: exceeds max supply"
-        );
+        require(_totalMinted + amount <= MAX_SUPPLY, "MTCToken: exceeds max supply");
 
         // 从 AgentRegistry 获取 Agent 信息 / Get agent info from registry
-        IAgentRegistry.AgentInfo memory agentInfo = agentRegistry.getAgent(
-            agentId
-        );
+        IAgentRegistry.AgentInfo memory agentInfo = agentRegistry.getAgent(agentId);
         require(agentInfo.agentId != bytes32(0), "MTCToken: agent not found");
         require(agentInfo.isActive, "MTCToken: agent inactive");
 
@@ -532,11 +510,7 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      * @param to 收款地址 / To address
      * @param amount 转账金额 / Transfer amount
      */
-    function _transfer(
-        address from,
-        address to,
-        uint256 amount
-    ) internal {
+    function _transfer(address from, address to, uint256 amount) internal {
         require(from != address(0), "MTCToken: transfer from zero address");
         require(to != address(0), "MTCToken: transfer to zero address");
         require(amount > 0, "MTCToken: amount must be positive");
@@ -556,11 +530,7 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
      * @param spender 被授权地址 / Spender
      * @param amount 授权金额 / Amount
      */
-    function _approve(
-        address owner,
-        address spender,
-        uint256 amount
-    ) internal {
+    function _approve(address owner, address spender, uint256 amount) internal {
         require(owner != address(0), "MTCToken: approve from zero address");
         require(spender != address(0), "MTCToken: approve to zero address");
 
@@ -617,8 +587,8 @@ contract MTCToken is IMTCToken, Ownable, Pausable, ReentrancyGuard {
         // 检查是否需要进行排放减半 / Check if halving is needed
         uint256 previousHalvingCount = (_totalMinted - 1) / EMISSION_HALVING_INTERVAL;
         if (
-            halvingCount > previousHalvingCount &&
-            uint8(_currentPhase) < uint8(EmissionPhase.Equilibrium)
+            halvingCount > previousHalvingCount
+                && uint8(_currentPhase) < uint8(EmissionPhase.Equilibrium)
         ) {
             // 转换到下一阶段 / Transition to next phase
             _currentPhase = EmissionPhase(uint8(_currentPhase) + 1);

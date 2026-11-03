@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {IAgentDAO} from "./interfaces/IAgentDAO.sol";
-import {IAgentRegistry} from "./interfaces/IAgentRegistry.sol";
-import {IReputationOracle} from "./interfaces/IReputationOracle.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { IAgentDAO } from "./interfaces/IAgentDAO.sol";
+import { IAgentRegistry } from "./interfaces/IAgentRegistry.sol";
+import { IReputationOracle } from "./interfaces/IReputationOracle.sol";
 
 /**
  * @title AgentDAO
@@ -28,8 +28,9 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
     // Constants / 常量
     // =========================================================================
 
-    /// @dev 投票周期（以区块计）- 7 天，按 15s/块计 / Voting period in blocks - 7 days at 15s/block
-    uint64 public constant VOTING_PERIOD = 40320;
+    /// @dev 投票周期（以区块计）- 7 天，按 15s/块计 / Voting period in blocks - 7
+    /// days at 15s/block
+    uint64 public constant VOTING_PERIOD = 40_320;
 
     /// @dev 时间锁持续时间 - 72 小时 / Timelock duration - 72 hours
     uint256 public constant TIMELOCK_DURATION = 72 hours;
@@ -126,11 +127,11 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
      * @param description 提案描述 / Proposal description
      * @return uint256 提案 ID / Proposal ID
      */
-    function propose(
-        bytes32 agentId,
-        string calldata title,
-        string calldata description
-    ) external whenNotPaused returns (uint256) {
+    function propose(bytes32 agentId, string calldata title, string calldata description)
+        external
+        whenNotPaused
+        returns (uint256)
+    {
         // 验证 Agent 信息 / Validate Agent
         IAgentRegistry.AgentInfo memory agent = agentRegistry.getAgent(agentId);
         require(agent.isActive, "Agent is not active");
@@ -172,20 +173,17 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
      * @param proposalId 提案 ID / Proposal ID
      * @param support 赞成(true)或反对(false) / Support (true) or oppose (false)
      */
-    function vote(
-        bytes32 agentId,
-        uint256 proposalId,
-        bool support
-    ) external whenNotPaused proposalExists(proposalId) {
+    function vote(bytes32 agentId, uint256 proposalId, bool support)
+        external
+        whenNotPaused
+        proposalExists(proposalId)
+    {
         Proposal storage proposal = proposals[proposalId];
 
         // 验证提案状态 / Validate proposal status
         require(!proposal.cancelled, "Proposal is cancelled");
         require(!proposal.executed, "Proposal is already executed");
-        require(
-            uint64(block.number) >= proposal.startBlock,
-            "Voting has not started"
-        );
+        require(uint64(block.number) >= proposal.startBlock, "Voting has not started");
         require(uint64(block.number) <= proposal.endBlock, "Voting has ended");
 
         // 验证 Agent / Validate Agent
@@ -194,10 +192,7 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
         require(agent.masterWallet == msg.sender, "Caller is not agent owner");
 
         // 验证未重复投票 / Prevent double voting
-        require(
-            !hasVotedMapping[proposalId][agentId],
-            "Agent has already voted"
-        );
+        require(!hasVotedMapping[proposalId][agentId], "Agent has already voted");
 
         // 标记已投票 / Mark as voted
         hasVotedMapping[proposalId][agentId] = true;
@@ -232,14 +227,8 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
         require(!proposal.executed, "Proposal is already executed");
 
         // 验证提案通过 / Verify proposal passed
-        require(
-            proposal.forVotes > proposal.againstVotes,
-            "Proposal does not have majority"
-        );
-        require(
-            proposal.forVotes + proposal.againstVotes >= quorumVotes,
-            "Quorum not met"
-        );
+        require(proposal.forVotes > proposal.againstVotes, "Proposal does not have majority");
+        require(proposal.forVotes + proposal.againstVotes >= quorumVotes, "Quorum not met");
 
         // 设置 eta 并转移到 Queued 状态 / Set eta and move to Queued status
         proposal.eta = uint64(block.timestamp) + uint64(TIMELOCK_DURATION);
@@ -263,10 +252,7 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
         require(!proposal.cancelled, "Proposal is cancelled");
 
         // 验证时间锁已过期 / Verify timelock has expired
-        require(
-            block.timestamp >= proposal.eta,
-            "Timelock has not expired"
-        );
+        require(block.timestamp >= proposal.eta, "Timelock has not expired");
 
         // 标记为已执行 / Mark as executed
         proposal.executed = true;
@@ -286,9 +272,8 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
 
         // 验证权限：仅提案人或 owner 可取消 / Verify permission
         require(
-            msg.sender == owner() ||
-            agentRegistry.getAgent(proposal.proposerAgentId).masterWallet ==
-                msg.sender,
+            msg.sender == owner()
+                || agentRegistry.getAgent(proposal.proposerAgentId).masterWallet == msg.sender,
             "Only proposer or owner can cancel"
         );
 
@@ -332,11 +317,7 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
      * @param agentId Agent ID
      * @return uint256 投票权重 / Voting power
      */
-    function getVotingPower(bytes32 agentId)
-        external
-        view
-        returns (uint256)
-    {
+    function getVotingPower(bytes32 agentId) external view returns (uint256) {
         return _calculateVotingPower(agentId);
     }
 
@@ -426,11 +407,7 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
      * @param agentId Agent ID
      * @return uint256 投票权重 / Voting power
      */
-    function _calculateVotingPower(bytes32 agentId)
-        internal
-        view
-        returns (uint256)
-    {
+    function _calculateVotingPower(bytes32 agentId) internal view returns (uint256) {
         // 获取 Agent 信息 / Get Agent info
         IAgentRegistry.AgentInfo memory agent = agentRegistry.getAgent(agentId);
 
@@ -451,8 +428,9 @@ contract AgentDAO is IAgentDAO, Ownable, Pausable {
         // sqrtStaked is in PRECISION units (1e18)
         uint256 sqrtStaked = _sqrt(stakedInEther * PRECISION);
 
-        // 投票权重 = sqrt(staked) × (reputation / 500) / Voting power = sqrt(staked) × (reputation / 500)
-        // sqrtStaked 已在 PRECISION 中，将其乘以 reputation，然后除以 (500 * PRECISION)
+        // 投票权重 = sqrt(staked) × (reputation / 500) / Voting power = sqrt(staked) ×
+        // (reputation / 500) sqrtStaked 已在 PRECISION 中，将其乘以
+        // reputation，然后除以 (500 * PRECISION)
         // sqrtStaked is already in PRECISION, multiply by reputation, divide by (500 * PRECISION)
         // sqrtStaked is scaled by 1e9 (because input was scaled by 1e18 before sqrt),
         // so divide by 500 * 1e9 to keep integer voting power in expected units.

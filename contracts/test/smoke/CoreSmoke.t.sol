@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../../src/AgentRegistry.sol";
-import {TaskMarket} from "../../src/TaskMarket.sol";
-import {ReputationOracle} from "../../src/ReputationOracle.sol";
-import {SlashManager} from "../../src/SlashManager.sol";
-import {AgentDAO} from "../../src/AgentDAO.sol";
-import {ITaskMarket} from "../../src/interfaces/ITaskMarket.sol";
-import {ISlashManager} from "../../src/interfaces/ISlashManager.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../../src/AgentRegistry.sol";
+import { TaskMarket } from "../../src/TaskMarket.sol";
+import { ReputationOracle } from "../../src/ReputationOracle.sol";
+import { SlashManager } from "../../src/SlashManager.sol";
+import { AgentDAO } from "../../src/AgentDAO.sol";
+import { ITaskMarket } from "../../src/interfaces/ITaskMarket.sol";
+import { ISlashManager } from "../../src/interfaces/ISlashManager.sol";
 
 contract CoreSmokeTest is Test {
     AgentRegistry private registry;
@@ -47,10 +47,10 @@ contract CoreSmokeTest is Test {
 
     function test_smoke_task_flow() public {
         vm.prank(agentWallet);
-        registry.registerAgent{value: 6000 ether}(agentId);
+        registry.registerAgent{ value: 6000 ether }(agentId);
 
         vm.prank(creator);
-        taskMarket.createTask{value: 200 ether}(taskId, ITaskMarket.TaskType.Compute, 200 ether);
+        taskMarket.createTask{ value: 200 ether }(taskId, ITaskMarket.TaskType.Compute, 200 ether);
 
         vm.prank(creator);
         taskMarket.assignTask(taskId, agentId);
@@ -67,12 +67,12 @@ contract CoreSmokeTest is Test {
     function test_smoke_slash_and_dao_flow() public {
         address voter = makeAddr("smoke-voter");
         bytes32 voterId = keccak256("smoke-voter-id");
-        vm.deal(voter, 5_000 ether);
+        vm.deal(voter, 5000 ether);
 
         vm.prank(agentWallet);
-        registry.registerAgent{value: 6000 ether}(agentId);
+        registry.registerAgent{ value: 6000 ether }(agentId);
         vm.prank(voter);
-        registry.registerAgent{value: 500 ether}(voterId);
+        registry.registerAgent{ value: 500 ether }(voterId);
 
         uint256 beforeStake = registry.getAgent(agentId).stakedAmount;
         slashManager.slash(agentId, ISlashManager.SlashLevel.MINOR, "smoke");

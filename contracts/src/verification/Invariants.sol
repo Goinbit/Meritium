@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {IAgentRegistry} from "../interfaces/IAgentRegistry.sol";
-import {ITaskMarket} from "../interfaces/ITaskMarket.sol";
-import {IReputationOracle} from "../interfaces/IReputationOracle.sol";
-import {ISlashManager} from "../interfaces/ISlashManager.sol";
-import {IAgentDAO} from "../interfaces/IAgentDAO.sol";
-import {ISubWallet} from "../interfaces/ISubWallet.sol";
-import {IMTCToken} from "../interfaces/IMTCToken.sol";
+import { IAgentRegistry } from "../interfaces/IAgentRegistry.sol";
+import { ITaskMarket } from "../interfaces/ITaskMarket.sol";
+import { IReputationOracle } from "../interfaces/IReputationOracle.sol";
+import { ISlashManager } from "../interfaces/ISlashManager.sol";
+import { IAgentDAO } from "../interfaces/IAgentDAO.sol";
+import { ISubWallet } from "../interfaces/ISubWallet.sol";
+import { IMTCToken } from "../interfaces/IMTCToken.sol";
 
 /**
  * @title Invariants
@@ -104,7 +104,7 @@ contract Invariants {
         if (tier == 1) return stake >= 500 ether;
         if (tier == 2) return stake >= 2000 ether;
         if (tier == 3) return stake >= 5000 ether;
-        if (tier == 4) return stake >= 15000 ether;
+        if (tier == 4) return stake >= 15_000 ether;
 
         return false;
     }
@@ -148,11 +148,7 @@ contract Invariants {
      * @dev Invariant: SubWallet daily gas limit is set and non-zero by default
      * @param subWallet The SubWallet contract
      */
-    function checkInvariant_SubWalletGasLimitSet(ISubWallet subWallet)
-        public
-        view
-        returns (bool)
-    {
+    function checkInvariant_SubWalletGasLimitSet(ISubWallet subWallet) public view returns (bool) {
         uint256 dailyLimit = subWallet.getDailyGasLimit();
         return dailyLimit > 0;
     }
@@ -264,7 +260,8 @@ contract Invariants {
 
     /**
      * @dev Invariant: Proposal status is valid
-     * ProposalStatus: PENDING=0, ACTIVE=1, CANCELED=2, DEFEATED=3, SUCCEEDED=4, QUEUED=5, EXPIRED=6, EXECUTED=7
+     * ProposalStatus: PENDING=0, ACTIVE=1, CANCELED=2, DEFEATED=3, SUCCEEDED=4, QUEUED=5,
+     * EXPIRED=6, EXECUTED=7
      */
     function checkInvariant_ProposalStatusValid(uint256 proposalStatus) public pure returns (bool) {
         return proposalStatus >= 0 && proposalStatus <= 7;
@@ -325,11 +322,10 @@ contract Invariants {
         ISlashManager slashManager,
         bytes32 agentId
     ) public view returns (bool) {
-        return
-            checkInvariant_ReputationRangeValid(registry, reputationOracle, agentId) &&
-            checkInvariant_StakeTierAlignment(registry, agentId) &&
-            checkInvariant_TierRangeValid(registry, agentId) &&
-            checkInvariant_SlashNotExceedsStake(slashManager, registry, agentId);
+        return checkInvariant_ReputationRangeValid(registry, reputationOracle, agentId)
+            && checkInvariant_StakeTierAlignment(registry, agentId)
+            && checkInvariant_TierRangeValid(registry, agentId)
+            && checkInvariant_SlashNotExceedsStake(slashManager, registry, agentId);
     }
 
     /**
@@ -342,9 +338,8 @@ contract Invariants {
         view
         returns (bool)
     {
-        return
-            checkInvariant_QualityScoreRangeValid(taskMarket, taskId) &&
-            checkInvariant_TaskRewardPositive(taskMarket, taskId);
+        return checkInvariant_QualityScoreRangeValid(taskMarket, taskId)
+            && checkInvariant_TaskRewardPositive(taskMarket, taskId);
     }
 
     /**

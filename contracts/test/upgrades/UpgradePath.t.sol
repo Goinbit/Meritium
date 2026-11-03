@@ -48,7 +48,7 @@ contract BoxV2 is BoxV1 {
     }
 }
 
-contract BoxV3 is BoxV2 {}
+contract BoxV3 is BoxV2 { }
 
 // ===========================================================================
 // MeritiumProxy
@@ -56,8 +56,7 @@ contract BoxV3 is BoxV2 {}
 
 contract MeritiumProxyTest is Test {
     // EIP-1967 slots (mirror of MeritiumProxy constants)
-    bytes32 constant IMPL_SLOT =
-        0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+    bytes32 constant IMPL_SLOT = 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
     bytes32 constant ADMIN_SLOT =
         0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103;
 
@@ -129,7 +128,7 @@ contract MeritiumProxyTest is Test {
     function test_plain_eth_reverts_when_impl_has_no_receive() public {
         // receive() → _fallback() → delegatecall with empty calldata into an
         // impl without receive/fallback → revert.
-        (bool ok, ) = address(proxy).call{value: 1 ether}("");
+        (bool ok,) = address(proxy).call{ value: 1 ether }("");
         assertFalse(ok);
     }
 
@@ -278,10 +277,7 @@ contract ProxyAdminTest is Test {
     function test_upgradeProxyAndCall_initializes_new_implementation() public {
         vm.prank(owner);
         proxyAdmin.upgradeProxyAndCall(
-            address(proxy),
-            address(implV2),
-            abi.encodeCall(BoxV1.setValue, (99)),
-            "v2 + set"
+            address(proxy), address(implV2), abi.encodeCall(BoxV1.setValue, (99)), "v2 + set"
         );
         assertEq(BoxV2(address(proxy)).doubleValue(), 198);
     }
@@ -290,10 +286,7 @@ contract ProxyAdminTest is Test {
         vm.prank(owner);
         vm.expectRevert(bytes("boom"));
         proxyAdmin.upgradeProxyAndCall(
-            address(proxy),
-            address(implV2),
-            abi.encodeCall(BoxV1.alwaysReverts, ()),
-            "boom path"
+            address(proxy), address(implV2), abi.encodeCall(BoxV1.alwaysReverts, ()), "boom path"
         );
         // Whole tx reverted → the upgrade that happened before the init call
         // rolls back too (same transaction, atomic).
@@ -380,16 +373,13 @@ contract UpgradeGuardTest is Test {
         vm.warp(7 days + 1);
     }
 
-    function _layout(
-        uint256 slot,
-        string memory name,
-        string memory typ
-    ) internal pure returns (UpgradeGuard.StorageLayout memory) {
+    function _layout(uint256 slot, string memory name, string memory typ)
+        internal
+        pure
+        returns (UpgradeGuard.StorageLayout memory)
+    {
         return UpgradeGuard.StorageLayout({
-            slot: bytes32(slot),
-            varName: name,
-            varType: typ,
-            size: 32
+            slot: bytes32(slot), varName: name, varType: typ, size: 32
         });
     }
 
@@ -507,9 +497,7 @@ contract UpgradeGuardTest is Test {
 
         vm.prank(upgrader);
         vm.expectEmit(true, true, true, true);
-        emit UpgradeGuard.UpgradeExecuted(
-            proxyAddr, address(0), implA, block.timestamp, "first"
-        );
+        emit UpgradeGuard.UpgradeExecuted(proxyAddr, address(0), implA, block.timestamp, "first");
         guard.executeUpgrade(proxyAddr, implA, "first");
 
         assertEq(guard.currentImplementation(proxyAddr), implA);

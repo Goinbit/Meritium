@@ -17,10 +17,10 @@ library AgentLib {
      * Agent 等级的质押要求 (wei) / Stake requirements for Agent tiers (in wei)
      * 1 MTC = 10^18 wei
      */
-    uint256 public constant TIER_1_STAKE = 500 * 10**18; // 500 MTC
-    uint256 public constant TIER_2_STAKE = 2000 * 10**18; // 2,000 MTC
-    uint256 public constant TIER_3_STAKE = 5000 * 10**18; // 5,000 MTC
-    uint256 public constant TIER_4_STAKE = 15000 * 10**18; // 15,000 MTC
+    uint256 public constant TIER_1_STAKE = 500 * 10 ** 18; // 500 MTC
+    uint256 public constant TIER_2_STAKE = 2000 * 10 ** 18; // 2,000 MTC
+    uint256 public constant TIER_3_STAKE = 5000 * 10 ** 18; // 5,000 MTC
+    uint256 public constant TIER_4_STAKE = 15_000 * 10 ** 18; // 15,000 MTC
 
     /**
      * Agent 等级的倍数 / Agent tier multipliers
@@ -68,7 +68,8 @@ library AgentLib {
      * Get tier for a stake amount
      *
      * @param stakedAmount 质押金额 (wei) / Staked amount (in wei)
-     * @return 对应的最高等级 (1-4)，如果金额不足则返回 0 / Highest tier (1-4), or 0 if insufficient
+     * @return 对应的最高等级 (1-4)，如果金额不足则返回 0 / Highest tier (1-4), or
+     * 0 if insufficient
      *
      */
     function getTierForStake(uint256 stakedAmount) internal pure returns (uint8) {
@@ -116,7 +117,8 @@ library AgentLib {
     }
 
     /**
-     * PoAW 评分计算：baseReward × qualityScore × speedCoefficient × (reputation / 500) × tierMultiplier
+     * PoAW 评分计算：baseReward × qualityScore × speedCoefficient × (reputation / 500) ×
+     * tierMultiplier
      * PoAW scoring calculation
      *
      * @param baseReward 基础奖励 / Base reward
@@ -126,8 +128,10 @@ library AgentLib {
      * @param tierMultiplier 等级倍数 (基数为 100) / Tier multiplier (base 100)
      * @return 最终奖励 / Final reward
      *
-     * @dev 公式：finalReward = baseReward * qualityScore * speedCoeff * (reputation/500) * tierMult
-     *      Formula: finalReward = baseReward * qualityScore * speedCoeff * (reputation/500) * tierMult
+     * @dev 公式：finalReward = baseReward * qualityScore * speedCoeff * (reputation/500) *
+     * tierMult
+     *      Formula: finalReward = baseReward * qualityScore * speedCoeff * (reputation/500) *
+     * tierMult
      */
     function calculatePoAWReward(
         uint256 baseReward,
@@ -149,7 +153,8 @@ library AgentLib {
         reward = (reward * speedCoefficient) / 100;
 
         // 第3步：result * reputation / 500
-        // 使用 (reputation + 250) / 500 实现四舍五入 / Use (reputation + 250) / 500 for rounding
+        // 使用 (reputation + 250) / 500 实现四舍五入 / Use (reputation + 250) / 500 for
+        // rounding
         reward = (reward * reputation) / 500;
 
         // 第4步：result * tierMultiplier / 100
@@ -235,11 +240,11 @@ library AgentLib {
      * @param stakedAmount 质押金额
      * @return 是否所有信息都有效 / Whether all information is valid
      */
-    function validateAgentInfo(
-        bytes32 agentId,
-        uint8 tier,
-        uint256 stakedAmount
-    ) internal pure returns (bool) {
+    function validateAgentInfo(bytes32 agentId, uint8 tier, uint256 stakedAmount)
+        internal
+        pure
+        returns (bool)
+    {
         if (!isValidAgentId(agentId)) return false;
         if (!isValidTier(tier)) return false;
         if (stakedAmount < getStakeForTier(tier)) return false;
@@ -254,11 +259,7 @@ library AgentLib {
      * @param requiredTier 所需的最低等级 / Required minimum tier
      * @return 是否有权限 / Whether authorized
      */
-    function isAuthorized(uint8 agentTier, uint8 requiredTier)
-        internal
-        pure
-        returns (bool)
-    {
+    function isAuthorized(uint8 agentTier, uint8 requiredTier) internal pure returns (bool) {
         return agentTier >= requiredTier;
     }
 }

@@ -1,25 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {AgentRegistry} from "../AgentRegistry.sol";
-import {TaskMarket} from "../TaskMarket.sol";
-import {ReputationOracle} from "../ReputationOracle.sol";
-import {SlashManager} from "../SlashManager.sol";
-import {AgentDAO} from "../AgentDAO.sol";
-import {SubWalletFactory} from "../SubWalletFactory.sol";
-import {MTCToken} from "../MTCToken.sol";
-import {Invariants} from "./Invariants.sol";
-import {IAgentRegistry} from "../interfaces/IAgentRegistry.sol";
-import {ITaskMarket} from "../interfaces/ITaskMarket.sol";
-import {ISlashManager} from "../interfaces/ISlashManager.sol";
-import {ISubWallet} from "../interfaces/ISubWallet.sol";
+import { AgentRegistry } from "../AgentRegistry.sol";
+import { TaskMarket } from "../TaskMarket.sol";
+import { ReputationOracle } from "../ReputationOracle.sol";
+import { SlashManager } from "../SlashManager.sol";
+import { AgentDAO } from "../AgentDAO.sol";
+import { SubWalletFactory } from "../SubWalletFactory.sol";
+import { MTCToken } from "../MTCToken.sol";
+import { Invariants } from "./Invariants.sol";
+import { IAgentRegistry } from "../interfaces/IAgentRegistry.sol";
+import { ITaskMarket } from "../interfaces/ITaskMarket.sol";
+import { ISlashManager } from "../interfaces/ISlashManager.sol";
+import { ISubWallet } from "../interfaces/ISubWallet.sol";
 
 /**
  * @title Echidna Fuzzing Harness
  * @dev Property-based testing harness for Echidna fuzzer
  *
  * Echidna 是一个 Ethereum 智能合约的属性测试框架
- * 这个 harness 定义了需要保持不变的属性，Echidna 会自动寻找破坏这些属性的输入
+ * 这个 harness 定义了需要保持不变的属性，Echidna
+ * 会自动寻找破坏这些属性的输入
  *
  * Usage: echidna-test contracts/src/verification/Echidna.sol --contract EchidnaHarness
  */
@@ -100,13 +101,13 @@ contract EchidnaHarness {
 
     function registerAgent(uint256 agentIndex, uint256 stake) public {
         require(stake >= 500 ether, "Minimum stake not met");
-        require(stake <= 100000 ether, "Unrealistic stake");
+        require(stake <= 100_000 ether, "Unrealistic stake");
 
         address agent = testAgents[agentIndex % testAgents.length];
         bytes32 agentId = keccak256(abi.encodePacked(agent, block.timestamp, agentIndex));
 
         // Register agent
-        try agentRegistry.registerAgent{value: stake}(agentId) {
+        try agentRegistry.registerAgent{ value: stake }(agentId) {
             agentIds.push(agentId);
 
             // Verify invariant: Tier must be 1-4
@@ -124,11 +125,7 @@ contract EchidnaHarness {
     // Fuzzing Targets - Task Management
     // =========================================================================
 
-    function createTask(
-        uint256 taskIndex,
-        uint256 reward,
-        uint256 deadline
-    ) public {
+    function createTask(uint256 taskIndex, uint256 reward, uint256 deadline) public {
         // Skip if taskMarket not deployed
         if (address(taskMarket) == address(0)) return;
 
@@ -139,7 +136,7 @@ contract EchidnaHarness {
 
         ITaskMarket.TaskType taskType = ITaskMarket.TaskType(taskIndex % 5);
 
-        try taskMarket.createTask{value: reward}(taskId, taskType, reward) {
+        try taskMarket.createTask{ value: reward }(taskId, taskType, reward) {
             taskIds.push(taskId);
         } catch {
             // Task creation failed - acceptable
@@ -147,27 +144,33 @@ contract EchidnaHarness {
     }
 
     function assignTask(uint256 taskIdx, uint256 agentIdx) public {
-        if (address(taskMarket) == address(0) || taskIds.length == 0 || agentIds.length == 0) return;
+        if (address(taskMarket) == address(0) || taskIds.length == 0 || agentIds.length == 0) {
+            return;
+        }
 
         bytes32 taskId = taskIds[taskIdx % taskIds.length];
         bytes32 agentId = agentIds[agentIdx % agentIds.length];
 
         try taskMarket.assignTask(taskId, agentId) {
-            // Assignment succeeded
-        } catch {
+        // Assignment succeeded
+        }
+            catch {
             // Assignment failed - acceptable
         }
     }
 
     function submitTask(uint256 taskIdx, uint256 agentIdx) public {
-        if (address(taskMarket) == address(0) || taskIds.length == 0 || agentIds.length == 0) return;
+        if (address(taskMarket) == address(0) || taskIds.length == 0 || agentIds.length == 0) {
+            return;
+        }
 
         bytes32 taskId = taskIds[taskIdx % taskIds.length];
         agentIdx; // silence unused fuzz input warning
 
         try taskMarket.completeTask(taskId) {
-            // Task completed successfully
-        } catch {
+        // Task completed successfully
+        }
+            catch {
             // Completion failed - acceptable
         }
     }
@@ -180,8 +183,9 @@ contract EchidnaHarness {
         bytes32 taskId = taskIds[taskIdx % taskIds.length];
 
         try taskMarket.verifyTask(taskId, qualityScore) {
-            // Verification succeeded
-        } catch {
+        // Verification succeeded
+        }
+            catch {
             // Verification failed - acceptable
         }
     }
@@ -203,17 +207,13 @@ contract EchidnaHarness {
             IAgentRegistry.AgentInfo memory infoAfter = agentRegistry.getAgent(agentId);
 
             if (infoAfter.stakedAmount > 0) {
-                assert(
-                    invariants.checkInvariant_StakeTierAlignment(agentRegistry, agentId)
-                );
+                assert(invariants.checkInvariant_StakeTierAlignment(agentRegistry, agentId));
             }
 
             // Verify invariant: Reputation is still valid
             assert(
                 invariants.checkInvariant_ReputationRangeValid(
-                    agentRegistry,
-                    reputationOracle,
-                    agentId
+                    agentRegistry, reputationOracle, agentId
                 )
             );
         } catch {
@@ -237,13 +237,9 @@ contract EchidnaHarness {
      */
     function prop_AllAgentReputationsValid() public view returns (bool) {
         for (uint256 i = 0; i < agentIds.length && i < 20; i++) {
-            if (
-                !invariants.checkInvariant_ReputationRangeValid(
-                    agentRegistry,
-                    reputationOracle,
-                    agentIds[i]
-                )
-            ) {
+            if (!invariants.checkInvariant_ReputationRangeValid(
+                    agentRegistry, reputationOracle, agentIds[i]
+                )) {
                 return false;
             }
         }
@@ -315,13 +311,9 @@ contract EchidnaHarness {
      */
     function prop_SlashNotExceedsStake() public view returns (bool) {
         for (uint256 i = 0; i < agentIds.length && i < 20; i++) {
-            if (
-                !invariants.checkInvariant_SlashNotExceedsStake(
-                    slashManager,
-                    agentRegistry,
-                    agentIds[i]
-                )
-            ) {
+            if (!invariants.checkInvariant_SlashNotExceedsStake(
+                    slashManager, agentRegistry, agentIds[i]
+                )) {
                 return false;
             }
         }

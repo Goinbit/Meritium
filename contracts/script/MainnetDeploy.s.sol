@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script, console} from "forge-std/Script.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {AgentDAO} from "../src/AgentDAO.sol";
-import {SubWalletFactory} from "../src/SubWalletFactory.sol";
-import {MTCToken} from "../src/MTCToken.sol";
-import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
+import { Script, console } from "forge-std/Script.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { AgentDAO } from "../src/AgentDAO.sol";
+import { SubWalletFactory } from "../src/SubWalletFactory.sol";
+import { MTCToken } from "../src/MTCToken.sol";
+import { TimelockController } from "@openzeppelin/contracts/governance/TimelockController.sol";
 
 /**
  * @title Mainnet Deployment Script
@@ -115,30 +115,24 @@ contract MainnetDeploy is Script {
 
         // 3. Deploy ReputationOracle (depends on AgentRegistry)
         console.log("Deploying ReputationOracle...");
-        addresses.reputationOracle = address(
-            new ReputationOracle(addresses.agentRegistry)
-        );
+        addresses.reputationOracle = address(new ReputationOracle(addresses.agentRegistry));
         console.log("ReputationOracle deployed at:", addresses.reputationOracle);
 
         // 4. Deploy TaskMarket (depends on AgentRegistry)
         console.log("Deploying TaskMarket...");
-        addresses.taskMarket = address(
-            new TaskMarket(addresses.agentRegistry)
-        );
+        addresses.taskMarket = address(new TaskMarket(addresses.agentRegistry));
         console.log("TaskMarket deployed at:", addresses.taskMarket);
 
         // 5. Deploy SlashManager (depends on AgentRegistry + ReputationOracle)
         console.log("Deploying SlashManager...");
-        addresses.slashManager = address(
-            new SlashManager(addresses.agentRegistry, addresses.reputationOracle)
-        );
+        addresses.slashManager =
+            address(new SlashManager(addresses.agentRegistry, addresses.reputationOracle));
         console.log("SlashManager deployed at:", addresses.slashManager);
 
         // 6. Deploy AgentDAO (depends on AgentRegistry + ReputationOracle)
         console.log("Deploying AgentDAO...");
-        addresses.agentDAO = address(
-            new AgentDAO(addresses.agentRegistry, addresses.reputationOracle)
-        );
+        addresses.agentDAO =
+            address(new AgentDAO(addresses.agentRegistry, addresses.reputationOracle));
         console.log("AgentDAO deployed at:", addresses.agentDAO);
 
         // 7. Deploy SubWalletFactory (no dependencies)
@@ -155,12 +149,8 @@ contract MainnetDeploy is Script {
 
         // ReputationOracle: Allow TaskMarket and SlashManager to call
         console.log("Setting ReputationOracle authorized callers...");
-        ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(
-            addresses.taskMarket
-        );
-        ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(
-            addresses.slashManager
-        );
+        ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(addresses.taskMarket);
+        ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(addresses.slashManager);
 
         // SlashManager: Allow owner (multi-sig) as slasher
         console.log("Setting SlashManager authorized slashers...");
@@ -178,12 +168,8 @@ contract MainnetDeploy is Script {
         proposers[0] = MULTISIG_OWNER;
         address[] memory executors = new address[](1);
         executors[0] = MULTISIG_OWNER;
-        TimelockController timelock = new TimelockController(
-            TIMELOCK_DURATION,
-            proposers,
-            executors,
-            MULTISIG_OWNER
-        );
+        TimelockController timelock =
+            new TimelockController(TIMELOCK_DURATION, proposers, executors, MULTISIG_OWNER);
         addresses.timelock = address(timelock);
         console.log("TimelockController deployed at:", addresses.timelock);
 
@@ -267,17 +253,11 @@ contract MainnetDeploy is Script {
         // Check all addresses are non-zero
         require(addrs.agentRegistry != address(0), "AgentRegistry deployment failed");
         require(addrs.mtcToken != address(0), "MTCToken deployment failed");
-        require(
-            addrs.reputationOracle != address(0),
-            "ReputationOracle deployment failed"
-        );
+        require(addrs.reputationOracle != address(0), "ReputationOracle deployment failed");
         require(addrs.taskMarket != address(0), "TaskMarket deployment failed");
         require(addrs.slashManager != address(0), "SlashManager deployment failed");
         require(addrs.agentDAO != address(0), "AgentDAO deployment failed");
-        require(
-            addrs.subWalletFactory != address(0),
-            "SubWalletFactory deployment failed"
-        );
+        require(addrs.subWalletFactory != address(0), "SubWalletFactory deployment failed");
         require(addrs.timelock != address(0), "Timelock deployment failed");
 
         // Verify critical permissions
@@ -305,17 +285,11 @@ contract MainnetDeploy is Script {
         // Verify all addresses
         require(mtcTokenAddr != address(0), "Invalid MTCToken address");
         require(agentRegistryAddr != address(0), "Invalid AgentRegistry address");
-        require(
-            reputationOracleAddr != address(0),
-            "Invalid ReputationOracle address"
-        );
+        require(reputationOracleAddr != address(0), "Invalid ReputationOracle address");
         require(taskMarketAddr != address(0), "Invalid TaskMarket address");
         require(slashManagerAddr != address(0), "Invalid SlashManager address");
         require(agentDAOAddr != address(0), "Invalid AgentDAO address");
-        require(
-            subWalletFactoryAddr != address(0),
-            "Invalid SubWalletFactory address"
-        );
+        require(subWalletFactoryAddr != address(0), "Invalid SubWalletFactory address");
 
         console.log("All addresses verified");
         console.log("");
@@ -345,11 +319,9 @@ library DeploymentHelper {
     /**
      * @dev Configure contract permissions
      */
-    function configurePermissions(
-        address contract1,
-        address contract2,
-        string memory permission
-    ) internal {
+    function configurePermissions(address contract1, address contract2, string memory permission)
+        internal
+    {
         console.log("Configuring:", permission, "between contracts");
     }
 

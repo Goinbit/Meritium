@@ -2,8 +2,8 @@
 pragma solidity ^0.8.24;
 
 import "forge-std/Script.sol";
-import {SubWallet} from "../src/SubWallet.sol";
-import {SubWalletFactory} from "../src/SubWalletFactory.sol";
+import { SubWallet } from "../src/SubWallet.sol";
+import { SubWalletFactory } from "../src/SubWalletFactory.sol";
 
 /**
  * @title DeploySubWallet
@@ -56,12 +56,10 @@ contract DeploySubWallet is Script {
         // 示例 1: 部署一个示例 SubWallet
         // Example 1: Deploy a sample SubWallet
         address exampleMaster = msg.sender; // 部署者作为 Master / Deployer as Master
-        address exampleOperator = vm.envAddress("OPERATOR_ADDRESS"); // 从环境变量获取 Operator
+        address exampleOperator = vm.envAddress("OPERATOR_ADDRESS"); // 从环境变量获取
+        // Operator
 
-        address sampleSubWallet1 = subWalletFactory.createSubWallet(
-            exampleMaster,
-            exampleOperator
-        );
+        address sampleSubWallet1 = subWalletFactory.createSubWallet(exampleMaster, exampleOperator);
         console.log("Sample SubWallet 1 created at:", sampleSubWallet1);
 
         // 步骤 3: 添加白名单合约（可选）
@@ -74,18 +72,12 @@ contract DeploySubWallet is Script {
         // 添加示例白名单合约 / Add sample whitelisted contracts
         // 注意：在实际部署时，这些地址应该来自已部署的 Meritium 合约
         // Note: In production, these addresses should come from deployed Meritium contracts
-        address agentRegistry = vm.envOr(
-            "AGENT_REGISTRY",
-            address(0x1111111111111111111111111111111111111111)
-        );
-        address taskMarket = vm.envOr(
-            "TASK_MARKET",
-            address(0x2222222222222222222222222222222222222222)
-        );
-        address reputationOracle = vm.envOr(
-            "REPUTATION_ORACLE",
-            address(0x3333333333333333333333333333333333333333)
-        );
+        address agentRegistry =
+            vm.envOr("AGENT_REGISTRY", address(0x1111111111111111111111111111111111111111));
+        address taskMarket =
+            vm.envOr("TASK_MARKET", address(0x2222222222222222222222222222222222222222));
+        address reputationOracle =
+            vm.envOr("REPUTATION_ORACLE", address(0x3333333333333333333333333333333333333333));
 
         if (agentRegistry != address(0)) {
             subWallet1.addWhitelistedContract(agentRegistry);
@@ -123,10 +115,7 @@ contract DeploySubWallet is Script {
      * For testing only: Quick deployment verification
      */
     function verify() public {
-        require(
-            address(subWalletFactory) != address(0),
-            "SubWalletFactory not deployed"
-        );
+        require(address(subWalletFactory) != address(0), "SubWalletFactory not deployed");
         console.log("SubWalletFactory verification passed");
     }
 }
@@ -184,7 +173,8 @@ contract DeploySubWalletLocal is Script {
  * - 初始 Gas 限额设置 / Initial gas limit setup
  *
  * 使用方法 / Usage:
- * forge script script/DeploySubWallet.s.sol:DeploySubWalletWithInitialization --rpc-url <RPC_URL> --broadcast
+ * forge script script/DeploySubWallet.s.sol:DeploySubWalletWithInitialization --rpc-url <RPC_URL>
+ * --broadcast
  */
 contract DeploySubWalletWithInitialization is Script {
     function run() public {
@@ -197,12 +187,10 @@ contract DeploySubWalletWithInitialization is Script {
             address(uint160(uint256(keccak256("deploy-subwallet-agent-registry"))))
         );
         address taskMarket = vm.envOr(
-            "TASK_MARKET",
-            address(uint160(uint256(keccak256("deploy-subwallet-task-market"))))
+            "TASK_MARKET", address(uint160(uint256(keccak256("deploy-subwallet-task-market"))))
         );
         address slashManager = vm.envOr(
-            "SLASH_MANAGER",
-            address(uint160(uint256(keccak256("deploy-subwallet-slash-manager"))))
+            "SLASH_MANAGER", address(uint160(uint256(keccak256("deploy-subwallet-slash-manager"))))
         );
         address reputationOracle = vm.envOr(
             "REPUTATION_ORACLE",
@@ -217,10 +205,7 @@ contract DeploySubWalletWithInitialization is Script {
 
         // 2. 创建 SubWallet / 2. Create SubWallet
         address masterWallet = vm.addr(deployerPrivateKey);
-        address subWalletAddr = factory.createSubWallet(
-            masterWallet,
-            operatorAddress
-        );
+        address subWalletAddr = factory.createSubWallet(masterWallet, operatorAddress);
         console.log("SubWallet created:", subWalletAddr);
 
         SubWallet subWallet = SubWallet(payable(subWalletAddr));

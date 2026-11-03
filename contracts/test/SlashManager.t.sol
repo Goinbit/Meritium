@@ -1,21 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {ISlashManager} from "../src/interfaces/ISlashManager.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
-import {IReputationOracle} from "../src/interfaces/IReputationOracle.sol";
+import { Test } from "forge-std/Test.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { ISlashManager } from "../src/interfaces/ISlashManager.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
+import { IReputationOracle } from "../src/interfaces/IReputationOracle.sol";
 
 /**
  * @title SlashManager Test Suite
- * @dev           SlashManager                       / Complete unit and integration tests for SlashManager
+ * @dev           SlashManager                       / Complete unit and integration tests for
+ * SlashManager
  */
 contract SlashManagerTest is Test {
     // =========================================================================
-    // Test Setup /             
+    // Test Setup /
     // =========================================================================
 
     SlashManager public slashManager;
@@ -58,7 +59,7 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         slashManager = new SlashManager(address(agentRegistry), address(reputationOracle));
 
-        //        SlashManager        ReputationOracle             
+        //        SlashManager        ReputationOracle
         // Authorize SlashManager as caller in ReputationOracle
         vm.prank(owner);
         reputationOracle.addAuthorizedCaller(address(slashManager));
@@ -74,26 +75,23 @@ contract SlashManagerTest is Test {
         //              Agent 1 (Tier 1, 500 MTC) / Register test agent 1
         vm.deal(agentWallet1, TIER1_STAKE + 10 ether);
         vm.prank(agentWallet1);
-        agentRegistry.registerAgent{value: TIER1_STAKE}(agentId1);
+        agentRegistry.registerAgent{ value: TIER1_STAKE }(agentId1);
 
         //              Agent 2 (Tier 2, 2000 MTC) / Register test agent 2
         vm.deal(agentWallet2, TIER2_STAKE + 10 ether);
         vm.prank(agentWallet2);
-        agentRegistry.registerAgent{value: TIER2_STAKE}(agentId2);
+        agentRegistry.registerAgent{ value: TIER2_STAKE }(agentId2);
     }
 
     // =========================================================================
-    // Test Cases /             
+    // Test Cases /
     // =========================================================================
 
     /**
      * @dev        MINOR              (1%) / Test MINOR level slash (1%)
      */
     function testSlashMinor() public {
-        uint256 slashAmount = slashManager.getSlashAmount(
-            agentId1,
-            ISlashManager.SlashLevel.MINOR
-        );
+        uint256 slashAmount = slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MINOR);
 
         // 1% of 500 = 5
         assertEq(slashAmount, 5 ether, "MINOR slash amount should be 1%");
@@ -103,9 +101,7 @@ contract SlashManagerTest is Test {
         slashManager.slash(agentId1, ISlashManager.SlashLevel.MINOR, "Test MINOR slash");
 
         //                    / Verify slash history
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            agentId1
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(agentId1);
         assertEq(history.length, 1, "Should have 1 slash record");
         assertEq(
             uint256(history[0].level),
@@ -116,18 +112,10 @@ contract SlashManagerTest is Test {
         assertTrue(history[0].executed, "Slash should be executed");
 
         //                          / Verify total slashed
-        assertEq(
-            slashManager.getTotalSlashed(agentId1),
-            5 ether,
-            "Total slashed should be 5 ether"
-        );
+        assertEq(slashManager.getTotalSlashed(agentId1), 5 ether, "Total slashed should be 5 ether");
 
         //                 / Verify slash pool
-        assertEq(
-            slashManager.getSlashPoolBalance(),
-            5 ether,
-            "Slash pool should have 5 ether"
-        );
+        assertEq(slashManager.getSlashPoolBalance(), 5 ether, "Slash pool should have 5 ether");
 
         // Agent                    / Agent should not be banned
         assertFalse(slashManager.isBanned(agentId1), "Agent should not be banned");
@@ -137,10 +125,7 @@ contract SlashManagerTest is Test {
      * @dev        MEDIUM              (10%) / Test MEDIUM level slash (10%)
      */
     function testSlashMedium() public {
-        uint256 slashAmount = slashManager.getSlashAmount(
-            agentId2,
-            ISlashManager.SlashLevel.MEDIUM
-        );
+        uint256 slashAmount = slashManager.getSlashAmount(agentId2, ISlashManager.SlashLevel.MEDIUM);
 
         // 10% of 2000 = 200
         assertEq(slashAmount, 200 ether, "MEDIUM slash amount should be 10%");
@@ -148,20 +133,14 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         slashManager.slash(agentId2, ISlashManager.SlashLevel.MEDIUM, "Test MEDIUM slash");
 
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            agentId2
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(agentId2);
         assertEq(history.length, 1, "Should have 1 slash record");
         assertEq(
             uint256(history[0].level),
             uint256(ISlashManager.SlashLevel.MEDIUM),
             "Should be MEDIUM level"
         );
-        assertEq(
-            history[0].slashedAmount,
-            200 ether,
-            "Slashed amount should be 200 ether"
-        );
+        assertEq(history[0].slashedAmount, 200 ether, "Slashed amount should be 200 ether");
 
         assertFalse(slashManager.isBanned(agentId2), "Agent should not be banned");
     }
@@ -170,10 +149,7 @@ contract SlashManagerTest is Test {
      * @dev        MAJOR              (30%) / Test MAJOR level slash (30%)
      */
     function testSlashMajor() public {
-        uint256 slashAmount = slashManager.getSlashAmount(
-            agentId1,
-            ISlashManager.SlashLevel.MAJOR
-        );
+        uint256 slashAmount = slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MAJOR);
 
         // 30% of 500 = 150
         assertEq(slashAmount, 150 ether, "MAJOR slash amount should be 30%");
@@ -181,20 +157,14 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         slashManager.slash(agentId1, ISlashManager.SlashLevel.MAJOR, "Test MAJOR slash");
 
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            agentId1
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(agentId1);
         assertEq(history.length, 1, "Should have 1 slash record");
         assertEq(
             uint256(history[0].level),
             uint256(ISlashManager.SlashLevel.MAJOR),
             "Should be MAJOR level"
         );
-        assertEq(
-            history[0].slashedAmount,
-            150 ether,
-            "Slashed amount should be 150 ether"
-        );
+        assertEq(history[0].slashedAmount, 150 ether, "Slashed amount should be 150 ether");
 
         assertFalse(slashManager.isBanned(agentId1), "Agent should not be banned");
     }
@@ -203,35 +173,23 @@ contract SlashManagerTest is Test {
      * @dev        CRITICAL              (100%) / Test CRITICAL level slash (100%)
      */
     function testSlashCritical() public {
-        uint256 slashAmount = slashManager.getSlashAmount(
-            agentId1,
-            ISlashManager.SlashLevel.CRITICAL
-        );
+        uint256 slashAmount =
+            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.CRITICAL);
 
         // 100% of 500 = 500
         assertEq(slashAmount, 500 ether, "CRITICAL slash amount should be 100%");
 
         vm.prank(owner);
-        slashManager.slash(
-            agentId1,
-            ISlashManager.SlashLevel.CRITICAL,
-            "Test CRITICAL slash"
-        );
+        slashManager.slash(agentId1, ISlashManager.SlashLevel.CRITICAL, "Test CRITICAL slash");
 
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            agentId1
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(agentId1);
         assertEq(history.length, 1, "Should have 1 slash record");
         assertEq(
             uint256(history[0].level),
             uint256(ISlashManager.SlashLevel.CRITICAL),
             "Should be CRITICAL level"
         );
-        assertEq(
-            history[0].slashedAmount,
-            500 ether,
-            "Slashed amount should be 500 ether"
-        );
+        assertEq(history[0].slashedAmount, 500 ether, "Slashed amount should be 500 ether");
 
         //                 / Should be banned
         assertTrue(slashManager.isBanned(agentId1), "Agent should be banned");
@@ -248,11 +206,7 @@ contract SlashManagerTest is Test {
         assertFalse(slashManager.isBanned(agentId1), "Agent should not be banned initially");
 
         vm.prank(owner);
-        slashManager.slash(
-            agentId1,
-            ISlashManager.SlashLevel.CRITICAL,
-            "Ban test"
-        );
+        slashManager.slash(agentId1, ISlashManager.SlashLevel.CRITICAL, "Ban test");
 
         assertTrue(slashManager.isBanned(agentId1), "Agent should be banned after CRITICAL slash");
 
@@ -280,23 +234,18 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         vm.expectRevert("SlashManager: agent not registered");
         slashManager.slash(
-            unregisteredAgentId,
-            ISlashManager.SlashLevel.MINOR,
-            "Unregistered agent"
+            unregisteredAgentId, ISlashManager.SlashLevel.MINOR, "Unregistered agent"
         );
     }
 
     /**
-     * @dev                    Agent                       / Test slashing already banned agent reverts
+     * @dev                    Agent                       / Test slashing already banned agent
+     * reverts
      */
     function testSlashAlreadyBanned() public {
         //           CRITICAL        / First critical slash
         vm.prank(owner);
-        slashManager.slash(
-            agentId1,
-            ISlashManager.SlashLevel.CRITICAL,
-            "First slash"
-        );
+        slashManager.slash(agentId1, ISlashManager.SlashLevel.CRITICAL, "First slash");
 
         assertTrue(slashManager.isBanned(agentId1), "Agent should be banned");
 
@@ -311,34 +260,21 @@ contract SlashManagerTest is Test {
      */
     function testGetSlashAmount() public view {
         // MINOR: 1% of 500 = 5
-        assertEq(
-            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MINOR),
-            5 ether
-        );
+        assertEq(slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MINOR), 5 ether);
 
         // MEDIUM: 10% of 500 = 50
-        assertEq(
-            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MEDIUM),
-            50 ether
-        );
+        assertEq(slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MEDIUM), 50 ether);
 
         // MAJOR: 30% of 500 = 150
-        assertEq(
-            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MAJOR),
-            150 ether
-        );
+        assertEq(slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.MAJOR), 150 ether);
 
         // CRITICAL: 100% of 500 = 500
         assertEq(
-            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.CRITICAL),
-            500 ether
+            slashManager.getSlashAmount(agentId1, ISlashManager.SlashLevel.CRITICAL), 500 ether
         );
 
         // MEDIUM: 10% of 2000 = 200
-        assertEq(
-            slashManager.getSlashAmount(agentId2, ISlashManager.SlashLevel.MEDIUM),
-            200 ether
-        );
+        assertEq(slashManager.getSlashAmount(agentId2, ISlashManager.SlashLevel.MEDIUM), 200 ether);
     }
 
     /**
@@ -346,9 +282,7 @@ contract SlashManagerTest is Test {
      */
     function testGetSlashHistory() public {
         //                       / No records initially
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            agentId1
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(agentId1);
         assertEq(history.length, 0, "Should have no history initially");
 
         //                    / Execute one slash
@@ -362,7 +296,7 @@ contract SlashManagerTest is Test {
         bytes32 agentId3 = keccak256(abi.encodePacked("agent3", uint256(3)));
         vm.deal(address(0x5), TIER2_STAKE + 10 ether);
         vm.prank(address(0x5));
-        agentRegistry.registerAgent{value: TIER2_STAKE}(agentId3);
+        agentRegistry.registerAgent{ value: TIER2_STAKE }(agentId3);
 
         vm.prank(owner);
         slashManager.slash(agentId3, ISlashManager.SlashLevel.MINOR, "Slash 1");
@@ -372,25 +306,15 @@ contract SlashManagerTest is Test {
 
         history = slashManager.getSlashHistory(agentId3);
         assertEq(history.length, 2, "Should have 2 records");
-        assertEq(
-            uint256(history[0].level),
-            uint256(ISlashManager.SlashLevel.MINOR)
-        );
-        assertEq(
-            uint256(history[1].level),
-            uint256(ISlashManager.SlashLevel.MEDIUM)
-        );
+        assertEq(uint256(history[0].level), uint256(ISlashManager.SlashLevel.MINOR));
+        assertEq(uint256(history[1].level), uint256(ISlashManager.SlashLevel.MEDIUM));
     }
 
     /**
      * @dev                       / Test slash pool accumulation
      */
     function testSlashPoolAccumulation() public {
-        assertEq(
-            slashManager.getSlashPoolBalance(),
-            0,
-            "Pool should be empty initially"
-        );
+        assertEq(slashManager.getSlashPoolBalance(), 0, "Pool should be empty initially");
 
         // MINOR on tier-2 agent
         vm.prank(owner);
@@ -432,7 +356,7 @@ contract SlashManagerTest is Test {
     }
 
     /**
-     * @dev                                                          
+     * @dev
      * Test withdrawal should revert when contract balance is lower than accounted slash pool
      */
     function testWithdrawSlashPoolInsufficientContractBalance() public {
@@ -454,7 +378,7 @@ contract SlashManagerTest is Test {
         bytes32 agentId = keccak256(abi.encodePacked("escalation_test"));
         vm.deal(address(0x6), TIER2_STAKE + 10 ether);
         vm.prank(address(0x6));
-        agentRegistry.registerAgent{value: TIER2_STAKE}(agentId);
+        agentRegistry.registerAgent{ value: TIER2_STAKE }(agentId);
 
         //                 / Initial pool balance
         uint256 initialBalance = 0;
@@ -465,9 +389,7 @@ contract SlashManagerTest is Test {
         initialBalance += 20 ether;
         assertEq(slashManager.getSlashCount(agentId), 1, "Should have 1 slash");
         assertEq(
-            slashManager.getSlashPoolBalance(),
-            initialBalance,
-            "Pool should have accumulated MINOR"
+            slashManager.getSlashPoolBalance(), initialBalance, "Pool should have accumulated MINOR"
         );
 
         //     2     MINOR        / 2nd MINOR slash
@@ -476,7 +398,8 @@ contract SlashManagerTest is Test {
         initialBalance += 19_800_000_000_000_000_000;
         assertEq(slashManager.getSlashCount(agentId), 2, "Should have 2 slashes");
 
-        //     3     MINOR        -                          / 3rd MINOR slash - should trigger auto-escalation
+        //     3     MINOR        -                          / 3rd MINOR slash - should trigger
+        // auto-escalation
         vm.prank(owner);
         slashManager.slash(agentId, ISlashManager.SlashLevel.MINOR, "Minor 3");
 
@@ -487,7 +410,11 @@ contract SlashManagerTest is Test {
         assertGe(slashCount, 2, "Should have at least 2 slashes after auto-escalation");
 
         // Pool should increase significantly after 3rd MINOR + auto-escalated MEDIUM.
-        assertGt(slashManager.getSlashPoolBalance(), initialBalance, "Pool should reflect auto-escalation");
+        assertGt(
+            slashManager.getSlashPoolBalance(),
+            initialBalance,
+            "Pool should reflect auto-escalation"
+        );
     }
 
     /**
@@ -512,7 +439,7 @@ contract SlashManagerTest is Test {
     }
 
     /**
-     * @dev                             ->        ->              ->       
+     * @dev                             ->        ->              ->
      * Complete scenario test: Register -> Slash -> Reputation reduction -> Ban
      */
     function testFullSlashScenario() public {
@@ -522,26 +449,18 @@ contract SlashManagerTest is Test {
         // 1.        Agent / Register Agent
         vm.deal(testWallet, TIER1_STAKE + 10 ether);
         vm.prank(testWallet);
-        agentRegistry.registerAgent{value: TIER1_STAKE}(testAgentId);
+        agentRegistry.registerAgent{ value: TIER1_STAKE }(testAgentId);
 
-        IAgentRegistry.AgentInfo memory agentBefore = agentRegistry.getAgent(
-            testAgentId
-        );
+        IAgentRegistry.AgentInfo memory agentBefore = agentRegistry.getAgent(testAgentId);
         assertTrue(agentBefore.isActive, "Agent should be active after registration");
         assertFalse(slashManager.isBanned(testAgentId), "Agent should not be banned");
 
         // 2.        CRITICAL        / Execute CRITICAL slash
         vm.prank(owner);
-        slashManager.slash(
-            testAgentId,
-            ISlashManager.SlashLevel.CRITICAL,
-            "Full scenario test"
-        );
+        slashManager.slash(testAgentId, ISlashManager.SlashLevel.CRITICAL, "Full scenario test");
 
         // 3.                    / Verify slash execution
-        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(
-            testAgentId
-        );
+        ISlashManager.SlashRecord[] memory history = slashManager.getSlashHistory(testAgentId);
         assertEq(history.length, 1, "Should have 1 slash record");
         assertEq(history[0].slashedAmount, 500 ether, "Should confiscate 100%");
         assertTrue(history[0].executed, "Slash should be executed");
@@ -549,24 +468,16 @@ contract SlashManagerTest is Test {
         // 4.        Agent           / Verify Agent is banned
         assertTrue(slashManager.isBanned(testAgentId), "Agent should be banned");
 
-        IAgentRegistry.AgentInfo memory agentAfter = agentRegistry.getAgent(
-            testAgentId
-        );
+        IAgentRegistry.AgentInfo memory agentAfter = agentRegistry.getAgent(testAgentId);
         assertFalse(agentAfter.isActive, "Agent should be deactivated");
 
         // 5.                          / Verify total slashed
         assertEq(
-            slashManager.getTotalSlashed(testAgentId),
-            500 ether,
-            "Total slashed should be 500"
+            slashManager.getTotalSlashed(testAgentId), 500 ether, "Total slashed should be 500"
         );
 
         // 6.                 / Verify slash pool
-        assertEq(
-            slashManager.getSlashPoolBalance(),
-            500 ether,
-            "Slash pool should have 500"
-        );
+        assertEq(slashManager.getSlashPoolBalance(), 500 ether, "Slash pool should have 500");
 
         // 7.                       / Verify reputation reduction
         uint256 reputation = reputationOracle.getReputation(testAgentId);
@@ -653,7 +564,8 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         slashManager.pause();
 
-        //                                                     / Try to slash while paused, should fail
+        //                                                     / Try to slash while paused, should
+        // fail
         vm.prank(owner);
         vm.expectRevert();
         slashManager.slash(agentId1, ISlashManager.SlashLevel.MINOR, "While paused");
@@ -673,12 +585,12 @@ contract SlashManagerTest is Test {
      * @dev                    Agent                 / Test slashing agent with zero stake reverts
      */
     function testSlashZeroStakeAgent() public {
-        //                                                                   
-        //                                                 
+        //
+        //
         // This test is not very practical as staking is required for registration
         // But we can test the concept
 
-        //                                              
+        //
         // For this implementation, we skip this test as it's not practical
         // All registered agents must have non-zero stake
     }

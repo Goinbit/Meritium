@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
+import { Test } from "forge-std/Test.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
 
 /**
  * @title ReputationOracle.t.sol
@@ -22,7 +22,7 @@ import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
  */
 contract ReputationOracleTest is Test {
     // =========================================================================
-    // Setup /             
+    // Setup /
     // =========================================================================
 
     ReputationOracle public reputationOracle;
@@ -48,7 +48,7 @@ contract ReputationOracleTest is Test {
     bytes32 public task2Id = bytes32(uint256(102));
 
     /**
-     * @dev                                     
+     * @dev
      * Deploy contracts and initialize test environment
      */
     function setUp() public {
@@ -84,30 +84,30 @@ contract ReputationOracleTest is Test {
         //        Agent 1 (Tier 1, 500 MTC) / Register Agent 1
         vm.deal(agent1Owner, 500 ether);
         vm.prank(agent1Owner);
-        agentRegistry.registerAgent{value: 500 ether}(agent1Id);
+        agentRegistry.registerAgent{ value: 500 ether }(agent1Id);
 
         //        Agent 2 (Tier 2, 2000 MTC) / Register Agent 2
         vm.deal(agent2Owner, 2000 ether);
         vm.prank(agent2Owner);
-        agentRegistry.registerAgent{value: 2000 ether}(agent2Id);
+        agentRegistry.registerAgent{ value: 2000 ether }(agent2Id);
 
         //        Agent 3 (Tier 3, 5000 MTC) / Register Agent 3
         vm.deal(agent3Owner, 5000 ether);
         vm.prank(agent3Owner);
-        agentRegistry.registerAgent{value: 5000 ether}(agent3Id);
+        agentRegistry.registerAgent{ value: 5000 ether }(agent3Id);
 
         //        Agent 4 (Tier 4, 15000 MTC) / Register Agent 4
-        vm.deal(agent4Owner, 15000 ether);
+        vm.deal(agent4Owner, 15_000 ether);
         vm.prank(agent4Owner);
-        agentRegistry.registerAgent{value: 15000 ether}(agent4Id);
+        agentRegistry.registerAgent{ value: 15_000 ether }(agent4Id);
     }
 
     // =========================================================================
-    // Test: Default Reputation /       :                
+    // Test: Default Reputation /       :
     // =========================================================================
 
     /**
-     * @dev                               
+     * @dev
      * Test: Default reputation score is 500 for new agents
      *
      *       :                       Agent                       500
@@ -122,11 +122,11 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: Reputation Update /       :                
+    // Test: Reputation Update /       :
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Test: Normal reputation update
      */
     function testUpdateReputation() public {
@@ -172,7 +172,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                                     
+     * @dev
      * Test: Unauthorized caller cannot update reputation
      */
     function testUpdateReputationUnauthorized() public {
@@ -183,11 +183,11 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: PoAW Score Calculation /       : PoAW             
+    // Test: PoAW Score Calculation /       : PoAW
     // =========================================================================
 
     /**
-     * @dev        Tier 1 Agent     PoAW       
+     * @dev        Tier 1 Agent     PoAW
      * Test: PoAW calculation for Tier 1 Agent
      *
      *             :
@@ -202,14 +202,8 @@ contract ReputationOracleTest is Test {
 
         //        PoAW        / Calculate PoAW score
         // baseReward=1000, quality=80, completionTime=100, expectedTime=100
-        uint256 reward = reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            1000 ether,
-            80,
-            100,
-            100
-        );
+        uint256 reward =
+            reputationOracle.calculatePoAWScore(agent1Id, task1Id, 1000 ether, 80, 100, 100);
 
         //             : 1000    0.8    1.2    1.0    1.0 = 960
         assertEq(reward, 960 ether, "Tier 1 reward calculation incorrect");
@@ -230,24 +224,18 @@ contract ReputationOracleTest is Test {
         reputationOracle.updateReputation(agent4Id, 500);
 
         //        PoAW        / Calculate PoAW score
-        uint256 reward = reputationOracle.calculatePoAWScore(
-            agent4Id,
-            task1Id,
-            1000 ether,
-            80,
-            100,
-            100
-        );
+        uint256 reward =
+            reputationOracle.calculatePoAWScore(agent4Id, task1Id, 1000 ether, 80, 100, 100);
 
         //             : 1000    0.8    1.2    1.0    3.5 = 3360
         assertEq(reward, 3360 ether, "Tier 4 reward calculation incorrect");
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test: Speed coefficient for early completion (1.2x)
      *
-     *              (completionTime < expectedTime)              1.2                
+     *              (completionTime < expectedTime)              1.2
      * Expected speed coefficient: 1.2
      *
      *             :
@@ -260,14 +248,15 @@ contract ReputationOracleTest is Test {
         vm.prank(owner);
         reputationOracle.updateReputation(agent1Id, 500);
 
-        //        PoAW        (            : 50     vs 100          ) / Calculate with early completion
+        //        PoAW        (            : 50     vs 100          ) / Calculate with early
+        // completion
         uint256 reward = reputationOracle.calculatePoAWScore(
             agent1Id,
             task1Id,
             1000 ether,
             100, //              / Perfect quality
-            50,  //                   : 50     / Completion time: 50 seconds
-            100  //             : 100     / Expected time: 100 seconds
+            50, //                   : 50     / Completion time: 50 seconds
+            100 //             : 100     / Expected time: 100 seconds
         );
 
         //             : 1000    1.0    1.2    1.0    1.0 = 1200
@@ -275,10 +264,10 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test: Speed coefficient for late completion (0.5x)
      *
-     *              (completionTime > expectedTime * 2.0)              0.5                
+     *              (completionTime > expectedTime * 2.0)              0.5
      * Expected speed coefficient: 0.5
      *
      *             :
@@ -291,14 +280,15 @@ contract ReputationOracleTest is Test {
         vm.prank(owner);
         reputationOracle.updateReputation(agent1Id, 500);
 
-        //        PoAW        (            : 250     vs 100          ) / Calculate with late completion
+        //        PoAW        (            : 250     vs 100          ) / Calculate with late
+        // completion
         uint256 reward = reputationOracle.calculatePoAWScore(
             agent1Id,
             task1Id,
             1000 ether,
-            80,   //           / Quality score
-            250,  //                   : 250     / Completion time: 250 seconds
-            100   //             : 100     / Expected time: 100 seconds
+            80, //           / Quality score
+            250, //                   : 250     / Completion time: 250 seconds
+            100 //             : 100     / Expected time: 100 seconds
         );
 
         //             : 1000    0.8    0.5    1.0    1.0 = 400
@@ -306,7 +296,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                                     
+     * @dev
      * Test: Zero quality score results in zero reward
      *
      *              0                                                     0
@@ -321,7 +311,7 @@ contract ReputationOracleTest is Test {
             agent1Id,
             task1Id,
             1000 ether,
-            0,   //              / Zero quality score
+            0, //              / Zero quality score
             100,
             100
         );
@@ -331,10 +321,10 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                               
+     * @dev
      * Test: Impact of different reputation scores
      *
-     *                                                    
+     *
      * Agent 1: 500     (      ) ->        1.0
      * Agent 3: 750     ->        1.5
      */
@@ -347,23 +337,11 @@ contract ReputationOracleTest is Test {
         reputationOracle.updateReputation(agent3Id, 750);
 
         //              Agent           / Calculate rewards for both agents
-        uint256 reward1 = reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            1000 ether,
-            100,
-            100,
-            100
-        );
+        uint256 reward1 =
+            reputationOracle.calculatePoAWScore(agent1Id, task1Id, 1000 ether, 100, 100, 100);
 
-        uint256 reward3 = reputationOracle.calculatePoAWScore(
-            agent3Id,
-            task2Id,
-            1000 ether,
-            100,
-            100,
-            100
-        );
+        uint256 reward3 =
+            reputationOracle.calculatePoAWScore(agent3Id, task2Id, 1000 ether, 100, 100, 100);
 
         // reward1 = 1000    1.0    1.2    0.5    2.0 = 1200
         // reward3 = 1000    1.0    1.2    0.75   2.2 = 1980
@@ -372,11 +350,11 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: Task Completion Rate /       :                
+    // Test: Task Completion Rate /       :
     // =========================================================================
 
     /**
-     * @dev                      
+     * @dev
      * Test: Initial task completion rate (no tasks yet)
      */
     function testTaskCompletionRateInitial() public view {
@@ -386,10 +364,10 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test: Task completion rate calculation after tasks
      *
-     *                                                    
+     *
      * completionRate = (completedTasks / totalTasks)    100
      */
     function testTaskCompletionRateCalculation() public {
@@ -411,14 +389,14 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: Average Quality Score /       :                
+    // Test: Average Quality Score /       :
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Test: Average quality score calculation
      *
-     *                                                       
+     *
      */
     function testAverageQualityScore() public {
         //                                0 / Average should be 0 if no tasks
@@ -439,11 +417,11 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: Batch Update /       :             
+    // Test: Batch Update /       :
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Test: Batch update reputation scores
      */
     function testBatchUpdateReputation() public {
@@ -481,8 +459,8 @@ contract ReputationOracleTest is Test {
         agentIds[1] = agent2Id;
 
         uint256[] memory newReputations = new uint256[](2);
-        newReputations[0] = 500;   //        / Normal
-        newReputations[1] = 2000;  //                 / Exceeds max
+        newReputations[0] = 500; //        / Normal
+        newReputations[1] = 2000; //                 / Exceeds max
 
         //                    / Execute batch update
         vm.prank(owner);
@@ -498,42 +476,36 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: Precision and Overflow Protection /       :                      
+    // Test: Precision and Overflow Protection /       :
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test: Large number precision
      *
-     *                 baseReward                            
+     *                 baseReward
      */
     function testPrecisionLargeNumbers() public {
         //                             / Use large base reward
-        uint256 largeReward = 1000000 ether; // 100     MTC / 1 million MTC
+        uint256 largeReward = 1_000_000 ether; // 100     MTC / 1 million MTC
 
         //                 / Set reputation
         vm.prank(owner);
         reputationOracle.updateReputation(agent1Id, 500);
 
         //        PoAW / Calculate PoAW
-        uint256 result = reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            largeReward,
-            80,
-            100,
-            100
-        );
+        uint256 result =
+            reputationOracle.calculatePoAWScore(agent1Id, task1Id, largeReward, 80, 100, 100);
 
         //             : 1000000    0.8    1.2    1.0    1.0 = 960000
-        assertEq(result, 960000 ether, "Large number calculation incorrect");
+        assertEq(result, 960_000 ether, "Large number calculation incorrect");
     }
 
     /**
-     * @dev                
+     * @dev
      * Test: Overflow protection
      *
-     *              uint256                                     
+     *              uint256
      */
     function testNoOverflow() public {
         //                          / Use a large but safe value
@@ -544,25 +516,19 @@ contract ReputationOracleTest is Test {
         reputationOracle.updateReputation(agent1Id, 500);
 
         //                    revert / Calculation should not revert
-        uint256 result = reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            largeReward,
-            50,
-            100,
-            100
-        );
+        uint256 result =
+            reputationOracle.calculatePoAWScore(agent1Id, task1Id, largeReward, 50, 100, 100);
 
         //                    0 / Verify result is not zero
         assertGt(result, 0, "Result should be positive");
     }
 
     // =========================================================================
-    // Test: Authorization /       :             
+    // Test: Authorization /       :
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Test: Add authorized caller
      */
     function testAddAuthorizedCaller_NewCallerFlow() public {
@@ -580,11 +546,15 @@ contract ReputationOracleTest is Test {
         vm.prank(unauthorized);
         reputationOracle.updateReputation(agent1Id, 600);
 
-        assertEq(reputationOracle.getReputation(agent1Id), 600, "Authorized caller should be able to update");
+        assertEq(
+            reputationOracle.getReputation(agent1Id),
+            600,
+            "Authorized caller should be able to update"
+        );
     }
 
     /**
-     * @dev                            
+     * @dev
      * Test: Remove authorized caller
      */
     function testRemoveAuthorizedCaller_NewCallerFlow() public {
@@ -608,18 +578,18 @@ contract ReputationOracleTest is Test {
     }
 
     // =========================================================================
-    // Test: End-to-End Scenario /       :             
+    // Test: End-to-End Scenario /       :
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test: Full scenario - Agent lifecycle
      *
      *       :
      * 1. Agent        (Tier 3)
      * 2.                             500
-     * 3.                                           
-     * 4.                 PoAW             
+     * 3.
+     * 4.                 PoAW
      */
     function testFullScenario() public {
         //        1:                    / Step 1: Verify initial state
@@ -632,12 +602,12 @@ contract ReputationOracleTest is Test {
             agent3Id,
             bytes32(uint256(201)),
             1000 ether,
-            90,  //        90 / Quality 90
+            90, //        90 / Quality 90
             100, //              / On time
             100
         );
 
-        //                   
+        //
         // reward = 1000    (90/100)    1.0    (500/500)    2.2 = 1980
         assertEq(reward1, 2376 ether, "First task reward incorrect");
 
@@ -645,13 +615,14 @@ contract ReputationOracleTest is Test {
         vm.prank(owner);
         reputationOracle.updateReputation(agent3Id, 750);
 
-        //        4:                                            / Step 4: Execute second task with better reputation
+        //        4:                                            / Step 4: Execute second task with
+        // better reputation
         vm.prank(taskMarket);
         uint256 reward2 = reputationOracle.calculatePoAWScore(
             agent3Id,
             bytes32(uint256(202)),
             1000 ether,
-            90,   //              / Same quality
+            90, //              / Same quality
             100,
             100
         );
@@ -672,7 +643,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test: Pause and unpause contract
      */
     function testPauseUnpause() public {
@@ -701,7 +672,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test: Reputation decay mechanism
      */
     function testReputationDecay() public {
@@ -724,7 +695,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                             - 5   Agent            
+     * @dev                             - 5   Agent
      * Test: Batch update reputation for 5 agents
      */
     function testBatchUpdateReputation5Agents() public {
@@ -774,7 +745,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                    -                         
+     * @dev                    -
      * Test: Reputation decay reduces score
      */
     function testReputationDecayReducesScore() public {
@@ -817,7 +788,7 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                            
+     * @dev
      * Test: Add authorized caller
      */
     function testAddAuthorizedCaller() public {
@@ -837,11 +808,13 @@ contract ReputationOracleTest is Test {
         vm.prank(newCaller);
         reputationOracle.updateReputation(agent1Id, 700);
 
-        assertEq(reputationOracle.getReputation(agent1Id), 700, "New caller should update reputation");
+        assertEq(
+            reputationOracle.getReputation(agent1Id), 700, "New caller should update reputation"
+        );
     }
 
     /**
-     * @dev                            
+     * @dev
      * Test: Remove authorized caller
      */
     function testRemoveAuthorizedCaller() public {
@@ -887,11 +860,11 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev              Agent             
+     * @dev              Agent
      * Test: Invalid agent error handling
      */
     function testInvalidAgentHandling() public {
-        bytes32 invalidAgentId = bytes32(uint256(99999));
+        bytes32 invalidAgentId = bytes32(uint256(99_999));
 
         //                          Agent        revert / Should revert
         vm.prank(owner);
@@ -904,32 +877,18 @@ contract ReputationOracleTest is Test {
     }
 
     /**
-     * @dev                                           
+     * @dev
      * Test: Same task cannot be scored more than once
      */
     function testCalculatePoAWScoreDuplicateTaskRevert() public {
         vm.prank(owner);
         reputationOracle.updateReputation(agent1Id, 600);
 
-        reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            1000 ether,
-            90,
-            100,
-            100
-        );
+        reputationOracle.calculatePoAWScore(agent1Id, task1Id, 1000 ether, 90, 100, 100);
 
         assertTrue(reputationOracle.isTaskProcessed(task1Id), "Task should be marked processed");
 
         vm.expectRevert("ReputationOracle: task already processed");
-        reputationOracle.calculatePoAWScore(
-            agent1Id,
-            task1Id,
-            1000 ether,
-            90,
-            100,
-            100
-        );
+        reputationOracle.calculatePoAWScore(agent1Id, task1Id, 1000 ether, 90, 100, 100);
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
 
 /**
  * @title UpgradeGuard
@@ -97,18 +97,12 @@ contract UpgradeGuard is Ownable {
 
     /// Upgrade request created event
     event UpgradeRequested(
-        address indexed proxy,
-        address indexed proposedImpl,
-        uint256 timestamp,
-        string reason
+        address indexed proxy, address indexed proposedImpl, uint256 timestamp, string reason
     );
 
     /// Upgrade approved by multi-sig
     event UpgradeApproved(
-        address indexed proxy,
-        address indexed newImpl,
-        address indexed approver,
-        uint256 timestamp
+        address indexed proxy, address indexed newImpl, address indexed approver, uint256 timestamp
     );
 
     /// Upgrade rejected
@@ -124,9 +118,7 @@ contract UpgradeGuard is Ownable {
 
     /// Upgrade cooldown violation attempted
     event CooldownViolationAttempted(
-        address indexed proxy,
-        uint256 earliestAllowed,
-        uint256 attemptedTime
+        address indexed proxy, uint256 earliestAllowed, uint256 attemptedTime
     );
 
     /// Storage layout verified
@@ -157,10 +149,7 @@ contract UpgradeGuard is Ownable {
      * @dev Verify caller is authorized upgrader for the proxy
      */
     modifier onlyAuthorizedUpgrader(address proxy) {
-        require(
-            authorizedUpgraders[proxy][msg.sender],
-            "Not authorized to upgrade this proxy"
-        );
+        require(authorizedUpgraders[proxy][msg.sender], "Not authorized to upgrade this proxy");
         _;
     }
 
@@ -176,7 +165,7 @@ contract UpgradeGuard is Ownable {
     // Admin Functions
     // =========================================================================
 
-    constructor() Ownable(msg.sender) {}
+    constructor() Ownable(msg.sender) { }
 
     /**
      * @dev Enable upgrade guard for a proxy
@@ -224,15 +213,13 @@ contract UpgradeGuard is Ownable {
      * @param newImplementation The new implementation address
      * @param reason Reason for the upgrade
      */
-    function requestUpgrade(
-        address proxy,
-        address newImplementation,
-        string memory reason
-    ) external onlyOwner {
+    function requestUpgrade(address proxy, address newImplementation, string memory reason)
+        external
+        onlyOwner
+    {
         require(newImplementation != address(0), "Invalid implementation address");
         require(
-            newImplementation != currentImplementation[proxy],
-            "New implementation same as current"
+            newImplementation != currentImplementation[proxy], "New implementation same as current"
         );
 
         emit UpgradeRequested(proxy, newImplementation, block.timestamp, reason);
@@ -270,10 +257,10 @@ contract UpgradeGuard is Ownable {
      * @param implementation The implementation contract address
      * @param layout Array of storage layout definitions
      */
-    function registerStorageLayout(
-        address implementation,
-        StorageLayout[] calldata layout
-    ) external onlyOwner {
+    function registerStorageLayout(address implementation, StorageLayout[] calldata layout)
+        external
+        onlyOwner
+    {
         require(implementation != address(0), "Invalid implementation address");
 
         delete storageLayers[implementation];
@@ -306,9 +293,9 @@ contract UpgradeGuard is Ownable {
 
         for (uint256 i = 0; i < oldLayout.length; i++) {
             if (
-                oldLayout[i].slot != newLayout[i].slot ||
-                keccak256(abi.encodePacked(oldLayout[i].varType)) !=
-                keccak256(abi.encodePacked(newLayout[i].varType))
+                oldLayout[i].slot != newLayout[i].slot
+                    || keccak256(abi.encodePacked(oldLayout[i].varType))
+                        != keccak256(abi.encodePacked(newLayout[i].varType))
             ) {
                 return false; // Storage layout changed incompatibly
             }
@@ -327,15 +314,14 @@ contract UpgradeGuard is Ownable {
      * @param newImplementation The new implementation address
      * @param reason Reason for the upgrade
      */
-    function executeUpgrade(
-        address proxy,
-        address newImplementation,
-        string memory reason
-    ) external onlyAuthorizedUpgrader(proxy) cooldownExpired(proxy) {
+    function executeUpgrade(address proxy, address newImplementation, string memory reason)
+        external
+        onlyAuthorizedUpgrader(proxy)
+        cooldownExpired(proxy)
+    {
         require(newImplementation != address(0), "Invalid implementation address");
         require(
-            newImplementation != currentImplementation[proxy],
-            "New implementation same as current"
+            newImplementation != currentImplementation[proxy], "New implementation same as current"
         );
 
         // Store previous implementation
@@ -344,8 +330,7 @@ contract UpgradeGuard is Ownable {
         // Verify storage layout if both implementations have been registered
         if (storageLayers[previousImpl].length > 0 && storageLayers[newImplementation].length > 0) {
             require(
-                verifyStorageLayout(previousImpl, newImplementation),
-                "Storage layout incompatible"
+                verifyStorageLayout(previousImpl, newImplementation), "Storage layout incompatible"
             );
         }
 
@@ -369,13 +354,7 @@ contract UpgradeGuard is Ownable {
 
         upgradeHistory[proxy].push(record);
 
-        emit UpgradeExecuted(
-            proxy,
-            previousImpl,
-            newImplementation,
-            block.timestamp,
-            reason
-        );
+        emit UpgradeExecuted(proxy, previousImpl, newImplementation, block.timestamp, reason);
     }
 
     // =========================================================================
@@ -389,18 +368,19 @@ contract UpgradeGuard is Ownable {
      */
     function rollback(address proxy, uint256 targetVersion) external onlyOwner {
         // Verify storage layout compatibility BEFORE making any state changes
-        if (storageLayers[currentImplementation[proxy]].length > 0 &&
-            storageLayers[implementationHistory[proxy][targetVersion]].length > 0) {
+        if (
+            storageLayers[currentImplementation[proxy]].length > 0
+                && storageLayers[implementationHistory[proxy][targetVersion]].length > 0
+        ) {
             require(
-                verifyStorageLayout(currentImplementation[proxy], implementationHistory[proxy][targetVersion]),
+                verifyStorageLayout(
+                    currentImplementation[proxy], implementationHistory[proxy][targetVersion]
+                ),
                 "Storage layout incompatible for rollback"
             );
         }
 
-        require(
-            targetVersion < implementationHistory[proxy].length,
-            "Invalid target version"
-        );
+        require(targetVersion < implementationHistory[proxy].length, "Invalid target version");
 
         // Save current implementation BEFORE updating state
         address previousImpl = currentImplementation[proxy];
@@ -424,9 +404,7 @@ contract UpgradeGuard is Ownable {
 
         // Save current implementation BEFORE updating state
         address currentImpl = currentImplementation[proxy];
-        address previousImpl = implementationHistory[proxy][
-            implementationHistory[proxy].length - 1
-        ];
+        address previousImpl = implementationHistory[proxy][implementationHistory[proxy].length - 1];
 
         // Verify storage layout compatibility BEFORE making state changes
         if (storageLayers[currentImpl].length > 0 && storageLayers[previousImpl].length > 0) {
@@ -453,11 +431,7 @@ contract UpgradeGuard is Ownable {
      * @param proxy The proxy contract address
      * @return Array of upgrade records
      */
-    function getUpgradeHistory(address proxy)
-        external
-        view
-        returns (UpgradeRecord[] memory)
-    {
+    function getUpgradeHistory(address proxy) external view returns (UpgradeRecord[] memory) {
         return upgradeHistory[proxy];
     }
 
@@ -466,11 +440,7 @@ contract UpgradeGuard is Ownable {
      * @param proxy The proxy contract address
      * @return Array of implementation addresses
      */
-    function getImplementationHistory(address proxy)
-        external
-        view
-        returns (address[] memory)
-    {
+    function getImplementationHistory(address proxy) external view returns (address[] memory) {
         return implementationHistory[proxy];
     }
 

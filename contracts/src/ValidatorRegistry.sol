@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {IValidatorRegistry} from "./IValidatorRegistry.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { IValidatorRegistry } from "./IValidatorRegistry.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title ValidatorRegistry
@@ -30,7 +30,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     // Constants
     // =========================================================================
 
-    uint256 public constant override MIN_STAKE = 5_000 ether;
+    uint256 public constant override MIN_STAKE = 5000 ether;
     uint256 public constant override FOUNDER_STAKE = 15_000 ether;
     uint256 public constant override EXIT_NOTICE_EPOCHS = 2;
     uint256 public constant override MAX_VALIDATORS = 100;
@@ -146,18 +146,18 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
 
         // 转 stake 给 operator(可能是 0,如果全被 slash 了)
         if (amount > 0) {
-            (bool ok, ) = msg.sender.call{value: amount}("");
+            (bool ok,) = msg.sender.call{ value: amount }("");
             require(ok, "VR: transfer failed");
         }
         emit ValidatorExited(msg.sender, amount);
     }
 
     /// @inheritdoc IValidatorRegistry
-    function slash(
-        address operator,
-        uint128 amount,
-        string calldata reason
-    ) external override onlySlashManager {
+    function slash(address operator, uint128 amount, string calldata reason)
+        external
+        override
+        onlySlashManager
+    {
         Validator storage v = _validators[operator];
         require(v.secpPubkey != bytes32(0), "VR: not registered");
         require(amount > 0, "VR: zero slash");
@@ -174,7 +174,8 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
         }
 
         // 销毁 slashed amount(转 0xdead 而非 0x0,避免某些链 0x0 特殊处理)
-        (bool ok, ) = address(0x000000000000000000000000000000000000dEaD).call{value: actualSlash}("");
+        (bool ok,) =
+            address(0x000000000000000000000000000000000000dEaD).call{ value: actualSlash }("");
         require(ok, "VR: burn failed");
         emit ValidatorSlashed(operator, actualSlash, reason);
     }
@@ -184,12 +185,17 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     // =========================================================================
 
     /// @inheritdoc IValidatorRegistry
-    function snapshot() external view override returns (
-        bytes32[] memory secpPubkeys,
-        bytes[] memory blsPubkeys,
-        uint128[] memory stakes,
-        string[] memory ipPorts
-    ) {
+    function snapshot()
+        external
+        view
+        override
+        returns (
+            bytes32[] memory secpPubkeys,
+            bytes[] memory blsPubkeys,
+            uint128[] memory stakes,
+            string[] memory ipPorts
+        )
+    {
         uint256 cur = currentEpoch();
 
         // 第一遍:数活跃 validator
@@ -271,8 +277,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
 
     /// @dev validator 在指定 epoch 是否活跃(已注册生效 + 未退出)
     function _isActiveAt(Validator storage v, uint256 epoch) private view returns (bool) {
-        return v.secpPubkey != bytes32(0)
-            && v.registeredAtEpoch <= epoch
+        return v.secpPubkey != bytes32(0) && v.registeredAtEpoch <= epoch
             && (v.exitsAtEpoch == 0 || v.exitsAtEpoch > epoch);
     }
 

@@ -42,17 +42,11 @@ contract MeritiumProxy {
      *
      * @param _implementation 初始实现合约地址 / Initial implementation contract address
      * @param _admin 管理员地址 / Admin address
-     * @param _data 初始化数据，用于调用实现合约的初始化函数 / Initialization data
+     * @param _data 初始化数据，用于调用实现合约的初始化函数 / Initialization
+     * data
      */
-    constructor(
-        address _implementation,
-        address _admin,
-        bytes memory _data
-    ) payable {
-        require(
-            _implementation != address(0),
-            "MeritiumProxy: invalid implementation"
-        );
+    constructor(address _implementation, address _admin, bytes memory _data) payable {
+        require(_implementation != address(0), "MeritiumProxy: invalid implementation");
         require(_admin != address(0), "MeritiumProxy: invalid admin");
 
         // 存储实现地址 / Store implementation address
@@ -61,7 +55,8 @@ contract MeritiumProxy {
         // 存储管理员地址 / Store admin address
         StorageSlot.getAddressSlot(ADMIN_SLOT).value = _admin;
 
-        // 如果有初始化数据，调用实现合约 / If there's initialization data, call implementation
+        // 如果有初始化数据，调用实现合约 / If there's initialization data, call
+        // implementation
         //
         // BUGFIX (2026-11-04): 旧实现复用 `_delegate(_implementation)`，而
         // `_delegate` 用 `calldatasize()` 复制 calldata —— 运行期 fallback 场景
@@ -105,7 +100,8 @@ contract MeritiumProxy {
     function _fallback() internal {
         // 检查是否是管理员调用管理函数 / Check if admin is calling admin functions
         if (msg.sender == StorageSlot.getAddressSlot(ADMIN_SLOT).value) {
-            // 管理员可以调用升级和管理员变更函数 / Admin can call upgrade and admin change functions
+            // 管理员可以调用升级和管理员变更函数 / Admin can call upgrade and
+            // admin change functions
             if (msg.sig == this.upgradeTo.selector) {
                 _delegate(address(this));
                 return;
@@ -157,13 +153,9 @@ contract MeritiumProxy {
      */
     function upgradeTo(address _newImplementation) external {
         require(
-            msg.sender == StorageSlot.getAddressSlot(ADMIN_SLOT).value,
-            "MeritiumProxy: only admin"
+            msg.sender == StorageSlot.getAddressSlot(ADMIN_SLOT).value, "MeritiumProxy: only admin"
         );
-        require(
-            _newImplementation != address(0),
-            "MeritiumProxy: invalid implementation"
-        );
+        require(_newImplementation != address(0), "MeritiumProxy: invalid implementation");
 
         address oldImpl = StorageSlot.getAddressSlot(IMPLEMENTATION_SLOT).value;
         require(oldImpl != _newImplementation, "MeritiumProxy: same implementation");
@@ -186,8 +178,7 @@ contract MeritiumProxy {
      */
     function changeAdmin(address _newAdmin) external {
         require(
-            msg.sender == StorageSlot.getAddressSlot(ADMIN_SLOT).value,
-            "MeritiumProxy: only admin"
+            msg.sender == StorageSlot.getAddressSlot(ADMIN_SLOT).value, "MeritiumProxy: only admin"
         );
         require(_newAdmin != address(0), "MeritiumProxy: invalid admin");
 
@@ -249,11 +240,7 @@ library StorageSlot {
      * @param slot 槽位 / Slot
      * @return r 地址存储 / Address storage
      */
-    function getAddressSlot(bytes32 slot)
-        internal
-        pure
-        returns (AddressSlot storage r)
-    {
+    function getAddressSlot(bytes32 slot) internal pure returns (AddressSlot storage r) {
         assembly {
             r.slot := slot
         }

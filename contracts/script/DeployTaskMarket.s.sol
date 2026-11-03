@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script} from "forge-std/Script.sol";
-import {console2} from "forge-std/console2.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
+import { Script } from "forge-std/Script.sol";
+import { console2 } from "forge-std/console2.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
 
 /**
  * @title DeployTaskMarket
@@ -20,7 +20,8 @@ import {TaskMarket} from "../src/TaskMarket.sol";
  * - Save deployment addresses
  *
  * 使用方式 / Usage:
- * forge script script/DeployTaskMarket.s.sol --rpc-url <RPC_URL> --private-key <PRIVATE_KEY> --broadcast
+ * forge script script/DeployTaskMarket.s.sol --rpc-url <RPC_URL> --private-key <PRIVATE_KEY>
+ * --broadcast
  */
 contract DeployTaskMarket is Script {
     // ==================== 部署变量 / Deployment Variables ====================
@@ -87,7 +88,8 @@ contract DeployTaskMarket is Script {
 
         vm.stopBroadcast();
 
-        // ==================== 保存部署信息 / Save Deployment Information ====================
+        // ==================== 保存部署信息 / Save Deployment Information
+        // ====================
 
         _saveDeploymentInfo(agentRegistryAddr, verifierAddr);
 
@@ -150,26 +152,19 @@ contract DeployTaskMarket is Script {
     {
         return string(
             abi.encodePacked(
-                "{\n"
-                '  "taskMarket": "',
+                "{\n" '  "taskMarket": "',
                 _addressToString(address(taskMarket)),
-                '",\n'
-                '  "agentRegistry": "',
+                '",\n' '  "agentRegistry": "',
                 _addressToString(agentRegistryAddr),
-                '",\n'
-                '  "verifier": "',
+                '",\n' '  "verifier": "',
                 _addressToString(verifierAddr),
-                '",\n'
-                '  "deployedAt": ',
+                '",\n' '  "deployedAt": ',
                 _uint256ToString(block.timestamp),
-                ',\n'
-                '  "chainId": ',
+                ",\n" '  "chainId": ',
                 _uint256ToString(block.chainid),
-                ',\n'
-                '  "blockNumber": ',
+                ",\n" '  "blockNumber": ',
                 _uint256ToString(block.number),
-                '\n'
-                "}\n"
+                "\n" "}\n"
             )
         );
     }
@@ -183,8 +178,8 @@ contract DeployTaskMarket is Script {
         bytes memory data = abi.encodePacked(addr);
         bytes memory result = new bytes(42);
 
-        result[0] = '0';
-        result[1] = 'x';
+        result[0] = "0";
+        result[1] = "x";
 
         for (uint256 i = 0; i < 20; i++) {
             uint8 value = uint8(data[i]);

@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script} from "forge-std/Script.sol";
-import {console} from "forge-std/console.sol";
-import {MTCToken} from "../src/MTCToken.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
+import { Script } from "forge-std/Script.sol";
+import { console } from "forge-std/console.sol";
+import { MTCToken } from "../src/MTCToken.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
 
 /**
  * @title DeployMTCToken
  * @dev MTCToken 合约部署脚本 / Deployment script for MTCToken contract
  *
  * 使用方法 / Usage:
- * - 本地测试网: forge script script/DeployMTCToken.s.sol --rpc-url http://localhost:8545 --broadcast
+ * - 本地测试网: forge script script/DeployMTCToken.s.sol --rpc-url http://localhost:8545
+ * --broadcast
  * - 测试网: forge script script/DeployMTCToken.s.sol --rpc-url [TESTNET_RPC] --broadcast
  * - 主网: forge script script/DeployMTCToken.s.sol --rpc-url [MAINNET_RPC] --broadcast --verify
  *
  * 环境变量 / Environment Variables:
  * - PRIVATE_KEY: 部署器私钥 (可选) / Deployer private key (optional)
- * - AGENT_REGISTRY_ADDRESS: AgentRegistry 合约地址 (如果已部署) / AgentRegistry address if already deployed
+ * - AGENT_REGISTRY_ADDRESS: AgentRegistry 合约地址 (如果已部署) / AgentRegistry address if
+ * already deployed
  */
 contract DeployMTCToken is Script {
     // =========================================================================
@@ -27,7 +29,8 @@ contract DeployMTCToken is Script {
     /// @dev Meritium Chain ID / Meritium 链 ID
     uint256 public constant MERITIUM_CHAIN_ID = 888;
 
-    /// @dev 默认 AgentRegistry 地址 (如果需要部署) / Default AgentRegistry address (if deploying)
+    /// @dev 默认 AgentRegistry 地址 (如果需要部署) / Default AgentRegistry address (if
+    /// deploying)
     address public constant DEFAULT_AGENT_REGISTRY = address(0x1);
 
     // =========================================================================
@@ -64,10 +67,7 @@ contract DeployMTCToken is Script {
             deployer = vm.addr(vm.parseUint(privateKeyEnv));
         } else {
             deployer = msg.sender;
-            console.log(
-                "Warning: PRIVATE_KEY not set, using msg.sender:",
-                msg.sender
-            );
+            console.log("Warning: PRIVATE_KEY not set, using msg.sender:", msg.sender);
         }
 
         // Check if AgentRegistry address provided
@@ -149,7 +149,8 @@ contract DeployMTCToken is Script {
 
         // Token info
         require(
-            keccak256(abi.encodePacked(mtcToken.name())) == keccak256(abi.encodePacked("Meritium Coin")),
+            keccak256(abi.encodePacked(mtcToken.name()))
+                == keccak256(abi.encodePacked("Meritium Coin")),
             "Token name mismatch"
         );
         console.log("[OK] Token name: Meritium Coin");
@@ -164,10 +165,7 @@ contract DeployMTCToken is Script {
         console.log("[OK] Decimals: 18");
 
         // Supply checks
-        require(
-            mtcToken.MAX_SUPPLY() == 1_000_000_000 * 10 ** 18,
-            "MAX_SUPPLY mismatch"
-        );
+        require(mtcToken.MAX_SUPPLY() == 1_000_000_000 * 10 ** 18, "MAX_SUPPLY mismatch");
         console.log("[OK] MAX_SUPPLY: 1,000,000,000 MTC");
 
         require(mtcToken.totalSupply() == 0, "Initial supply should be zero");
@@ -180,8 +178,7 @@ contract DeployMTCToken is Script {
         console.log("[OK] Initial totalBurned: 0");
 
         require(
-            mtcToken.remainingMintable() == 1_000_000_000 * 10 ** 18,
-            "Remaining mintable mismatch"
+            mtcToken.remainingMintable() == 1_000_000_000 * 10 ** 18, "Remaining mintable mismatch"
         );
         console.log("[OK] Remaining mintable: 1,000,000,000 MTC");
 
@@ -212,9 +209,7 @@ contract DeployMTCToken is Script {
      * Log separator line
      */
     function _logSeparator() internal pure {
-        console.log(
-            "============================================================================"
-        );
+        console.log("============================================================================");
     }
 }
 

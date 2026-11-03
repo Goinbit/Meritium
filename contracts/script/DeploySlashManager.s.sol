@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script} from "forge-std/Script.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {console} from "forge-std/console.sol";
+import { Script } from "forge-std/Script.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { console } from "forge-std/console.sol";
 
 /**
  * @title DeploySlashManager
@@ -26,11 +26,13 @@ contract DeploySlashManager is Script {
     // =========================================================================
 
     /// @dev AgentRegistry 合约地址 / AgentRegistry contract address
-    /// 如果为 address(0)，将从环境变量或使用示例地址 / If address(0), will use environment variable or placeholder
+    /// 如果为 address(0)，将从环境变量或使用示例地址 / If address(0), will use
+    /// environment variable or placeholder
     address public agentRegistryAddress = address(0);
 
     /// @dev ReputationOracle 合约地址 / ReputationOracle contract address
-    /// 如果为 address(0)，将从环境变量或使用示例地址 / If address(0), will use environment variable or placeholder
+    /// 如果为 address(0)，将从环境变量或使用示例地址 / If address(0), will use
+    /// environment variable or placeholder
     address public reputationOracleAddress = address(0);
 
     /// @dev 部署的 SlashManager 合约实例 / Deployed SlashManager instance
@@ -54,14 +56,8 @@ contract DeploySlashManager is Script {
         _loadAddresses();
 
         // 验证依赖合约地址 / Validate dependency addresses
-        require(
-            agentRegistryAddress != address(0),
-            "AgentRegistry address must be set"
-        );
-        require(
-            reputationOracleAddress != address(0),
-            "ReputationOracle address must be set"
-        );
+        require(agentRegistryAddress != address(0), "AgentRegistry address must be set");
+        require(reputationOracleAddress != address(0), "ReputationOracle address must be set");
 
         console.log("AgentRegistry address:", agentRegistryAddress);
         console.log("ReputationOracle address:", reputationOracleAddress);
@@ -98,9 +94,7 @@ contract DeploySlashManager is Script {
         }
         // 从环境变量加载 ReputationOracle 地址 / Load ReputationOracle from env
         if (bytes(vm.envString("REPUTATION_ORACLE_ADDRESS")).length != 0) {
-            reputationOracleAddress = vm.envAddress(
-                "REPUTATION_ORACLE_ADDRESS"
-            );
+            reputationOracleAddress = vm.envAddress("REPUTATION_ORACLE_ADDRESS");
         }
 
         // 如果未设置，使用示例地址（仅用于演示，实际部署需真实地址）

@@ -10,20 +10,13 @@ interface IReputationOracle {
     /**
      * @dev 声誉分更新事件 / Reputation Updated Event
      */
-    event ReputationUpdated(
-        bytes32 indexed agentId,
-        uint256 newReputation,
-        uint256 timestamp
-    );
+    event ReputationUpdated(bytes32 indexed agentId, uint256 newReputation, uint256 timestamp);
 
     /**
      * @dev PoAW 评分计算事件 / PoAW Score Calculated Event
      */
     event ScoreCalculated(
-        bytes32 indexed agentId,
-        bytes32 indexed taskId,
-        uint256 finalReward,
-        uint256 timestamp
+        bytes32 indexed agentId, bytes32 indexed taskId, uint256 finalReward, uint256 timestamp
     );
 
     /**
@@ -42,14 +35,14 @@ interface IReputationOracle {
      * @param agentId Agent ID
      * @param newReputation 新声誉分 / New Reputation Score
      */
-    function updateReputation(bytes32 agentId, uint256 newReputation)
-        external;
+    function updateReputation(bytes32 agentId, uint256 newReputation) external;
 
     /**
      * @dev 计算 PoAW 奖励分数
      * Calculate final PoAW reward for a completed task
      *
-     * 公式: 奖励 = 基础奖励 × 质量分(0-100) × 速度系数 × (声誉分/500) × 角色乘数
+     * 公式: 奖励 = 基础奖励 × 质量分(0-100) × 速度系数 × (声誉分/500) ×
+     * 角色乘数
      * Formula: Reward = baseReward × quality × speedCoeff × (reputation/500) × tierMultiplier
      *
      * 注意: 此函数更新状态 (任务计数、质量分累计)，不是 view 函数
@@ -79,10 +72,7 @@ interface IReputationOracle {
      * @param agentId Agent ID
      * @return uint256 完成率 (0-100) / Completion rate (0-100)
      */
-    function getTaskCompletionRate(bytes32 agentId)
-        external
-        view
-        returns (uint256);
+    function getTaskCompletionRate(bytes32 agentId) external view returns (uint256);
 
     /**
      * @dev 获取 Agent 的平均质量分
@@ -100,10 +90,8 @@ interface IReputationOracle {
      * @param agentIds Agent ID 数组 / Array of agent IDs
      * @param newReputations 新声誉分数组 / Array of new reputation scores
      */
-    function batchUpdateReputation(
-        bytes32[] calldata agentIds,
-        uint256[] calldata newReputations
-    ) external;
+    function batchUpdateReputation(bytes32[] calldata agentIds, uint256[] calldata newReputations)
+        external;
 
     /**
      * @dev 添加授权调用者

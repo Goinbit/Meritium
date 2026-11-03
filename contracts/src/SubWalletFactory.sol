@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {SubWallet} from "./SubWallet.sol";
+import { SubWallet } from "./SubWallet.sol";
 
 /**
  * @title SubWalletFactory
@@ -47,7 +47,7 @@ contract SubWalletFactory {
      * @dev 工厂合约构造函数
      * Factory contract constructor
      */
-    constructor() {}
+    constructor() { }
 
     // =========================================================================
     // Core Functions / 核心函数
@@ -72,10 +72,7 @@ contract SubWalletFactory {
      * Emits / 触发事件:
      * - SubWalletCreated
      */
-    function createSubWallet(
-        address masterWallet,
-        address operator
-    )
+    function createSubWallet(address masterWallet, address operator)
         external
         returns (address subWalletAddress)
     {
@@ -90,20 +87,13 @@ contract SubWalletFactory {
         // salt = keccak256(abi.encode(masterWallet, operator))
         bytes32 salt = keccak256(abi.encode(masterWallet, operator));
 
-        subWalletAddress = address(
-            new SubWallet{salt: salt}(masterWallet, operator)
-        );
+        subWalletAddress = address(new SubWallet{ salt: salt }(masterWallet, operator));
 
         // 记录映射 / Record mapping
         masterToSubWallet[masterWallet] = subWalletAddress;
         allSubWallets.push(subWalletAddress);
 
-        emit SubWalletCreated(
-            masterWallet,
-            operator,
-            subWalletAddress,
-            block.timestamp
-        );
+        emit SubWalletCreated(masterWallet, operator, subWalletAddress, block.timestamp);
     }
 
     /**
@@ -117,31 +107,19 @@ contract SubWalletFactory {
      * @param operator Operator 地址 / Operator address
      * @return 预测的 SubWallet 地址 / Predicted SubWallet address
      */
-    function predictSubWalletAddress(
-        address masterWallet,
-        address operator
-    )
+    function predictSubWalletAddress(address masterWallet, address operator)
         external
         view
         returns (address)
     {
         bytes32 salt = keccak256(abi.encode(masterWallet, operator));
 
-        bytes memory bytecode = abi.encodePacked(
-            type(SubWallet).creationCode,
-            abi.encode(masterWallet, operator)
-        );
+        bytes memory bytecode =
+            abi.encodePacked(type(SubWallet).creationCode, abi.encode(masterWallet, operator));
 
         bytes32 bytecodeHash = keccak256(bytecode);
 
-        bytes32 hash = keccak256(
-            abi.encodePacked(
-                bytes1(0xff),
-                address(this),
-                salt,
-                bytecodeHash
-            )
-        );
+        bytes32 hash = keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, bytecodeHash));
 
         return address(uint160(uint256(hash)));
     }
@@ -158,11 +136,7 @@ contract SubWalletFactory {
      * @return SubWallet 地址，如果不存在则返回零地址
      *         SubWallet address, or zero address if not found
      */
-    function getSubWallet(address masterWallet)
-        external
-        view
-        returns (address)
-    {
+    function getSubWallet(address masterWallet) external view returns (address) {
         return masterToSubWallet[masterWallet];
     }
 
@@ -172,11 +146,7 @@ contract SubWalletFactory {
      *
      * @return uint256 SubWallet 数量 / Count of SubWallets
      */
-    function getSubWalletCount()
-        external
-        view
-        returns (uint256)
-    {
+    function getSubWalletCount() external view returns (uint256) {
         return allSubWallets.length;
     }
 
@@ -190,11 +160,7 @@ contract SubWalletFactory {
      * Requirements / 要求:
      * - index < getSubWalletCount() / Index must be valid
      */
-    function getSubWalletByIndex(uint256 index)
-        external
-        view
-        returns (address)
-    {
+    function getSubWalletByIndex(uint256 index) external view returns (address) {
         require(index < allSubWallets.length, "SubWalletFactory: index out of bounds");
         return allSubWallets[index];
     }
@@ -209,11 +175,7 @@ contract SubWalletFactory {
      * 如果创建了大量 SubWallet，此函数返回的数据可能很大
      * If many SubWallets have been created, returned data may be large
      */
-    function getAllSubWallets()
-        external
-        view
-        returns (address[] memory)
-    {
+    function getAllSubWallets() external view returns (address[] memory) {
         return allSubWallets;
     }
 
@@ -224,11 +186,7 @@ contract SubWalletFactory {
      * @param masterWallet Master Wallet 地址 / Master wallet address
      * @return bool 是否已有 SubWallet / Has SubWallet
      */
-    function hasSubWallet(address masterWallet)
-        external
-        view
-        returns (bool)
-    {
+    function hasSubWallet(address masterWallet) external view returns (bool) {
         return masterToSubWallet[masterWallet] != address(0);
     }
 }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {ISlashManager} from "./interfaces/ISlashManager.sol";
-import {IAgentRegistry} from "./interfaces/IAgentRegistry.sol";
-import {IReputationOracle} from "./interfaces/IReputationOracle.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { ISlashManager } from "./interfaces/ISlashManager.sol";
+import { IAgentRegistry } from "./interfaces/IAgentRegistry.sol";
+import { IReputationOracle } from "./interfaces/IReputationOracle.sol";
 
 /**
  * @title SlashManager
@@ -25,7 +25,8 @@ import {IReputationOracle} from "./interfaces/IReputationOracle.sol";
  * - MINOR (轻微违规): 1% 没收 / 1% confiscation
  * - MEDIUM (任务造假): 10% 没收 / 10% confiscation
  * - MAJOR (重复造假): 30% 没收 / 30% confiscation
- * - CRITICAL (攻击网络): 100% 没收 + 永久封禁 + 声誉归零 / 100% + permanent ban + rep to 0
+ * - CRITICAL (攻击网络): 100% 没收 + 永久封禁 + 声誉归零 / 100% + permanent ban + rep
+ * to 0
  */
 contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
     // =========================================================================
@@ -42,10 +43,10 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
     uint256 public constant MAJOR_RATE = 3000;
 
     /// @dev CRITICAL 级别惩罚比例 (100%) / CRITICAL slash rate: 100%
-    uint256 public constant CRITICAL_RATE = 10000;
+    uint256 public constant CRITICAL_RATE = 10_000;
 
     /// @dev Basis points 基数 (万分点) / Basis points divisor
-    uint256 public constant BASIS_POINTS = 10000;
+    uint256 public constant BASIS_POINTS = 10_000;
 
     /// @dev MINOR 级别声誉扣减 / MINOR reputation reduction
     uint256 public constant MINOR_REP_REDUCTION = 50;
@@ -122,8 +123,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      */
     modifier onlySlasher() {
         require(
-            _slashers[msg.sender] || msg.sender == owner(),
-            "SlashManager: not authorized slasher"
+            _slashers[msg.sender] || msg.sender == owner(), "SlashManager: not authorized slasher"
         );
         _;
     }
@@ -133,10 +133,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * Check if Agent is registered
      */
     modifier onlyRegisteredAgent(bytes32 agentId) {
-        require(
-            agentRegistry.isRegistered(agentId),
-            "SlashManager: agent not registered"
-        );
+        require(agentRegistry.isRegistered(agentId), "SlashManager: agent not registered");
         _;
     }
 
@@ -160,17 +157,9 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param _agentRegistry AgentRegistry 合约地址 / AgentRegistry contract address
      * @param _reputationOracle ReputationOracle 合约地址 / ReputationOracle contract address
      */
-    constructor(address _agentRegistry, address _reputationOracle)
-        Ownable(msg.sender)
-    {
-        require(
-            _agentRegistry != address(0),
-            "SlashManager: invalid AgentRegistry address"
-        );
-        require(
-            _reputationOracle != address(0),
-            "SlashManager: invalid ReputationOracle address"
-        );
+    constructor(address _agentRegistry, address _reputationOracle) Ownable(msg.sender) {
+        require(_agentRegistry != address(0), "SlashManager: invalid AgentRegistry address");
+        require(_reputationOracle != address(0), "SlashManager: invalid ReputationOracle address");
 
         agentRegistry = IAgentRegistry(_agentRegistry);
         reputationOracle = IReputationOracle(_reputationOracle);
@@ -191,10 +180,12 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * 1. 验证 Agent 已注册且未被封禁 / Verify agent is registered and not banned
      * 2. 从 AgentRegistry 查询质押金额 / Query staked amount from AgentRegistry
      * 3. 计算惩罚金额 / Calculate slash amount
-     * 4. 如果为 CRITICAL，设置封禁标志 + 停用 Agent / Set ban flag + deactivate agent if CRITICAL
+     * 4. 如果为 CRITICAL，设置封禁标志 + 停用 Agent / Set ban flag + deactivate agent
+     * if CRITICAL
      * 5. 将惩罚金额存入罚没池 / Transfer to slash pool
      * 6. 根据等级降低声誉分 / Reduce reputation by level
-     * 7. 检查自动升级条件 (3次MINOR自动升级MEDIUM) / Check auto-escalation (3 MINOR -> MEDIUM)
+     * 7. 检查自动升级条件 (3次MINOR自动升级MEDIUM) / Check auto-escalation (3 MINOR ->
+     * MEDIUM)
      * 8. 记录惩罚历史 / Record slash history
      * 9. 触发事件 / Emit event
      *
@@ -202,11 +193,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param level 惩罚等级 / Slash level
      * @param reason 惩罚原因 / Reason for slash
      */
-    function slash(
-        bytes32 agentId,
-        SlashLevel level,
-        string calldata reason
-    )
+    function slash(bytes32 agentId, SlashLevel level, string calldata reason)
         external
         onlySlasher
         whenNotPaused
@@ -231,7 +218,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
             _minorSlashCount[agentId]++;
             if (
                 _minorSlashCount[agentId] >= AUTO_ESCALATE_MINOR_COUNT
-                && _slashHistory[agentId].length > 0
+                    && _slashHistory[agentId].length > 0
             ) {
                 // 执行自动升级为 MEDIUM / Auto-escalate to MEDIUM
                 SlashLevel escalatedLevel = SlashLevel.MEDIUM;
@@ -245,12 +232,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
                         level: escalatedLevel,
                         slashedAmount: escalatedAmount,
                         timestamp: uint64(block.timestamp),
-                        reason: string(
-                            abi.encodePacked(
-                                "Auto-escalated from MINOR: ",
-                                reason
-                            )
-                        ),
+                        reason: string(abi.encodePacked("Auto-escalated from MINOR: ", reason)),
                         executed: true
                     })
                 );
@@ -287,11 +269,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param agentId Agent ID
      * @return SlashRecord[] 惩罚记录数组 / Array of slash records
      */
-    function getSlashHistory(bytes32 agentId)
-        external
-        view
-        returns (SlashRecord[] memory)
-    {
+    function getSlashHistory(bytes32 agentId) external view returns (SlashRecord[] memory) {
         return _slashHistory[agentId];
     }
 
@@ -309,9 +287,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
         onlyRegisteredAgent(agentId)
         returns (uint256)
     {
-        IAgentRegistry.AgentInfo memory agentInfo = agentRegistry.getAgent(
-            agentId
-        );
+        IAgentRegistry.AgentInfo memory agentInfo = agentRegistry.getAgent(agentId);
         return _calculateSlashAmount(agentInfo.stakedAmount, level);
     }
 
@@ -333,11 +309,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param agentId Agent ID
      * @return uint256 惩罚次数 / Number of slash records
      */
-    function getSlashCount(bytes32 agentId)
-        external
-        view
-        returns (uint256)
-    {
+    function getSlashCount(bytes32 agentId) external view returns (uint256) {
         return _slashHistory[agentId].length;
     }
 
@@ -348,11 +320,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param agentId Agent ID
      * @return uint256 累计惩罚金额 / Total slashed amount
      */
-    function getTotalSlashed(bytes32 agentId)
-        external
-        view
-        returns (uint256)
-    {
+    function getTotalSlashed(bytes32 agentId) external view returns (uint256) {
         return _totalSlashed[agentId];
     }
 
@@ -383,10 +351,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      *
      * @param slasher 要授权的地址 / Address to authorize
      */
-    function addSlasher(address slasher)
-        external
-        onlyOwner
-    {
+    function addSlasher(address slasher) external onlyOwner {
         require(slasher != address(0), "SlashManager: invalid slasher address");
         require(!_slashers[slasher], "SlashManager: already a slasher");
 
@@ -400,10 +365,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      *
      * @param slasher 要移除的地址 / Address to remove
      */
-    function removeSlasher(address slasher)
-        external
-        onlyOwner
-    {
+    function removeSlasher(address slasher) external onlyOwner {
         require(_slashers[slasher], "SlashManager: not a slasher");
 
         _slashers[slasher] = false;
@@ -429,11 +391,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * 注意: 此函数假设 MTC token 已部署并可通过 IERC20 接口转账
      * Note: Assumes MTC token is deployed and accessible via IERC20 interface
      */
-    function withdrawSlashPool(address to, uint256 amount)
-        external
-        onlyOwner
-        nonReentrant
-    {
+    function withdrawSlashPool(address to, uint256 amount) external onlyOwner nonReentrant {
         require(to != address(0), "SlashManager: invalid recipient address");
         require(amount > 0, "SlashManager: amount must be greater than 0");
         require(amount <= _slashPool, "SlashManager: insufficient pool balance");
@@ -457,7 +415,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
         //
         // 目前实现：如果合约有 ETH 余额，使用 ETH 转账
         // Current implementation: Transfer ETH if available
-        (bool success, ) = payable(to).call{value: amount}("");
+        (bool success,) = payable(to).call{ value: amount }("");
         require(success, "SlashManager: withdrawal transfer failed");
 
         emit SlashPoolWithdrawn(to, amount);
@@ -472,16 +430,8 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      *
      * @param agentId Agent ID
      */
-    function emergencySlash(bytes32 agentId)
-        external
-        onlyOwner
-        whenNotPaused
-        nonReentrant
-    {
-        require(
-            agentRegistry.isRegistered(agentId),
-            "SlashManager: agent not registered"
-        );
+    function emergencySlash(bytes32 agentId) external onlyOwner whenNotPaused nonReentrant {
+        require(agentRegistry.isRegistered(agentId), "SlashManager: agent not registered");
 
         IAgentRegistry.AgentInfo memory agentInfo = agentRegistry.getAgent(agentId);
         require(agentInfo.stakedAmount > 0, "SlashManager: agent has no stake");
@@ -500,7 +450,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
         }
 
         // 声誉归零 / Reputation to zero
-        try reputationOracle.updateReputation(agentId, 0) {} catch {}
+        try reputationOracle.updateReputation(agentId, 0) { } catch { }
 
         // 记录紧急惩罚 / Record emergency slash
         _slashHistory[agentId].push(
@@ -574,9 +524,7 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @param agentId Agent ID
      * @param level 惩罚等级 / Slash level
      */
-    function _reduceReputation(bytes32 agentId, SlashLevel level)
-        internal
-    {
+    function _reduceReputation(bytes32 agentId, SlashLevel level) internal {
         uint256 reduction;
 
         if (level == SlashLevel.MINOR) {
@@ -627,5 +575,5 @@ contract SlashManager is ISlashManager, Ownable, ReentrancyGuard, Pausable {
      * @dev 接收来自 AgentRegistry 的罚没资金
      * Receive slashed funds from AgentRegistry
      */
-    receive() external payable {}
+    receive() external payable { }
 }

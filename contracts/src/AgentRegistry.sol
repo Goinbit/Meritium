@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {IAgentRegistry} from "./interfaces/IAgentRegistry.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { IAgentRegistry } from "./interfaces/IAgentRegistry.sol";
 
 /**
  * @title AgentRegistry
@@ -33,7 +33,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
     uint256 public constant TIER3_STAKE = 5000 ether;
 
     /// @dev Tier 4 minimum stake (15000 MTC)
-    uint256 public constant TIER4_STAKE = 15000 ether;
+    uint256 public constant TIER4_STAKE = 15_000 ether;
 
     /// @dev Maximum tier level
     uint8 public constant MAX_TIER = 4;
@@ -84,10 +84,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
 
     /// @dev Agent 质押扣减事件 / Agent stake slashed event
     event StakeSlashed(
-        bytes32 indexed agentId,
-        uint256 amount,
-        uint256 remainingStake,
-        address indexed collector
+        bytes32 indexed agentId, uint256 amount, uint256 remainingStake, address indexed collector
     );
 
     // =========================================================================
@@ -96,7 +93,9 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
 
     /// @dev 仅授权惩罚执行者或 owner / Only authorized slasher or owner
     modifier onlySlasher() {
-        require(_slashers[msg.sender] || msg.sender == owner(), "AgentRegistry: unauthorized slasher");
+        require(
+            _slashers[msg.sender] || msg.sender == owner(), "AgentRegistry: unauthorized slasher"
+        );
         _;
     }
 
@@ -139,8 +138,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
 
         // Validate wallet is not already bound to another agent
         require(
-            _walletToAgent[msg.sender] == bytes32(0),
-            "AgentRegistry: wallet already has an agent"
+            _walletToAgent[msg.sender] == bytes32(0), "AgentRegistry: wallet already has an agent"
         );
 
         // Validate minimum stake
@@ -211,7 +209,8 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      *
      * @param agentId Agent ID
      * @notice 仅能升级一个等级 / Can only upgrade one tier at a time
-     * @notice msg.value 必须等于升级所需差额 / msg.value must equal tier upgrade difference
+     * @notice msg.value 必须等于升级所需差额 / msg.value must equal tier upgrade
+     * difference
      */
     function upgradeTier(bytes32 agentId) external payable whenNotPaused nonReentrant {
         // Validate agent exists
@@ -282,7 +281,8 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      *
      * @param wallet 主钱包地址 / Master wallet address
      * @return AgentInfo 结构体 / Agent information
-     * @notice 返回默认值如果钱包没有关联 Agent / Returns default if wallet has no agent
+     * @notice 返回默认值如果钱包没有关联 Agent / Returns default if wallet has no
+     * agent
      */
     function getAgentByWallet(address wallet) external view returns (AgentInfo memory) {
         bytes32 agentId = _walletToAgent[wallet];
@@ -349,7 +349,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
             agentInfo.tier = newTier;
         }
 
-        (bool success, ) = payable(collector).call{value: slashAmount}("");
+        (bool success,) = payable(collector).call{ value: slashAmount }("");
         require(success, "AgentRegistry: slash transfer failed");
 
         emit StakeSlashed(agentId, slashAmount, agentInfo.stakedAmount, collector);
@@ -362,12 +362,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      *
      * @param agentId Agent ID
      */
-    function forceDeactivateAgent(bytes32 agentId)
-        external
-        onlySlasher
-        whenNotPaused
-        nonReentrant
-    {
+    function forceDeactivateAgent(bytes32 agentId) external onlySlasher whenNotPaused nonReentrant {
         require(_isAgentExists(agentId), "AgentRegistry: agent not found");
         _deactivateAgent(agentId, false, address(0));
     }
@@ -479,7 +474,8 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      * Get all agent IDs (view only)
      *
      * @return bytes32[] 所有 Agent ID / Array of all agent IDs
-     * @notice 不建议在大规模环境中调用 / Not recommended to call in large-scale environment
+     * @notice 不建议在大规模环境中调用 / Not recommended to call in large-scale
+     * environment
      */
     function getAllAgentIds() external view returns (bytes32[] memory) {
         return _agentIds;
@@ -540,7 +536,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
         if (refundStake && stakeToProcess > 0) {
             require(refundRecipient != address(0), "AgentRegistry: invalid refund recipient");
             emit StakeRefunded(agentId, stakeToProcess);
-            (bool success, ) = payable(refundRecipient).call{value: stakeToProcess}("");
+            (bool success,) = payable(refundRecipient).call{ value: stakeToProcess }("");
             require(success, "AgentRegistry: refund failed");
         }
     }
@@ -612,5 +608,5 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      * @dev 接收 ETH (仅用于质押退款)
      * Receive ETH function (for refunds only)
      */
-    receive() external payable {}
+    receive() external payable { }
 }

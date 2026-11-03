@@ -44,10 +44,7 @@ contract DeployAll is Script {
     event ReputationOracleDeployed(address indexed deployedAt, uint256 timestamp);
     event AuthorizationSet(address indexed caller, address indexed target, uint256 timestamp);
     event AllDeploymentsComplete(
-        address agentRegistry,
-        address taskMarket,
-        address reputationOracle,
-        uint256 timestamp
+        address agentRegistry, address taskMarket, address reputationOracle, uint256 timestamp
     );
 
     // =========================================================================
@@ -119,10 +116,7 @@ contract DeployAll is Script {
         console.log("");
 
         emit AllDeploymentsComplete(
-            address(agentRegistry),
-            address(taskMarket),
-            address(reputationOracle),
-            block.timestamp
+            address(agentRegistry), address(taskMarket), address(reputationOracle), block.timestamp
         );
 
         // 输出 JSON 格式的部署地址供后续脚本使用

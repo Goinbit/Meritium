@@ -53,11 +53,7 @@ contract ProxyAdmin {
     /**
      * 升级回滚事件 / Upgrade rolled back event
      */
-    event UpgradeRolledBack(
-        address indexed proxy,
-        address indexed implementation,
-        string reason
-    );
+    event UpgradeRolledBack(address indexed proxy, address indexed implementation, string reason);
 
     /**
      * 构造函数 / Constructor
@@ -97,11 +93,10 @@ contract ProxyAdmin {
      * @param _newImplementation 新实现合约地址 / New implementation address
      * @param _reason 升级原因 / Upgrade reason
      */
-    function upgradeProxy(
-        address _proxy,
-        address _newImplementation,
-        string calldata _reason
-    ) external onlyOwner {
+    function upgradeProxy(address _proxy, address _newImplementation, string calldata _reason)
+        external
+        onlyOwner
+    {
         require(_proxy != address(0), "ProxyAdmin: invalid proxy");
         require(_newImplementation != address(0), "ProxyAdmin: invalid implementation");
         require(bytes(_reason).length > 0, "ProxyAdmin: reason required");
@@ -233,11 +228,7 @@ contract ProxyAdmin {
      * @param _index 记录索引 / Record index
      * @return 升级记录 / Upgrade record
      */
-    function getUpgradeHistory(uint256 _index)
-        external
-        view
-        returns (UpgradeRecord memory)
-    {
+    function getUpgradeHistory(uint256 _index) external view returns (UpgradeRecord memory) {
         require(_index < upgradeHistory.length, "ProxyAdmin: index out of bounds");
         return upgradeHistory[_index];
     }
@@ -249,11 +240,7 @@ contract ProxyAdmin {
      * @param _proxy 代理地址 / Proxy address
      * @return 该代理的所有升级记录 / All upgrade records for the proxy
      */
-    function getProxyUpgradeHistory(address _proxy)
-        external
-        view
-        returns (UpgradeRecord[] memory)
-    {
+    function getProxyUpgradeHistory(address _proxy) external view returns (UpgradeRecord[] memory) {
         uint256 count = 0;
 
         // 先统计符合条件的记录数 / First count matching records
@@ -282,7 +269,8 @@ contract ProxyAdmin {
      * 获取最后一条升级记录
      * Get the last upgrade record
      *
-     * @return 最后一条升级记录，如果没有则回滚 / Last upgrade record or revert if none
+     * @return 最后一条升级记录，如果没有则回滚 / Last upgrade record or revert if
+     * none
      */
     function getLastUpgradeRecord() external view returns (UpgradeRecord memory) {
         require(upgradeHistory.length > 0, "ProxyAdmin: no upgrade history");
@@ -294,7 +282,8 @@ contract ProxyAdmin {
      * Get the last upgrade record for a specific proxy
      *
      * @param _proxy 代理地址 / Proxy address
-     * @return 最后一条升级记录，如果没有则回滚 / Last upgrade record or revert if none
+     * @return 最后一条升级记录，如果没有则回滚 / Last upgrade record or revert if
+     * none
      */
     function getLastProxyUpgradeRecord(address _proxy)
         external

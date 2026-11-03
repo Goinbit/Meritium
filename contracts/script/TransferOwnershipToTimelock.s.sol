@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script, console} from "forge-std/Script.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {AgentDAO} from "../src/AgentDAO.sol";
-import {MTCToken} from "../src/MTCToken.sol";
+import { Script, console } from "forge-std/Script.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { AgentDAO } from "../src/AgentDAO.sol";
+import { MTCToken } from "../src/MTCToken.sol";
 
 /**
  * @title TransferOwnershipToTimelock

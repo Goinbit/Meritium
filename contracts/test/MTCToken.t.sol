@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {console} from "forge-std/console.sol";
-import {MTCToken} from "../src/MTCToken.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {IMTCToken} from "../src/interfaces/IMTCToken.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
+import { Test } from "forge-std/Test.sol";
+import { console } from "forge-std/console.sol";
+import { MTCToken } from "../src/MTCToken.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { IMTCToken } from "../src/interfaces/IMTCToken.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
 
 /**
  * @title MTCTokenTest
@@ -14,7 +14,7 @@ import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
  */
 contract MTCTokenTest is Test {
     // =========================================================================
-    // Test State /             
+    // Test State /
     // =========================================================================
 
     MTCToken public mtcToken;
@@ -36,7 +36,7 @@ contract MTCTokenTest is Test {
     bytes32 public taskId2;
 
     // =========================================================================
-    // Setup /                
+    // Setup /
     // =========================================================================
 
     function setUp() public {
@@ -64,21 +64,21 @@ contract MTCTokenTest is Test {
         mtcToken = new MTCToken(address(agentRegistry));
 
         // Fund test accounts
-        vm.deal(agent1Wallet, 20000 ether);
-        vm.deal(agent2Wallet, 20000 ether);
-        vm.deal(agent3Wallet, 20000 ether);
+        vm.deal(agent1Wallet, 20_000 ether);
+        vm.deal(agent2Wallet, 20_000 ether);
+        vm.deal(agent3Wallet, 20_000 ether);
         vm.deal(minter1, 1 ether);
         vm.deal(minter2, 1 ether);
 
         // Register agents
         vm.prank(agent1Wallet);
-        agentRegistry.registerAgent{value: 500 ether}(agentId1);
+        agentRegistry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2Wallet);
-        agentRegistry.registerAgent{value: 2000 ether}(agentId2);
+        agentRegistry.registerAgent{ value: 2000 ether }(agentId2);
 
         vm.prank(agent3Wallet);
-        agentRegistry.registerAgent{value: 5000 ether}(agentId3);
+        agentRegistry.registerAgent{ value: 5000 ether }(agentId3);
 
         // Add minters
         mtcToken.addMinter(minter1);
@@ -86,11 +86,11 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // Token Metadata Tests /                      
+    // Token Metadata Tests /
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test token name
      */
     function testTokenName() public view {
@@ -98,7 +98,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test token symbol
      */
     function testTokenSymbol() public view {
@@ -106,7 +106,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test token decimals
      */
     function testTokenDecimals() public view {
@@ -114,7 +114,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test maximum supply cap
      */
     function testMaxSupply() public view {
@@ -122,7 +122,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                               
+     * @dev
      * Test initial state: zero pre-mine
      */
     function testInitialState() public view {
@@ -133,11 +133,11 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // ERC20 Transfer Tests / ERC20             
+    // ERC20 Transfer Tests / ERC20
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test basic transfer
      */
     function testTransfer() public {
@@ -158,7 +158,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test approve and transferFrom
      */
     function testApproveAndTransferFrom() public {
@@ -176,11 +176,7 @@ contract MTCTokenTest is Test {
 
         // transferFrom
         vm.prank(user1);
-        bool transferSuccess = mtcToken.transferFrom(
-            agent1Wallet,
-            user2,
-            300 * 10 ** 18
-        );
+        bool transferSuccess = mtcToken.transferFrom(agent1Wallet, user2, 300 * 10 ** 18);
         assertTrue(transferSuccess);
 
         assertEq(mtcToken.balanceOf(agent1Wallet), 700 * 10 ** 18);
@@ -189,7 +185,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test transfer failure: insufficient balance
      */
     function testTransferInsufficientBalance() public {
@@ -202,7 +198,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        transferFrom                      
+     * @dev        transferFrom
      * Test transferFrom failure: insufficient allowance
      */
     function testTransferFromInsufficientAllowance() public {
@@ -218,11 +214,11 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // PoAW Minting Tests / PoAW             
+    // PoAW Minting Tests / PoAW
     // =========================================================================
 
     /**
-     * @dev        PoAW                      
+     * @dev        PoAW
      * Test PoAW minting: basic functionality
      */
     function testMintReward() public {
@@ -248,21 +244,17 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        PoAW                            
+     * @dev        PoAW
      * Test PoAW minting failure: exceeds max supply
      */
     function testMintRewardExceedsMaxSupply() public {
         vm.prank(minter1);
         vm.expectRevert("MTCToken: exceeds max supply");
-        mtcToken.mintReward(
-            agentId1,
-            1_000_000_001 * 10 ** 18,
-            taskId1
-        );
+        mtcToken.mintReward(agentId1, 1_000_000_001 * 10 ** 18, taskId1);
     }
 
     /**
-     * @dev        PoAW                                  
+     * @dev        PoAW
      * Test PoAW minting failure: unauthorized caller
      */
     function testMintRewardUnauthorized() public {
@@ -272,7 +264,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        PoAW                Agent          
+     * @dev        PoAW                Agent
      * Test PoAW minting failure: agent not found
      */
     function testMintRewardAgentNotFound() public {
@@ -284,7 +276,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        PoAW                            
+     * @dev        PoAW
      * Test PoAW minting failure: zero amount
      */
     function testMintRewardZeroAmount() public {
@@ -294,11 +286,11 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // Burn Tests /             
+    // Burn Tests /
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test burning tokens
      */
     function testBurn() public {
@@ -314,16 +306,13 @@ contract MTCTokenTest is Test {
         bool success = mtcToken.burn(100 * 10 ** 18);
 
         assertTrue(success);
-        assertEq(
-            mtcToken.balanceOf(agent1Wallet),
-            balanceBefore - 100 * 10 ** 18
-        );
+        assertEq(mtcToken.balanceOf(agent1Wallet), balanceBefore - 100 * 10 ** 18);
         assertEq(mtcToken.totalSupply(), totalSupplyBefore - 100 * 10 ** 18);
         assertEq(mtcToken.totalBurned(), 100 * 10 ** 18);
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test burning tokens with authorization
      */
     function testBurnFrom() public {
@@ -345,7 +334,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test burn failure: insufficient balance
      */
     function testBurnInsufficientBalance() public {
@@ -358,7 +347,7 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // Minter Management Tests / Minter             
+    // Minter Management Tests / Minter
     // =========================================================================
 
     /**
@@ -384,7 +373,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev              Minter                      
+     * @dev              Minter
      * Test add minter failure: not owner
      */
     function testAddMinterNotOwner() public {
@@ -394,30 +383,24 @@ contract MTCTokenTest is Test {
     }
 
     // =========================================================================
-    // Emission Control Tests /                   
+    // Emission Control Tests /
     // =========================================================================
 
     /**
-     * @dev                         
+     * @dev
      * Test remaining mintable amount
      */
     function testRemainingMintable() public {
-        assertEq(
-            mtcToken.remainingMintable(),
-            1_000_000_000 * 10 ** 18
-        );
+        assertEq(mtcToken.remainingMintable(), 1_000_000_000 * 10 ** 18);
 
         vm.prank(minter1);
         mtcToken.mintReward(agentId1, 9_000_000 * 10 ** 18, taskId1);
 
-        assertEq(
-            mtcToken.remainingMintable(),
-            991_000_000 * 10 ** 18
-        );
+        assertEq(mtcToken.remainingMintable(), 991_000_000 * 10 ** 18);
     }
 
     /**
-     * @dev                         
+     * @dev
      * Test current emission phase
      */
     function testGetCurrentPhase() public view {
@@ -426,7 +409,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test emission rate
      */
     function testGetEmissionRate() public view {
@@ -435,7 +418,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        Epoch       
+     * @dev        Epoch
      * Test epoch numbering
      */
     function testGetCurrentEpoch() public view {
@@ -444,7 +427,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev        Epoch                      
+     * @dev        Epoch
      * Test minted amount tracking in epoch
      */
     function testMintedInEpoch() public {
@@ -458,7 +441,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                         
+     * @dev
      * Test emission phase transition
      */
     function testEmissionPhaseTransition() public {
@@ -471,24 +454,23 @@ contract MTCTokenTest is Test {
             uint256 remaining = 125_000_000 * 10 ** 18 - minted;
             uint256 amount = remaining > epochCap ? epochCap : remaining;
             vm.prank(minter1);
-            mtcToken.mintReward(agentId1, amount, keccak256(abi.encodePacked("phase-transition", nonce++)));
+            mtcToken.mintReward(
+                agentId1, amount, keccak256(abi.encodePacked("phase-transition", nonce++))
+            );
             minted += amount;
             vm.roll(block.number + 1);
         }
 
         // Should have transitioned to ColdStart phase
-        assertEq(
-            uint8(mtcToken.getCurrentPhase()),
-            uint8(MTCToken.EmissionPhase.ColdStart)
-        );
+        assertEq(uint8(mtcToken.getCurrentPhase()), uint8(MTCToken.EmissionPhase.ColdStart));
     }
 
     // =========================================================================
-    // Full Economic Cycle Test /                         
+    // Full Economic Cycle Test /
     // =========================================================================
 
     /**
-     * @dev                                                                         
+     * @dev
      * Test full economic cycle: mint -> transfer -> burn -> verify net supply
      */
     function testFullEconomicCycle() public {
@@ -524,19 +506,18 @@ contract MTCTokenTest is Test {
         assertEq(mtcToken.totalSupply(), expectedNetSupply);
 
         // Step 5: Verify total balance sum equals net supply
-        uint256 totalBalance = mtcToken.balanceOf(agent1Wallet)
-            + mtcToken.balanceOf(agent2Wallet)
+        uint256 totalBalance = mtcToken.balanceOf(agent1Wallet) + mtcToken.balanceOf(agent2Wallet)
             + mtcToken.balanceOf(user1);
 
         assertEq(totalBalance, expectedNetSupply);
     }
 
     // =========================================================================
-    // Edge Cases /                   
+    // Edge Cases /
     // =========================================================================
 
     /**
-     * @dev              Minter             
+     * @dev              Minter
      * Test multiple minters minting simultaneously
      */
     function testMultipleMintersMinting() public {
@@ -552,7 +533,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test large transfer
      */
     function testLargeTransfer() public {
@@ -571,7 +552,7 @@ contract MTCTokenTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test successive burns
      */
     function testSuccessiveBurns() public {

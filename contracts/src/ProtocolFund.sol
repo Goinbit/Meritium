@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @title ProtocolFund
@@ -46,16 +46,17 @@ contract ProtocolFund is ReentrancyGuard {
         uint256 amount;
         string reason;
         uint256 approvalCount;
-        uint256 readyAt;       // timestamp when timelock expires (0 = not yet quorum)
+        uint256 readyAt; // timestamp when timelock expires (0 = not yet quorum)
         bool executed;
-        bool cancelled;        // A10: 区分 cancelled 与 executed 两种终态,防复用
+        bool cancelled; // A10: 区分 cancelled 与 executed 两种终态,防复用
         mapping(address => bool) approvals;
     }
 
     uint256 public proposalCount;
     mapping(uint256 => Proposal) public proposals;
 
-    /// A10: 累积处于待执行状态的提案金额。用于防止并发提案金额之和超出余额。
+    /// A10:
+    /// 累积处于待执行状态的提案金额。用于防止并发提案金额之和超出余额。
     /// 在 propose() 增加,execute()/cancel() 时减少。
     uint256 public pendingAmount;
 
@@ -86,10 +87,14 @@ contract ProtocolFund is ReentrancyGuard {
     // =========================================================================
 
     constructor(address _member1, address _member2, address _member3) {
-        require(_member1 != address(0) && _member2 != address(0) && _member3 != address(0),
-            "ProtocolFund: zero address");
-        require(_member1 != _member2 && _member1 != _member3 && _member2 != _member3,
-            "ProtocolFund: duplicate members");
+        require(
+            _member1 != address(0) && _member2 != address(0) && _member3 != address(0),
+            "ProtocolFund: zero address"
+        );
+        require(
+            _member1 != _member2 && _member1 != _member3 && _member2 != _member3,
+            "ProtocolFund: duplicate members"
+        );
 
         member1 = _member1;
         member2 = _member2;
@@ -168,7 +173,7 @@ contract ProtocolFund is ReentrancyGuard {
         pendingAmount -= p.amount;
         p.executed = true;
 
-        (bool success, ) = payable(p.to).call{value: p.amount}("");
+        (bool success,) = payable(p.to).call{ value: p.amount }("");
         require(success, "ProtocolFund: transfer failed");
 
         emit ProposalExecuted(id, p.to, p.amount);

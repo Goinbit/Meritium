@@ -11,58 +11,51 @@ interface IAgentDAO {
      * @dev 提案状态枚举 / Proposal Status Enumeration
      */
     enum ProposalStatus {
-        Pending,    // 待投票 / Pending voting
-        Active,     // 投票中 / Voting in progress
-        Defeated,   // 被否决 / Defeated
-        Succeeded,  // 通过 / Succeeded
-        Queued,     // 排队中 / Queued for execution
-        Executed,   // 已执行 / Executed
-        Cancelled   // 已取消 / Cancelled
+        Pending, // 待投票 / Pending voting
+        Active, // 投票中 / Voting in progress
+        Defeated, // 被否决 / Defeated
+        Succeeded, // 通过 / Succeeded
+        Queued, // 排队中 / Queued for execution
+        Executed, // 已执行 / Executed
+        Cancelled // 已取消 / Cancelled
     }
 
     /**
      * @dev 提案结构体 / Proposal Structure
      */
     struct Proposal {
-        uint256 id;                     // 提案 ID / Proposal ID
-        bytes32 proposerAgentId;        // 提案人 Agent ID / Proposer Agent ID
-        string title;                   // 提案标题 / Proposal Title
-        string description;             // 提案描述 / Proposal Description
-        uint256 forVotes;               // 赞成票数 / For votes
-        uint256 againstVotes;           // 反对票数 / Against votes
-        uint64 startBlock;              // 开始区块 / Start block
-        uint64 endBlock;                // 结束区块 / End block
-        uint64 eta;                     // 执行时间 (时间锁) / Execution time (timelock)
-        ProposalStatus status;          // 提案状态 / Proposal Status
-        bool cancelled;                 // 是否已取消 / Is cancelled
-        bool executed;                  // 是否已执行 / Is executed
+        uint256 id; // 提案 ID / Proposal ID
+        bytes32 proposerAgentId; // 提案人 Agent ID / Proposer Agent ID
+        string title; // 提案标题 / Proposal Title
+        string description; // 提案描述 / Proposal Description
+        uint256 forVotes; // 赞成票数 / For votes
+        uint256 againstVotes; // 反对票数 / Against votes
+        uint64 startBlock; // 开始区块 / Start block
+        uint64 endBlock; // 结束区块 / End block
+        uint64 eta; // 执行时间 (时间锁) / Execution time (timelock)
+        ProposalStatus status; // 提案状态 / Proposal Status
+        bool cancelled; // 是否已取消 / Is cancelled
+        bool executed; // 是否已执行 / Is executed
     }
 
     /**
      * @dev 投票事件 / Vote Cast Event
      */
     event VoteCast(
-        bytes32 indexed agentId,
-        uint256 indexed proposalId,
-        bool support,
-        uint256 votingPower
+        bytes32 indexed agentId, uint256 indexed proposalId, bool support, uint256 votingPower
     );
 
     /**
      * @dev 提案创建事件 / Proposal Created Event
      */
     event ProposalCreated(
-        uint256 indexed proposalId,
-        bytes32 indexed proposerAgentId,
-        string title
+        uint256 indexed proposalId, bytes32 indexed proposerAgentId, string title
     );
 
     /**
      * @dev 提案执行事件 / Proposal Executed Event
      */
-    event ProposalExecuted(
-        uint256 indexed proposalId
-    );
+    event ProposalExecuted(uint256 indexed proposalId);
 
     /**
      * @dev 创建新提案
@@ -73,11 +66,9 @@ interface IAgentDAO {
      * @param title 提案标题 / Proposal Title
      * @param description 提案描述 / Proposal Description
      */
-    function propose(
-        bytes32 agentId,
-        string calldata title,
-        string calldata description
-    ) external returns (uint256);
+    function propose(bytes32 agentId, string calldata title, string calldata description)
+        external
+        returns (uint256);
 
     /**
      * @dev 对提案投票
@@ -90,11 +81,7 @@ interface IAgentDAO {
      * @param proposalId 提案 ID / Proposal ID
      * @param support 是否赞成 / Support or oppose
      */
-    function vote(
-        bytes32 agentId,
-        uint256 proposalId,
-        bool support
-    ) external;
+    function vote(bytes32 agentId, uint256 proposalId, bool support) external;
 
     /**
      * @dev 执行已通过的提案
@@ -112,10 +99,7 @@ interface IAgentDAO {
      * @param proposalId 提案 ID / Proposal ID
      * @return Proposal 结构体 / Proposal struct
      */
-    function getProposal(uint256 proposalId)
-        external
-        view
-        returns (Proposal memory);
+    function getProposal(uint256 proposalId) external view returns (Proposal memory);
 
     /**
      * @dev 计算 Agent 的投票权重
@@ -124,10 +108,7 @@ interface IAgentDAO {
      * @param agentId Agent ID
      * @return uint256 投票权重 / Voting power
      */
-    function getVotingPower(bytes32 agentId)
-        external
-        view
-        returns (uint256);
+    function getVotingPower(bytes32 agentId) external view returns (uint256);
 
     /**
      * @dev 检查 Agent 是否已在该提案上投票
@@ -137,8 +118,5 @@ interface IAgentDAO {
      * @param proposalId 提案 ID / Proposal ID
      * @return bool 是否已投票 / Has voted
      */
-    function hasVoted(bytes32 agentId, uint256 proposalId)
-        external
-        view
-        returns (bool);
+    function hasVoted(bytes32 agentId, uint256 proposalId) external view returns (bool);
 }

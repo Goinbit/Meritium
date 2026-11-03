@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentDAO} from "../src/AgentDAO.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {IAgentDAO} from "../src/interfaces/IAgentDAO.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentDAO } from "../src/AgentDAO.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { IAgentDAO } from "../src/interfaces/IAgentDAO.sol";
 
 /**
  * @title AgentDAO Test Suite
  * @dev AgentDAO                    / Comprehensive test suite for AgentDAO
  *
- *                
- * -                            
- * -                      
- * -             
- * - 72                      
- * -                   
- * -                   
+ *
+ * -
+ * -
+ * -
+ * - 72
+ * -
+ * -
  *
  * Test coverage:
  * - Quadratic voting power calculation
@@ -29,7 +29,7 @@ import {IAgentDAO} from "../src/interfaces/IAgentDAO.sol";
  */
 contract AgentDAOTest is Test {
     // =========================================================================
-    // Test State /             
+    // Test State /
     // =========================================================================
 
     AgentDAO public dao;
@@ -50,7 +50,7 @@ contract AgentDAOTest is Test {
     bytes32 public agentId4;
 
     // =========================================================================
-    // Setup /                
+    // Setup /
     // =========================================================================
 
     function setUp() public {
@@ -73,10 +73,10 @@ contract AgentDAOTest is Test {
         dao = new AgentDAO(address(registry), address(reputationOracle));
 
         //                       ETH / Allocate ETH to test accounts
-        vm.deal(wallet1, 20000 ether);
-        vm.deal(wallet2, 20000 ether);
-        vm.deal(wallet3, 20000 ether);
-        vm.deal(wallet4, 20000 ether);
+        vm.deal(wallet1, 20_000 ether);
+        vm.deal(wallet2, 20_000 ether);
+        vm.deal(wallet3, 20_000 ether);
+        vm.deal(wallet4, 20_000 ether);
 
         //        Agent / Register agents
         _registerAgents();
@@ -89,7 +89,7 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Helper Functions /             
+    // Helper Functions /
     // =========================================================================
 
     /**
@@ -98,19 +98,19 @@ contract AgentDAOTest is Test {
     function _registerAgents() private {
         // Tier 1: 500 MTC
         vm.prank(wallet1);
-        registry.registerAgent{value: 500e18}(agentId1);
+        registry.registerAgent{ value: 500e18 }(agentId1);
 
         // Tier 2: 2000 MTC
         vm.prank(wallet2);
-        registry.registerAgent{value: 2000e18}(agentId2);
+        registry.registerAgent{ value: 2000e18 }(agentId2);
 
         // Tier 3: 5000 MTC
         vm.prank(wallet3);
-        registry.registerAgent{value: 5000e18}(agentId3);
+        registry.registerAgent{ value: 5000e18 }(agentId3);
 
         // Tier 4: 15000 MTC
         vm.prank(wallet4);
-        registry.registerAgent{value: 15000e18}(agentId4);
+        registry.registerAgent{ value: 15_000e18 }(agentId4);
     }
 
     /**
@@ -135,11 +135,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Voting Power Calculation /                         
+    // Test: Voting Power Calculation /
     // =========================================================================
 
     /**
-     * @dev        Tier 1             
+     * @dev        Tier 1
      * Test Tier 1 voting power calculation
      *
      * Tier 1: 500 MTC, reputation 500
@@ -155,7 +155,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 2             
+     * @dev        Tier 2
      * Test Tier 2 voting power calculation
      *
      * Tier 2: 2000 MTC, reputation 600
@@ -170,7 +170,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 3             
+     * @dev        Tier 3
      * Test Tier 3 voting power calculation
      *
      * Tier 3: 5000 MTC, reputation 800
@@ -185,7 +185,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 4             
+     * @dev        Tier 4
      * Test Tier 4 voting power calculation
      *
      * Tier 4: 15000 MTC, reputation 1000
@@ -213,11 +213,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Proposal Creation /                   
+    // Test: Proposal Creation /
     // =========================================================================
 
     /**
-     * @dev        Tier 3 Agent                   
+     * @dev        Tier 3 Agent
      * Test Tier 3 agent can successfully create proposal
      */
     function testProposeSuccessTier3() public {
@@ -230,7 +230,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 4 Agent                   
+     * @dev        Tier 4 Agent
      * Test Tier 4 agent can successfully create proposal
      */
     function testProposeSuccessTier4() public {
@@ -242,7 +242,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 2 Agent                   
+     * @dev        Tier 2 Agent
      * Test Tier 2 agent cannot propose
      */
     function testProposeTier2Revert() public {
@@ -252,7 +252,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        Tier 1 Agent                   
+     * @dev        Tier 1 Agent
      * Test Tier 1 agent cannot propose
      */
     function testProposeTier1Revert() public {
@@ -262,7 +262,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                 Agent                   
+     * @dev                 Agent
      * Test inactive agent cannot propose
      */
     function testProposeInactiveAgentRevert() public {
@@ -275,11 +275,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Voting Mechanism /                   
+    // Test: Voting Mechanism /
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test voting for
      */
     function testVoteFor() public {
@@ -294,7 +294,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test voting against
      */
     function testVoteAgainst() public {
@@ -309,7 +309,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                            
+     * @dev
      * Test duplicate voting is rejected
      */
     function testVoteDuplicateRevert() public {
@@ -323,7 +323,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                           
+     * @dev
      * Test voting before voting period starts is rejected
      */
     function testVoteBeforeVotingStartsRevert() public {
@@ -335,19 +335,19 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                     
+     * @dev
      * Test voting after voting period ends is rejected
      */
     function testVoteAfterVotingEndsRevert() public {
         uint256 proposalId = _createProposal(agentId3, "Test Proposal", "Description");
-        _advanceBlocks(40322); // move strictly past endBlock
+        _advanceBlocks(40_322); // move strictly past endBlock
 
         vm.expectRevert("Voting has ended");
         _vote(agentId4, proposalId, true);
     }
 
     /**
-     * @dev                 Agent             
+     * @dev                 Agent
      * Test inactive agent cannot vote
      */
     function testVoteInactiveAgentRevert() public {
@@ -362,7 +362,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test cannot vote on cancelled proposal
      */
     function testVoteCancelledProposalRevert() public {
@@ -376,7 +376,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev        hasVoted       
+     * @dev        hasVoted
      * Test hasVoted function
      */
     function testHasVoted() public {
@@ -391,11 +391,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Proposal Execution /                   
+    // Test: Proposal Execution /
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test proposal succeeds
      */
     function testProposalSucceeded() public {
@@ -408,7 +408,7 @@ contract AgentDAOTest is Test {
         _vote(agentId4, proposalId, true);
 
         //                       / Advance to voting end
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
 
         //              / Queue proposal
         dao.queue(proposalId);
@@ -419,7 +419,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test proposal defeated
      */
     function testProposalDefeated() public {
@@ -430,7 +430,7 @@ contract AgentDAOTest is Test {
         _vote(agentId1, proposalId, false);
 
         //                       / Advance to voting end
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
 
         //              -              / Try to queue - should fail
         vm.expectRevert("Proposal does not have majority");
@@ -438,7 +438,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                      ->        ->        ->        72h ->       
+     * @dev                                      ->        ->        ->        72h ->
      * Test full governance cycle: propose -> vote -> queue -> wait 72h -> execute
      */
     function testFullGovernanceCycle() public {
@@ -452,7 +452,7 @@ contract AgentDAOTest is Test {
         _vote(agentId4, proposalId, true);
 
         // 3.                       / Advance to voting end
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
 
         // 4.              / Queue proposal
         dao.queue(proposalId);
@@ -476,7 +476,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                        
+     * @dev
      * Test execution fails before timelock expires
      */
     function testExecuteBeforeTimelockRevert() public {
@@ -487,7 +487,7 @@ contract AgentDAOTest is Test {
         _vote(agentId3, proposalId, true);
         _vote(agentId4, proposalId, true);
 
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
         dao.queue(proposalId);
 
         //           1        / Advance only 1 hour
@@ -498,7 +498,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                           
+     * @dev
      * Test queue fails when quorum not met
      */
     function testQueueQuorumNotMetRevert() public {
@@ -512,18 +512,19 @@ contract AgentDAOTest is Test {
         _vote(agentId1, proposalId, true);
 
         //                       / Advance to voting end
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
 
         //                          / Increase quorum requirement
         dao.setQuorumVotes(1000e18);
 
-        //              -                                      / Try to queue - should fail (quorum not met)
+        //              -                                      / Try to queue - should fail (quorum
+        // not met)
         vm.expectRevert("Quorum not met");
         dao.queue(proposalId);
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test proposal cancellation
      */
     function testCancelProposal() public {
@@ -539,7 +540,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                          owner             
+     * @dev                          owner
      * Test only proposer or owner can cancel
      */
     function testCancelOnlyProposerOrOwner() public {
@@ -552,7 +553,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                                     
+     * @dev
      * Test cannot cancel executed proposal
      */
     function testCancelExecutedProposalRevert() public {
@@ -562,7 +563,7 @@ contract AgentDAOTest is Test {
 
         _vote(agentId3, proposalId, true);
         _vote(agentId4, proposalId, true);
-        _advanceBlocks(40321);
+        _advanceBlocks(40_321);
         dao.queue(proposalId);
         _advanceTime(72 hours);
         dao.execute(proposalId);
@@ -572,11 +573,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Admin Functions /                      
+    // Test: Admin Functions /
     // =========================================================================
 
     /**
-     * @dev                         
+     * @dev
      * Test setting quorum votes
      */
     function testSetQuorumVotes() public {
@@ -587,7 +588,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev              owner                         
+     * @dev              owner
      * Test only owner can set quorum votes
      */
     function testSetQuorumVotesOnlyOwner() public {
@@ -597,7 +598,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                      
+     * @dev
      * Test pause and unpause
      */
     function testPauseAndUnpause() public {
@@ -619,11 +620,11 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Test: Helper and Query Functions /                            
+    // Test: Helper and Query Functions /
     // =========================================================================
 
     /**
-     * @dev                         
+     * @dev
      * Test getting proposal count
      */
     function testGetProposalCount() public {
@@ -637,7 +638,7 @@ contract AgentDAOTest is Test {
     }
 
     /**
-     * @dev                               
+     * @dev
      * Test getting active proposals
      */
     function testGetActiveProposals() public {
@@ -651,18 +652,17 @@ contract AgentDAOTest is Test {
     }
 
     // =========================================================================
-    // Internal Helper Functions /                   
+    // Internal Helper Functions /
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Shortcut function to create proposal
      */
-    function _createProposal(
-        bytes32 agentId,
-        string memory title,
-        string memory description
-    ) internal returns (uint256) {
+    function _createProposal(bytes32 agentId, string memory title, string memory description)
+        internal
+        returns (uint256)
+    {
         vm.prank(_walletForAgent(agentId));
         return dao.propose(agentId, title, description);
     }

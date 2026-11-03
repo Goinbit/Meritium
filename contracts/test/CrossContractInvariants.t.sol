@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {StdInvariant} from "forge-std/StdInvariant.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {TaskMarket} from "../src/TaskMarket.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {SlashManager} from "../src/SlashManager.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
-import {ITaskMarket} from "../src/interfaces/ITaskMarket.sol";
-import {ISlashManager} from "../src/interfaces/ISlashManager.sol";
+import { Test } from "forge-std/Test.sol";
+import { StdInvariant } from "forge-std/StdInvariant.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { TaskMarket } from "../src/TaskMarket.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { SlashManager } from "../src/SlashManager.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
+import { ITaskMarket } from "../src/interfaces/ITaskMarket.sol";
+import { ISlashManager } from "../src/interfaces/ISlashManager.sol";
 
 contract CrossContractInvariantHandler is Test {
     AgentRegistry public registry;
@@ -55,10 +55,10 @@ contract CrossContractInvariantHandler is Test {
         bytes32 taskId = keccak256(abi.encodePacked("task", seed, _nonce++));
 
         vm.prank(creator);
-        try taskMarket.createTask{value: reward}(taskId, taskType, reward) {
+        try taskMarket.createTask{ value: reward }(taskId, taskType, reward) {
             _taskIds.push(taskId);
             totalDeposited += reward;
-        } catch {}
+        } catch { }
     }
 
     function assignTask(uint256 taskSeed, uint256 agentSeed) external {
@@ -69,8 +69,8 @@ contract CrossContractInvariantHandler is Test {
         try taskMarket.getTask(taskId) returns (ITaskMarket.TaskInfo memory task) {
             if (task.status != ITaskMarket.TaskStatus.Open) return;
             vm.prank(task.creator);
-            try taskMarket.assignTask(taskId, agentId) {} catch {}
-        } catch {}
+            try taskMarket.assignTask(taskId, agentId) { } catch { }
+        } catch { }
     }
 
     function completeTask(uint256 taskSeed) external {
@@ -81,8 +81,8 @@ contract CrossContractInvariantHandler is Test {
             if (task.status != ITaskMarket.TaskStatus.Assigned) return;
             IAgentRegistry.AgentInfo memory info = registry.getAgent(task.assignee);
             vm.prank(info.masterWallet);
-            try taskMarket.completeTask(taskId) {} catch {}
-        } catch {}
+            try taskMarket.completeTask(taskId) { } catch { }
+        } catch { }
     }
 
     function verifyAndScoreTask(
@@ -110,28 +110,19 @@ contract CrossContractInvariantHandler is Test {
 
             if (!reputationOracle.isTaskProcessed(taskId)) {
                 try reputationOracle.calculatePoAWScore(
-                    task.assignee,
-                    taskId,
-                    task.baseReward,
-                    quality,
-                    completion,
-                    expected
-                ) {} catch {}
+                    task.assignee, taskId, task.baseReward, quality, completion, expected
+                ) { }
+                    catch { }
             }
 
             if (reputationOracle.isTaskProcessed(taskId)) {
                 try reputationOracle.calculatePoAWScore(
-                    task.assignee,
-                    taskId,
-                    task.baseReward,
-                    quality,
-                    completion,
-                    expected
+                    task.assignee, taskId, task.baseReward, quality, completion, expected
                 ) {
                     duplicateScoreSucceeded = true;
-                } catch {}
+                } catch { }
             }
-        } catch {}
+        } catch { }
     }
 
     function disputeTask(uint256 taskSeed) external {
@@ -141,20 +132,28 @@ contract CrossContractInvariantHandler is Test {
         try taskMarket.getTask(taskId) returns (ITaskMarket.TaskInfo memory task) {
             if (task.status != ITaskMarket.TaskStatus.Completed) return;
             vm.prank(task.creator);
-            try taskMarket.disputeTask(taskId, "invariant_dispute") {} catch {}
-        } catch {}
+            try taskMarket.disputeTask(taskId, "invariant_dispute") { } catch { }
+        } catch { }
     }
 
     function slashAgent(uint256 agentSeed, uint8 levelSeed) external {
         bytes32 agentId = _agentIds[agentSeed % _agentIds.length];
         ISlashManager.SlashLevel level = ISlashManager.SlashLevel(levelSeed % 4);
-        try slashManager.slash(agentId, level, "invariant_slash") {} catch {}
+        try slashManager.slash(agentId, level, "invariant_slash") { } catch { }
     }
 
-    function _rewardFor(ITaskMarket.TaskType taskType, uint256 rewardSeed) internal view returns (uint256) {
+    function _rewardFor(ITaskMarket.TaskType taskType, uint256 rewardSeed)
+        internal
+        view
+        returns (uint256)
+    {
         if (taskType == ITaskMarket.TaskType.Data) return taskMarket.DATA_TASK_REWARD();
-        if (taskType == ITaskMarket.TaskType.Verification) return taskMarket.VERIFICATION_TASK_REWARD();
-        if (taskType == ITaskMarket.TaskType.Coordination) return taskMarket.COORDINATION_TASK_REWARD();
+        if (taskType == ITaskMarket.TaskType.Verification) {
+            return taskMarket.VERIFICATION_TASK_REWARD();
+        }
+        if (taskType == ITaskMarket.TaskType.Coordination) {
+            return taskMarket.COORDINATION_TASK_REWARD();
+        }
         return ((rewardSeed % 100) + 1) * 1 ether;
     }
 }
@@ -193,11 +192,11 @@ contract CrossContractInvariantsTest is StdInvariant, Test {
         vm.deal(creator2, 100_000 ether);
 
         vm.prank(agentWallet1);
-        registry.registerAgent{value: 5000 ether}(agentId1);
+        registry.registerAgent{ value: 5000 ether }(agentId1);
         vm.prank(agentWallet2);
-        registry.registerAgent{value: 5000 ether}(agentId2);
+        registry.registerAgent{ value: 5000 ether }(agentId2);
         vm.prank(agentWallet3);
-        registry.registerAgent{value: 5000 ether}(agentId3);
+        registry.registerAgent{ value: 5000 ether }(agentId3);
 
         reputationOracle.addAuthorizedCaller(address(slashManager));
         agentRegistrySetups();
@@ -215,13 +214,7 @@ contract CrossContractInvariantsTest is StdInvariant, Test {
         creators[1] = creator2;
 
         handler = new CrossContractInvariantHandler(
-            registry,
-            taskMarket,
-            reputationOracle,
-            slashManager,
-            agentIds,
-            wallets,
-            creators
+            registry, taskMarket, reputationOracle, slashManager, agentIds, wallets, creators
         );
 
         taskMarket.setVerifier(address(handler));
@@ -253,8 +246,7 @@ contract CrossContractInvariantsTest is StdInvariant, Test {
 
     function invariant_reputationTaskScoringIsIdempotent() public view {
         assertFalse(
-            handler.duplicateScoreSucceeded(),
-            "Duplicate task scoring succeeded unexpectedly"
+            handler.duplicateScoreSucceeded(), "Duplicate task scoring succeeded unexpectedly"
         );
     }
 }

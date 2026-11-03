@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../../src/AgentRegistry.sol";
-import {TaskMarket} from "../../src/TaskMarket.sol";
-import {ReputationOracle} from "../../src/ReputationOracle.sol";
-import {SlashManager} from "../../src/SlashManager.sol";
-import {ITaskMarket} from "../../src/interfaces/ITaskMarket.sol";
-import {ISlashManager} from "../../src/interfaces/ISlashManager.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../../src/AgentRegistry.sol";
+import { TaskMarket } from "../../src/TaskMarket.sol";
+import { ReputationOracle } from "../../src/ReputationOracle.sol";
+import { SlashManager } from "../../src/SlashManager.sol";
+import { ITaskMarket } from "../../src/interfaces/ITaskMarket.sol";
+import { ISlashManager } from "../../src/interfaces/ISlashManager.sol";
 
 contract MeritiumStressTest is Test {
     uint256 private constant NUM_AGENTS = 30;
@@ -56,7 +56,7 @@ contract MeritiumStressTest is Test {
     function test_stress_register_30_agents() public {
         for (uint256 i = 0; i < NUM_AGENTS; i++) {
             vm.prank(agents[i]);
-            registry.registerAgent{value: 500 ether}(agentIds[i]);
+            registry.registerAgent{ value: 500 ether }(agentIds[i]);
         }
         assertEq(registry.totalAgents(), NUM_AGENTS);
     }
@@ -64,10 +64,12 @@ contract MeritiumStressTest is Test {
     function test_stress_task_pipeline_20_tasks() public {
         for (uint256 i = 0; i < NUM_TASKS; i++) {
             vm.prank(agents[i]);
-            registry.registerAgent{value: 500 ether}(agentIds[i]);
+            registry.registerAgent{ value: 500 ether }(agentIds[i]);
 
             vm.prank(creator);
-            taskMarket.createTask{value: 120 ether}(taskIds[i], ITaskMarket.TaskType.Data, 120 ether);
+            taskMarket.createTask{ value: 120 ether }(
+                taskIds[i], ITaskMarket.TaskType.Data, 120 ether
+            );
 
             vm.prank(creator);
             taskMarket.assignTask(taskIds[i], agentIds[i]);
@@ -80,14 +82,16 @@ contract MeritiumStressTest is Test {
         }
 
         for (uint256 i = 0; i < NUM_TASKS; i++) {
-            assertEq(uint8(taskMarket.getTask(taskIds[i]).status), uint8(ITaskMarket.TaskStatus.Verified));
+            assertEq(
+                uint8(taskMarket.getTask(taskIds[i]).status), uint8(ITaskMarket.TaskStatus.Verified)
+            );
         }
     }
 
     function test_stress_batch_slash() public {
         for (uint256 i = 0; i < NUM_AGENTS; i++) {
             vm.prank(agents[i]);
-            registry.registerAgent{value: 500 ether}(agentIds[i]);
+            registry.registerAgent{ value: 500 ether }(agentIds[i]);
         }
 
         for (uint256 i = 0; i < 10; i++) {

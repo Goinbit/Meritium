@@ -11,10 +11,7 @@ interface IMTCToken {
      * @dev 奖励铸造事件 / Reward Minted Event
      */
     event RewardMinted(
-        bytes32 indexed agentId,
-        uint256 amount,
-        bytes32 indexed taskId,
-        uint64 timestamp
+        bytes32 indexed agentId, uint256 amount, bytes32 indexed taskId, uint64 timestamp
     );
 
     /**
@@ -73,9 +70,7 @@ interface IMTCToken {
      * @param amount 转账金额 / Transfer amount
      * @return bool 是否成功 / Success flag
      */
-    function transferFrom(address from, address to, uint256 amount)
-        external
-        returns (bool);
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
 
     /**
      * @dev 获取授权余额 (ERC20 standard)
@@ -85,10 +80,7 @@ interface IMTCToken {
      * @param spender 被授权地址 / Spender address
      * @return uint256 授权余额 / Allowance amount
      */
-    function allowance(address owner, address spender)
-        external
-        view
-        returns (uint256);
+    function allowance(address owner, address spender) external view returns (uint256);
 
     /**
      * @dev 通过 PoAW 铸造奖励代币 (仅限授权调用)
@@ -98,8 +90,7 @@ interface IMTCToken {
      * @param amount 铸造金额 / Mint amount
      * @param taskId 相关任务 ID / Related task ID
      */
-    function mintReward(bytes32 agentId, uint256 amount, bytes32 taskId)
-        external;
+    function mintReward(bytes32 agentId, uint256 amount, bytes32 taskId) external;
 
     /**
      * @dev 获取已铸造总量

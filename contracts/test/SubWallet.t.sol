@@ -2,12 +2,12 @@
 pragma solidity ^0.8.24;
 
 import "forge-std/Test.sol";
-import {SubWallet} from "../src/SubWallet.sol";
-import {SubWalletFactory} from "../src/SubWalletFactory.sol";
+import { SubWallet } from "../src/SubWallet.sol";
+import { SubWalletFactory } from "../src/SubWalletFactory.sol";
 
 /**
  * @title SubWallet Test Suite
- * @dev SubWallet     SubWalletFactory                      
+ * @dev SubWallet     SubWalletFactory
  * Complete test suite for SubWallet and SubWalletFactory
  *
  *                    / Focus on security:
@@ -19,7 +19,7 @@ import {SubWalletFactory} from "../src/SubWalletFactory.sol";
  */
 contract SubWalletTest is Test {
     // =========================================================================
-    // Test Setup /             
+    // Test Setup /
     // =========================================================================
 
     SubWallet public subWallet;
@@ -32,25 +32,13 @@ contract SubWalletTest is Test {
 
     uint256 constant DEFAULT_DAILY_LIMIT = 0.5 ether;
 
-    event TransferToMaster(
-        address indexed masterWallet,
-        uint256 amount,
-        uint64 timestamp
-    );
+    event TransferToMaster(address indexed masterWallet, uint256 amount, uint64 timestamp);
 
     event GasLimitUpdated(uint256 newDailyLimit);
     event WhitelistedContractAdded(address indexed contractAddress);
     event WhitelistedContractRemoved(address indexed contractAddress);
-    event GasPaid(
-        address indexed targetContract,
-        uint256 amount,
-        uint64 timestamp
-    );
-    event EmergencyWithdraw(
-        address indexed masterWallet,
-        uint256 amount,
-        uint64 timestamp
-    );
+    event GasPaid(address indexed targetContract, uint256 amount, uint64 timestamp);
+    event EmergencyWithdraw(address indexed masterWallet, uint256 amount, uint64 timestamp);
     event DailyGasReset(uint256 day, uint64 timestamp);
 
     function setUp() public {
@@ -71,20 +59,20 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Immutability Tests /                   
+    // Immutability Tests /
     // =========================================================================
 
     /**
-     * @dev        Master Wallet          
+     * @dev        Master Wallet
      * Test that masterWallet cannot be changed
      */
     function testMasterWalletImmutable() public {
         //                 / Verify initial value
         assertEq(subWallet.getMasterWallet(), masterWallet);
 
-        //                                Master Wallet                setter   
+        //                                Master Wallet                setter
         // Try to change via other methods (there should be no setter)
-        //                                  
+        //
         bytes memory code = address(subWallet).code;
         //                       selfdestruct / Check no selfdestruct
         assertFalse(
@@ -94,52 +82,50 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        Operator          
+     * @dev        Operator
      * Test that operator address is immutable
      */
     function testOperatorImmutable() public {
         //        operator           / Verify operator initial value
         assertEq(subWallet.operator(), operator);
 
-        //              setter                    setter   
+        //              setter                    setter
         // Cannot be changed through setter (no setter exists)
     }
 
     /**
-     * @dev                    delegatecall             
+     * @dev                    delegatecall
      * Test that delegatecall cannot modify critical state
      */
     function testNoDelegatecall() public {
         // SubWallet                    fallback / Should reject all fallbacks
-        (bool success, ) = address(subWallet).call(
-            abi.encodeWithSignature("nonExistentFunction()")
-        );
+        (bool success,) = address(subWallet).call(abi.encodeWithSignature("nonExistentFunction()"));
         assertFalse(success, "Fallback should not succeed");
     }
 
     /**
-     * @dev           selfdestruct       
+     * @dev           selfdestruct
      * Test that there is no selfdestruct functionality
      */
     function testNoSelfdestruct() public {
         uint256 balanceBefore = address(subWallet).balance;
-        //                    selfdestruct                              
+        //                    selfdestruct
         // Even if attempted, contract should persist
         vm.prank(attacker);
-        (bool success, ) = address(subWallet).call{value: 1 ether}(
+        (bool success,) = address(subWallet).call{ value: 1 ether }(
             abi.encodeWithSignature("selfdestruct(address)", attacker)
         );
-        //                                                    
+        //
         // Balance should remain unchanged regardless of call result
         assertGe(address(subWallet).balance, balanceBefore - 1 ether);
     }
 
     // =========================================================================
-    // Transfer to Master Tests / transferToMaster       
+    // Transfer to Master Tests / transferToMaster
     // =========================================================================
 
     /**
-     * @dev                 transferToMaster       
+     * @dev                 transferToMaster
      * Test normal transferToMaster operation
      */
     function testTransferToMaster() public {
@@ -167,7 +153,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        transferToMaster     Operator          
+     * @dev        transferToMaster     Operator
      * Test that only operator can call transferToMaster
      */
     function testTransferToMasterOperatorOnly() public {
@@ -185,7 +171,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        transferToMaster                               
+     * @dev        transferToMaster
      * Test that transferToMaster cannot redirect to other addresses
      *                                / This is the most critical security test
      */
@@ -201,17 +187,15 @@ contract SubWalletTest is Test {
         uint256 masterBalanceBefore = masterWallet.balance;
         uint256 maliciousBalanceBefore = maliciousContract.balance;
 
-        //           operator                              
+        //           operator
         // Even operator cannot change the destination
         vm.prank(operator);
         subWallet.transferToMaster(amount);
 
-        //                    masterWallet                        
+        //                    masterWallet
         // Funds must go to masterWallet, not anywhere else
         assertEq(
-            masterWallet.balance,
-            masterBalanceBefore + amount,
-            "Funds must go to masterWallet"
+            masterWallet.balance, masterBalanceBefore + amount, "Funds must go to masterWallet"
         );
         assertEq(
             maliciousContract.balance,
@@ -221,7 +205,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        transferToMaster                
+     * @dev        transferToMaster
      * Test balance validation in transferToMaster
      */
     function testTransferToMasterInsufficientBalance() public {
@@ -233,7 +217,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        transferToMaster                
+     * @dev        transferToMaster
      * Test amount validation in transferToMaster
      */
     function testTransferToMasterZeroAmount() public {
@@ -243,13 +227,13 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        transferToMaster                
+     * @dev        transferToMaster
      * Test reentrancy protection in transferToMaster
      */
     function testTransferToMasterNonReentrant() public {
-        //                    nonReentrant                   
+        //                    nonReentrant
         // This verifies the nonReentrant modifier is present
-        //        SubWallet           ReentrancyGuard                        
+        //        SubWallet           ReentrancyGuard
 
         uint256 amount = 1 ether;
         vm.prank(operator);
@@ -258,11 +242,11 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Daily Gas Limit Tests /                
+    // Daily Gas Limit Tests /
     // =========================================================================
 
     /**
-     * @dev              Gas          
+     * @dev              Gas
      * Test setting daily gas limit
      */
     function testSetDailyGasLimit() public {
@@ -277,7 +261,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev              Master              Gas          
+     * @dev              Master              Gas
      * Test only master can set daily gas limit
      */
     function testSetDailyGasLimitOnlyMaster() public {
@@ -295,21 +279,19 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        Gas                            
+     * @dev        Gas
      * Test minimum daily gas limit enforcement
      */
     function testSetDailyGasLimitMinimum() public {
         uint256 tooLow = 0.05 ether; //                 / Below minimum
 
         vm.prank(masterWallet);
-        vm.expectRevert(
-            "SubWallet: daily limit too low (minimum 0.1 ether)"
-        );
+        vm.expectRevert("SubWallet: daily limit too low (minimum 0.1 ether)");
         subWallet.setDailyGasLimit(tooLow);
     }
 
     /**
-     * @dev        Gas                         
+     * @dev        Gas
      * Test automatic daily gas reset
      */
     function testDailyGasReset() public {
@@ -325,14 +307,14 @@ contract SubWalletTest is Test {
         assertEq(subWallet.getTodayGasSpent(), amount1);
 
         //                    / Fast forward more than a day
-        vm.warp(block.timestamp + 86401);
+        vm.warp(block.timestamp + 86_401);
 
         //                 / Verify reset
         assertEq(subWallet.getTodayGasSpent(), 0);
     }
 
     /**
-     * @dev              Gas                   
+     * @dev              Gas
      * Test payGas fails when daily limit exceeded
      */
     function testPayGasLimitExceeded() public {
@@ -349,7 +331,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        payGas             
+     * @dev        payGas
      * Test normal payGas operation
      */
     function testPayGasNormal() public {
@@ -367,19 +349,13 @@ contract SubWalletTest is Test {
         subWallet.payGas(whitelistContract, amount);
 
         //              / Verify transfer
-        assertEq(
-            whitelistContract.balance,
-            contractBalanceBefore + amount
-        );
-        assertEq(
-            address(subWallet).balance,
-            subWalletBalanceBefore - amount
-        );
+        assertEq(whitelistContract.balance, contractBalanceBefore + amount);
+        assertEq(address(subWallet).balance, subWalletBalanceBefore - amount);
         assertEq(subWallet.getTodayGasSpent(), amount);
     }
 
     /**
-     * @dev        payGas                      
+     * @dev        payGas
      * Test payGas only works with whitelisted contracts
      */
     function testPayGasWhitelistOnly() public {
@@ -392,11 +368,11 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Whitelist Management Tests /                      
+    // Whitelist Management Tests /
     // =========================================================================
 
     /**
-     * @dev                            
+     * @dev
      * Test adding whitelisted contract
      */
     function testAddWhitelistedContract() public {
@@ -409,7 +385,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev                            
+     * @dev
      * Test removing whitelisted contract
      */
     function testRemoveWhitelistedContract() public {
@@ -428,7 +404,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev              Master                      
+     * @dev              Master
      * Test only master can manage whitelist
      */
     function testWhitelistOnlyMaster() public {
@@ -444,7 +420,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev                                  
+     * @dev
      * Test getting all whitelisted contracts
      */
     function testGetWhitelistedContracts() public {
@@ -464,11 +440,11 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Emergency Functions Tests /                   
+    // Emergency Functions Tests /
     // =========================================================================
 
     /**
-     * @dev                   
+     * @dev
      * Test emergency withdrawal
      */
     function testEmergencyWithdraw() public {
@@ -477,23 +453,16 @@ contract SubWalletTest is Test {
 
         vm.prank(masterWallet);
         vm.expectEmit(true, false, false, true);
-        emit EmergencyWithdraw(
-            masterWallet,
-            balanceBefore,
-            uint64(block.timestamp)
-        );
+        emit EmergencyWithdraw(masterWallet, balanceBefore, uint64(block.timestamp));
         subWallet.emergencyWithdraw();
 
         //                             / Verify all funds transferred
         assertEq(address(subWallet).balance, 0);
-        assertEq(
-            masterWallet.balance,
-            masterBalanceBefore + balanceBefore
-        );
+        assertEq(masterWallet.balance, masterBalanceBefore + balanceBefore);
     }
 
     /**
-     * @dev              Master                   
+     * @dev              Master
      * Test only master can do emergency withdrawal
      */
     function testEmergencyWithdrawOnlyMaster() public {
@@ -509,7 +478,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev                   
+     * @dev
      * Test balance query
      */
     function testGetBalance() public {
@@ -518,7 +487,7 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Receive & Fallback Tests /                      
+    // Receive & Fallback Tests /
     // =========================================================================
 
     /**
@@ -529,28 +498,23 @@ contract SubWalletTest is Test {
         uint256 balanceBefore = address(subWallet).balance;
 
         //           SubWallet        / Send directly to SubWallet
-        (bool success, ) = address(subWallet).call{value: amount}("");
+        (bool success,) = address(subWallet).call{ value: amount }("");
         require(success);
 
-        assertEq(
-            address(subWallet).balance,
-            balanceBefore + amount
-        );
+        assertEq(address(subWallet).balance, balanceBefore + amount);
     }
 
     /**
-     * @dev                         
+     * @dev
      * Test fallback rejection
      */
     function testNoFallback() public {
-        (bool success, ) = address(subWallet).call(
-            abi.encodeWithSignature("unknownFunction()")
-        );
+        (bool success,) = address(subWallet).call(abi.encodeWithSignature("unknownFunction()"));
         assertFalse(success);
     }
 
     // =========================================================================
-    // SubWalletFactory Tests / SubWalletFactory       
+    // SubWalletFactory Tests / SubWalletFactory
     // =========================================================================
 
     /**
@@ -570,7 +534,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev        CREATE2                
+     * @dev        CREATE2
      * Test CREATE2 deterministic address
      */
     function testFactoryCREATE2Deterministic() public {
@@ -588,7 +552,7 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev                               
+     * @dev
      * Test factory prevents duplicate creation
      */
     function testFactoryNoDuplicate() public {
@@ -599,14 +563,12 @@ contract SubWalletTest is Test {
         factory.createSubWallet(master, op);
 
         //                             / Second creation should fail
-        vm.expectRevert(
-            "SubWalletFactory: SubWallet already exists for this master"
-        );
+        vm.expectRevert("SubWalletFactory: SubWallet already exists for this master");
         factory.createSubWallet(master, op);
     }
 
     /**
-     * @dev                         
+     * @dev
      * Test factory query functions
      */
     function testFactoryQueryFunctions() public {
@@ -633,14 +595,14 @@ contract SubWalletTest is Test {
     }
 
     // =========================================================================
-    // Complete Security Scenario /                   
+    // Complete Security Scenario /
     // =========================================================================
 
     /**
-     * @dev                                                                               
+     * @dev
      * Complete security scenario: create     fund     operate     withdraw     verify immutability
      *
-     *                                                                                              
+     *
      * This test simulates the full lifecycle and verifies funds cannot be redirected at any step
      */
     function testFullSecurityScenario() public {
@@ -661,7 +623,8 @@ contract SubWalletTest is Test {
         vm.prank(testMaster);
         testWallet.setDailyGasLimit(10 ether);
 
-        //        4: Operator                      Gas          / Step 4: Operator performs operations
+        //        4: Operator                      Gas          / Step 4: Operator performs
+        // operations
         uint256 gasAmount = 5 ether;
         vm.prank(testOp);
         testWallet.payGas(systemContract, gasAmount);
@@ -670,24 +633,22 @@ contract SubWalletTest is Test {
         assertEq(systemContract.balance, gasAmount);
         assertEq(address(testWallet).balance, 50 ether - gasAmount);
 
-        //        5: Operator              transferToMaster              / Step 5: Operator withdraws via transferToMaster
+        //        5: Operator              transferToMaster              / Step 5: Operator
+        // withdraws via transferToMaster
         uint256 withdrawAmount = 20 ether;
         vm.prank(testOp);
         testWallet.transferToMaster(withdrawAmount);
 
         //                    Master Wallet / Verify funds go to Master Wallet
         assertEq(testMaster.balance, withdrawAmount);
-        assertEq(
-            address(testWallet).balance,
-            50 ether - gasAmount - withdrawAmount
-        );
+        assertEq(address(testWallet).balance, 50 ether - gasAmount - withdrawAmount);
 
-        //        6:                                                  / Step 6: Verify funds CANNOT go anywhere else
-        //                          / Create malicious contract address
+        //        6:                                                  / Step 6: Verify funds CANNOT
+        // go anywhere else / Create malicious contract address
         address badContract = makeAddr("badContract");
         uint256 badContractBalanceBefore = badContract.balance;
 
-        // Operator              transferToMaster                     
+        // Operator              transferToMaster
         // Operator can only use transferToMaster, cannot change destination
         vm.prank(testOp);
         testWallet.transferToMaster(10 ether);
@@ -695,7 +656,8 @@ contract SubWalletTest is Test {
         //                                            / Bad contract should receive nothing
         assertEq(badContract.balance, badContractBalanceBefore);
 
-        //        Master                                                  / Only master can emergency withdraw
+        //        Master                                                  / Only master can
+        // emergency withdraw
         uint256 remainingBalance = address(testWallet).balance;
         vm.prank(testMaster);
         testWallet.emergencyWithdraw();
@@ -703,13 +665,13 @@ contract SubWalletTest is Test {
         assertEq(testMaster.balance, withdrawAmount + 10 ether + remainingBalance);
         assertEq(address(testWallet).balance, 0);
 
-        //                masterWallet           contract        immutable          
+        //                masterWallet           contract        immutable
         // Final verification: masterWallet address matches the immutable value
         assertEq(testWallet.getMasterWallet(), testMaster);
     }
 
     /**
-     * @dev                               
+     * @dev
      * Test constructor parameter validation
      */
     function testConstructorValidation() public {
@@ -727,12 +689,12 @@ contract SubWalletTest is Test {
     }
 
     /**
-     * @dev                                              
+     * @dev
      * Test atomicity and non-reentrancy of multiple operations
      */
     function testNonReentrantProtection() public {
         // SubWallet        nonReentrant        transferToMaster     payGas
-        //                                        
+        //
         // SubWallet uses nonReentrant on transferToMaster and payGas
         // This prevents recursive calls and reentrancy attacks
 

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
-import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
+import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
 
 /**
  * @title AgentRegistry Test Suite
@@ -11,7 +11,7 @@ import {IAgentRegistry} from "../src/interfaces/IAgentRegistry.sol";
  */
 contract AgentRegistryTest is Test {
     // =========================================================================
-    // Test State /             
+    // Test State /
     // =========================================================================
 
     AgentRegistry public registry;
@@ -24,7 +24,7 @@ contract AgentRegistryTest is Test {
     bytes32 public agentId3;
 
     // =========================================================================
-    // Setup /                
+    // Setup /
     // =========================================================================
 
     function setUp() public {
@@ -43,23 +43,23 @@ contract AgentRegistryTest is Test {
         registry = new AgentRegistry();
 
         // Fund test accounts
-        vm.deal(agent1, 20000 ether);
-        vm.deal(agent2, 20000 ether);
-        vm.deal(agent3, 20000 ether);
+        vm.deal(agent1, 20_000 ether);
+        vm.deal(agent2, 20_000 ether);
+        vm.deal(agent3, 20_000 ether);
     }
 
     // =========================================================================
-    // Registration Tests /             
+    // Registration Tests /
     // =========================================================================
 
     /**
      * testRegisterAgentTier1
-     *                       Tier 1                  Agent             
+     *                       Tier 1                  Agent
      * Test purpose: Verify Tier 1 (minimum stake) agent registration
      */
     function testRegisterAgentTier1() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
@@ -73,12 +73,12 @@ contract AgentRegistryTest is Test {
 
     /**
      * testRegisterAgentTier2
-     *                       Tier 2 Agent             
+     *                       Tier 2 Agent
      * Test purpose: Verify Tier 2 agent registration
      */
     function testRegisterAgentTier2() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 2000 ether}(agentId1);
+        registry.registerAgent{ value: 2000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
@@ -88,12 +88,12 @@ contract AgentRegistryTest is Test {
 
     /**
      * testRegisterAgentTier3
-     *                       Tier 3 Agent             
+     *                       Tier 3 Agent
      * Test purpose: Verify Tier 3 agent registration
      */
     function testRegisterAgentTier3() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 5000 ether}(agentId1);
+        registry.registerAgent{ value: 5000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
@@ -103,58 +103,56 @@ contract AgentRegistryTest is Test {
 
     /**
      * testRegisterAgentTier4
-     *                       Tier 4                  Agent             
+     *                       Tier 4                  Agent
      * Test purpose: Verify Tier 4 (maximum stake) agent registration
      */
     function testRegisterAgentTier4() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 15000 ether}(agentId1);
+        registry.registerAgent{ value: 15_000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
         assertEq(agentInfo.tier, 4);
-        assertEq(agentInfo.stakedAmount, 15000 ether);
+        assertEq(agentInfo.stakedAmount, 15_000 ether);
         assertTrue(agentInfo.isActive);
     }
 
     /**
      * testRegisterAgentInsufficientStake
-     *                                                 
+     *
      * Test purpose: Verify registration fails with insufficient stake
      */
     function testRegisterAgentInsufficientStake() public {
         vm.prank(agent1);
-        vm.expectRevert(
-            bytes("AgentRegistry: insufficient stake (minimum 500 MTC)")
-        );
-        registry.registerAgent{value: 499 ether}(agentId1);
+        vm.expectRevert(bytes("AgentRegistry: insufficient stake (minimum 500 MTC)"));
+        registry.registerAgent{ value: 499 ether }(agentId1);
     }
 
     /**
      * testRegisterAgentZeroAgentId
-     *                          agentId             
+     *                          agentId
      * Test purpose: Verify registration fails with zero agentId
      */
     function testRegisterAgentZeroAgentId() public {
         vm.prank(agent1);
         vm.expectRevert(bytes("AgentRegistry: agentId cannot be zero"));
-        registry.registerAgent{value: 500 ether}(bytes32(0));
+        registry.registerAgent{ value: 500 ether }(bytes32(0));
     }
 
     /**
      * testRegisterAgentDuplicate
-     *                                         agentId       
+     *                                         agentId
      * Test purpose: Verify duplicate registration with same agentId fails
      */
     function testRegisterAgentDuplicate() public {
         // Register first time
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Try register again with same ID
         vm.prank(agent2);
         vm.expectRevert(bytes("AgentRegistry: agent already registered"));
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
     }
 
     /**
@@ -165,41 +163,39 @@ contract AgentRegistryTest is Test {
     function testRegisterAgentWalletAlreadyHasAgent() public {
         // Register first agent
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Try register second agent with same wallet
         vm.prank(agent1);
-        vm.expectRevert(
-            bytes("AgentRegistry: wallet already has an agent")
-        );
-        registry.registerAgent{value: 500 ether}(agentId2);
+        vm.expectRevert(bytes("AgentRegistry: wallet already has an agent"));
+        registry.registerAgent{ value: 500 ether }(agentId2);
     }
 
     /**
      * testRegisterAgentEventEmission
-     *                                              
+     *
      * Test purpose: Verify AgentRegistered event is emitted correctly
      */
     function testRegisterAgentEventEmission() public {
         vm.prank(agent1);
         vm.expectEmit(true, true, true, true);
         emit IAgentRegistry.AgentRegistered(agentId1, agent1, 1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
     }
 
     // =========================================================================
-    // Deactivation Tests /             
+    // Deactivation Tests /
     // =========================================================================
 
     /**
      * testDeactivateAgent
-     *                       Agent                            
+     *                       Agent
      * Test purpose: Verify agent deactivation and stake refund
      */
     function testDeactivateAgent() public {
         // Register agent
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Get balance before deactivation
         uint256 balanceBefore = agent1.balance;
@@ -219,13 +215,13 @@ contract AgentRegistryTest is Test {
 
     /**
      * testDeactivateAgentUnauthorized
-     *                          owner        Agent       
+     *                          owner        Agent
      * Test purpose: Verify non-owner cannot deactivate agent
      */
     function testDeactivateAgentUnauthorized() public {
         // Register agent
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Try deactivate from different address
         vm.prank(agent2);
@@ -235,7 +231,7 @@ contract AgentRegistryTest is Test {
 
     /**
      * testDeactivateAgentNotFound
-     *                                         Agent       
+     *                                         Agent
      * Test purpose: Verify deactivating non-existent agent fails
      */
     function testDeactivateAgentNotFound() public {
@@ -246,13 +242,13 @@ contract AgentRegistryTest is Test {
 
     /**
      * testDeactivateAgentAlreadyInactive
-     *                                         Agent       
+     *                                         Agent
      * Test purpose: Verify deactivating already inactive agent fails
      */
     function testDeactivateAgentAlreadyInactive() public {
         // Register and deactivate
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
         registry.deactivateAgent(agentId1);
@@ -265,12 +261,12 @@ contract AgentRegistryTest is Test {
 
     /**
      * testDeactivateAgentEventEmission
-     *                                              
+     *
      * Test purpose: Verify deactivation events are emitted correctly
      */
     function testDeactivateAgentEventEmission() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
         vm.expectEmit(true, true, true, true);
@@ -279,7 +275,7 @@ contract AgentRegistryTest is Test {
     }
 
     // =========================================================================
-    // Tier Upgrade Tests /                   
+    // Tier Upgrade Tests /
     // =========================================================================
 
     /**
@@ -290,11 +286,11 @@ contract AgentRegistryTest is Test {
     function testUpgradeTierTier1toTier2() public {
         // Register as Tier 1
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Upgrade to Tier 2 (need 1500 more ether)
         vm.prank(agent1);
-        registry.upgradeTier{value: 1500 ether}(agentId1);
+        registry.upgradeTier{ value: 1500 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
         assertEq(agentInfo.tier, 2);
@@ -308,10 +304,10 @@ contract AgentRegistryTest is Test {
      */
     function testUpgradeTierTier2toTier3() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 2000 ether}(agentId1);
+        registry.registerAgent{ value: 2000 ether }(agentId1);
 
         vm.prank(agent1);
-        registry.upgradeTier{value: 3000 ether}(agentId1);
+        registry.upgradeTier{ value: 3000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
         assertEq(agentInfo.tier, 3);
@@ -325,118 +321,116 @@ contract AgentRegistryTest is Test {
      */
     function testUpgradeTierTier3toTier4() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 5000 ether}(agentId1);
+        registry.registerAgent{ value: 5000 ether }(agentId1);
 
         vm.prank(agent1);
-        registry.upgradeTier{value: 10000 ether}(agentId1);
+        registry.upgradeTier{ value: 10_000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
         assertEq(agentInfo.tier, 4);
-        assertEq(agentInfo.stakedAmount, 15000 ether);
+        assertEq(agentInfo.stakedAmount, 15_000 ether);
     }
 
     /**
      * testUpgradeTierAlreadyMax
-     *                                                 
+     *
      * Test purpose: Verify upgrade fails when already at max tier
      */
     function testUpgradeTierAlreadyMax() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 15000 ether}(agentId1);
+        registry.registerAgent{ value: 15_000 ether }(agentId1);
 
         vm.prank(agent1);
         vm.expectRevert(bytes("AgentRegistry: already at max tier"));
-        registry.upgradeTier{value: 1 ether}(agentId1);
+        registry.upgradeTier{ value: 1 ether }(agentId1);
     }
 
     /**
      * testUpgradeTierInsufficientStake
-     *                                              
+     *
      * Test purpose: Verify upgrade fails with insufficient additional stake
      */
     function testUpgradeTierInsufficientStake() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
-        vm.expectRevert(
-            bytes("AgentRegistry: insufficient upgrade stake")
-        );
-        registry.upgradeTier{value: 1000 ether}(agentId1);
+        vm.expectRevert(bytes("AgentRegistry: insufficient upgrade stake"));
+        registry.upgradeTier{ value: 1000 ether }(agentId1);
     }
 
     /**
      * testUpgradeTierOverpayFails
-     *                                                    
+     *
      * Test purpose: Verify upgrade fails when sending more than exact required stake
      */
     function testUpgradeTierOverpayFails() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
         vm.expectRevert(bytes("AgentRegistry: exact upgrade stake required"));
-        registry.upgradeTier{value: 1600 ether}(agentId1);
+        registry.upgradeTier{ value: 1600 ether }(agentId1);
     }
 
     /**
      * testUpgradeTierUnauthorized
-     *                          owner        Agent       
+     *                          owner        Agent
      * Test purpose: Verify non-owner cannot upgrade agent
      */
     function testUpgradeTierUnauthorized() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2);
         vm.expectRevert(bytes("AgentRegistry: unauthorized"));
-        registry.upgradeTier{value: 1500 ether}(agentId1);
+        registry.upgradeTier{ value: 1500 ether }(agentId1);
     }
 
     /**
      * testUpgradeTierInactiveAgent
-     *                                      Agent       
+     *                                      Agent
      * Test purpose: Verify upgrade fails for inactive agent
      */
     function testUpgradeTierInactiveAgent() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
         registry.deactivateAgent(agentId1);
 
         vm.prank(agent1);
         vm.expectRevert(bytes("AgentRegistry: agent inactive"));
-        registry.upgradeTier{value: 1500 ether}(agentId1);
+        registry.upgradeTier{ value: 1500 ether }(agentId1);
     }
 
     /**
      * testUpgradeTierEventEmission
-     *                                              
+     *
      * Test purpose: Verify tier upgrade event is emitted correctly
      */
     function testUpgradeTierEventEmission() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent1);
         vm.expectEmit(true, true, true, true);
         emit IAgentRegistry.TierUpgraded(agentId1, 1, 2);
-        registry.upgradeTier{value: 1500 ether}(agentId1);
+        registry.upgradeTier{ value: 1500 ether }(agentId1);
     }
 
     // =========================================================================
-    // Query Tests /             
+    // Query Tests /
     // =========================================================================
 
     /**
      * testGetAgent
-     *                       getAgent              Agent       
+     *                       getAgent              Agent
      * Test purpose: Verify getAgent returns correct agent info
      */
     function testGetAgent() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
@@ -452,11 +446,9 @@ contract AgentRegistryTest is Test {
      */
     function testGetAgentByWallet() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
-        IAgentRegistry.AgentInfo memory agentInfo = registry.getAgentByWallet(
-            agent1
-        );
+        IAgentRegistry.AgentInfo memory agentInfo = registry.getAgentByWallet(agent1);
 
         assertEq(agentInfo.agentId, agentId1);
         assertEq(agentInfo.masterWallet, agent1);
@@ -464,13 +456,11 @@ contract AgentRegistryTest is Test {
 
     /**
      * testGetAgentByWalletNotFound
-     *                                                             
+     *
      * Test purpose: Verify getAgentByWallet for unregistered wallet returns default
      */
     function testGetAgentByWalletNotFound() public view {
-        IAgentRegistry.AgentInfo memory agentInfo = registry.getAgentByWallet(
-            agent1
-        );
+        IAgentRegistry.AgentInfo memory agentInfo = registry.getAgentByWallet(agent1);
 
         assertEq(agentInfo.agentId, bytes32(0));
         assertEq(agentInfo.masterWallet, address(0));
@@ -478,53 +468,53 @@ contract AgentRegistryTest is Test {
 
     /**
      * testIsRegistered
-     *                       isRegistered                         
+     *                       isRegistered
      * Test purpose: Verify isRegistered returns correct status
      */
     function testIsRegistered() public {
         assertFalse(registry.isRegistered(agentId1));
 
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         assertTrue(registry.isRegistered(agentId1));
     }
 
     /**
      * testTotalAgents
-     *                       totalAgents             
+     *                       totalAgents
      * Test purpose: Verify totalAgents count is accurate
      */
     function testTotalAgents() public {
         assertEq(registry.totalAgents(), 0);
 
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
         assertEq(registry.totalAgents(), 1);
 
         vm.prank(agent2);
-        registry.registerAgent{value: 2000 ether}(agentId2);
+        registry.registerAgent{ value: 2000 ether }(agentId2);
         assertEq(registry.totalAgents(), 2);
 
         vm.prank(agent3);
-        registry.registerAgent{value: 5000 ether}(agentId3);
+        registry.registerAgent{ value: 5000 ether }(agentId3);
         assertEq(registry.totalAgents(), 3);
     }
 
     /**
      * testGetAgentCountByTier
-     *                                      Agent       
+     *                                      Agent
      * Test purpose: Verify agent count by tier is accurate
      */
     function testGetAgentCountByTier() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2);
-        registry.registerAgent{value: 2000 ether}(agentId2);
+        registry.registerAgent{ value: 2000 ether }(agentId2);
 
         vm.prank(agent3);
-        registry.registerAgent{value: 2000 ether}(agentId3);
+        registry.registerAgent{ value: 2000 ether }(agentId3);
 
         assertEq(registry.getAgentCountByTier(1), 1);
         assertEq(registry.getAgentCountByTier(2), 2);
@@ -533,7 +523,7 @@ contract AgentRegistryTest is Test {
     }
 
     // =========================================================================
-    // Pagination Tests /                   
+    // Pagination Tests /
     // =========================================================================
 
     /**
@@ -544,19 +534,16 @@ contract AgentRegistryTest is Test {
     function testGetActiveAgentIds() public {
         // Register 3 agents
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         vm.prank(agent3);
-        registry.registerAgent{value: 500 ether}(agentId3);
+        registry.registerAgent{ value: 500 ether }(agentId3);
 
         // Query all
-        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(
-            0,
-            10
-        );
+        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(0, 10);
 
         assertEq(total, 3);
         assertEq(ids.length, 3);
@@ -564,7 +551,7 @@ contract AgentRegistryTest is Test {
 
     /**
      * testGetActiveAgentIdsPagination
-     *                                              
+     *
      * Test purpose: Verify pagination parameters work correctly
      */
     function testGetActiveAgentIdsPagination() public {
@@ -577,22 +564,21 @@ contract AgentRegistryTest is Test {
             ids[i] = keccak256(abi.encodePacked("agent", i));
             vm.deal(wallets[i], 1000 ether);
             vm.prank(wallets[i]);
-            registry.registerAgent{value: 500 ether}(ids[i]);
+            registry.registerAgent{ value: 500 ether }(ids[i]);
         }
 
         // Query with limit 2
-        (bytes32[] memory pageIds, uint256 total) = registry
-            .getActiveAgentIds(0, 2);
+        (bytes32[] memory pageIds, uint256 total) = registry.getActiveAgentIds(0, 2);
 
         assertEq(total, 5);
         assertEq(pageIds.length, 2);
 
         // Query next page
-        (bytes32[] memory pageIds2, ) = registry.getActiveAgentIds(2, 2);
+        (bytes32[] memory pageIds2,) = registry.getActiveAgentIds(2, 2);
         assertEq(pageIds2.length, 2);
 
         // Query last page
-        (bytes32[] memory pageIds3, ) = registry.getActiveAgentIds(4, 2);
+        (bytes32[] memory pageIds3,) = registry.getActiveAgentIds(4, 2);
         assertEq(pageIds3.length, 1);
     }
 
@@ -603,19 +589,16 @@ contract AgentRegistryTest is Test {
      */
     function testGetActiveAgentIdsExcludesInactive() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         // Deactivate one agent
         vm.prank(agent1);
         registry.deactivateAgent(agentId1);
 
-        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(
-            0,
-            10
-        );
+        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(0, 10);
 
         assertEq(total, 1);
         assertEq(ids.length, 1);
@@ -623,18 +606,18 @@ contract AgentRegistryTest is Test {
     }
 
     // =========================================================================
-    // Pause/Unpause Tests /       /            
+    // Pause/Unpause Tests /       /
     // =========================================================================
 
     /**
      * testPauseUnpause
-     *                                                 
+     *
      * Test purpose: Verify contract pause and unpause functionality
      */
     function testPauseUnpause() public {
         // Register agent first
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Pause contract
         registry.pause();
@@ -642,21 +625,21 @@ contract AgentRegistryTest is Test {
         // Try register when paused
         vm.prank(agent2);
         vm.expectRevert();
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         // Unpause
         registry.unpause();
 
         // Now registration should work
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         assertTrue(registry.isRegistered(agentId2));
     }
 
     /**
      * testPauseOnlyOwner
-     *                             owner                
+     *                             owner
      * Test purpose: Verify only owner can pause contract
      */
     function testPauseOnlyOwner() public {
@@ -666,24 +649,25 @@ contract AgentRegistryTest is Test {
     }
 
     // =========================================================================
-    // Multiple Agent Registration Tests /                   
+    // Multiple Agent Registration Tests /
     // =========================================================================
 
     /**
      * testMultipleAgentRegistration
-     *                             Agent             
+     *                             Agent
      * Test purpose: Verify multiple agents can be registered
      */
     function testMultipleAgentRegistration() public {
         // Register 10 agents with different tiers
         for (uint256 i = 0; i < 10; i++) {
-            address wallet = address(uint160(uint256(keccak256(abi.encodePacked("multi-wallet", i)))));
+            address wallet =
+                address(uint160(uint256(keccak256(abi.encodePacked("multi-wallet", i)))));
             bytes32 id = keccak256(abi.encodePacked("agent", i));
             uint256 stake = 500 ether + (i * 1000 ether);
 
             vm.deal(wallet, stake);
             vm.prank(wallet);
-            registry.registerAgent{value: stake}(id);
+            registry.registerAgent{ value: stake }(id);
         }
 
         assertEq(registry.totalAgents(), 10);
@@ -691,19 +675,19 @@ contract AgentRegistryTest is Test {
 
     /**
      * testMultipleAgentRegistrationWithDeactivation
-     *                                                    
+     *
      * Test purpose: Verify registration and deactivation combined operations
      */
     function testMultipleAgentRegistrationWithDeactivation() public {
         // Register 3 agents
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         vm.prank(agent3);
-        registry.registerAgent{value: 500 ether}(agentId3);
+        registry.registerAgent{ value: 500 ether }(agentId3);
 
         assertEq(registry.totalAgents(), 3);
 
@@ -715,25 +699,22 @@ contract AgentRegistryTest is Test {
         assertEq(registry.totalAgents(), 3);
 
         // But check active count
-        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(
-            0,
-            10
-        );
+        (bytes32[] memory ids, uint256 total) = registry.getActiveAgentIds(0, 10);
         assertEq(total, 2);
     }
 
     // =========================================================================
-    // Edge Cases /                   
+    // Edge Cases /
     // =========================================================================
 
     /**
      * testExtraEtherOnRegistration
-     *                                              
+     *
      * Test purpose: Verify behavior when extra ether is sent on registration
      */
     function testExtraEtherOnRegistration() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 1000 ether}(agentId1);
+        registry.registerAgent{ value: 1000 ether }(agentId1);
 
         IAgentRegistry.AgentInfo memory agentInfo = registry.getAgent(agentId1);
 
@@ -744,71 +725,72 @@ contract AgentRegistryTest is Test {
 
     /**
      * testGetStakedAmount
-     *                                              
+     *
      * Test purpose: Verify getStakedAmount function
      */
     function testGetStakedAmount() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 5000 ether}(agentId1);
+        registry.registerAgent{ value: 5000 ether }(agentId1);
 
         assertEq(registry.getStakedAmount(agentId1), 5000 ether);
     }
 
     /**
      * testGetAgentTier
-     *                             Agent             
+     *                             Agent
      * Test purpose: Verify getAgentTier function
      */
     function testGetAgentTier() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 15000 ether}(agentId1);
+        registry.registerAgent{ value: 15_000 ether }(agentId1);
 
         assertEq(registry.getAgentTier(agentId1), 4);
     }
 
     // =========================================================================
-    // Stress Tests /             
+    // Stress Tests /
     // =========================================================================
 
     /**
      * testManyUpgrades
-     *                                        
+     *
      * Test purpose: Verify multiple consecutive upgrades
      */
     function testManyUpgrades() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(agentId1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
 
         // Upgrade 1->2
         vm.prank(agent1);
-        registry.upgradeTier{value: 1500 ether}(agentId1);
+        registry.upgradeTier{ value: 1500 ether }(agentId1);
         assertEq(registry.getAgentTier(agentId1), 2);
 
         // Upgrade 2->3
         vm.prank(agent1);
-        registry.upgradeTier{value: 3000 ether}(agentId1);
+        registry.upgradeTier{ value: 3000 ether }(agentId1);
         assertEq(registry.getAgentTier(agentId1), 3);
 
         // Upgrade 3->4
         vm.prank(agent1);
-        registry.upgradeTier{value: 10000 ether}(agentId1);
+        registry.upgradeTier{ value: 10_000 ether }(agentId1);
         assertEq(registry.getAgentTier(agentId1), 4);
     }
 
     /**
      * testLargeNumberOfAgents
-     *                                   Agent       
+     *                                   Agent
      * Test purpose: Verify handling of large number of agents
      */
     function testLargeNumberOfAgents() public {
         // Register 50 agents
         for (uint256 i = 0; i < 50; i++) {
-            address wallet = address(uint160(uint256(keccak256(abi.encodePacked("large-wallet", i)))));
+            address wallet =
+                address(uint160(uint256(keccak256(abi.encodePacked("large-wallet", i)))));
             bytes32 id = keccak256(abi.encodePacked("large_agent", i));
 
             vm.deal(wallet, 1000 ether);
             vm.prank(wallet);
-            registry.registerAgent{value: 500 ether}(id);
+            registry.registerAgent{ value: 500 ether }(id);
         }
 
         assertEq(registry.totalAgents(), 50);

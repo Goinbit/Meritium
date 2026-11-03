@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Test} from "forge-std/Test.sol";
-import {AgentRegistry} from "../../src/AgentRegistry.sol";
-import {TaskMarket} from "../../src/TaskMarket.sol";
-import {ReputationOracle} from "../../src/ReputationOracle.sol";
-import {SlashManager} from "../../src/SlashManager.sol";
-import {AgentDAO} from "../../src/AgentDAO.sol";
-import {SubWalletFactory} from "../../src/SubWalletFactory.sol";
-import {MTCToken} from "../../src/MTCToken.sol";
-import {ITaskMarket} from "../../src/interfaces/ITaskMarket.sol";
-import {IAgentDAO} from "../../src/interfaces/IAgentDAO.sol";
-import {ISlashManager} from "../../src/interfaces/ISlashManager.sol";
+import { Test } from "forge-std/Test.sol";
+import { AgentRegistry } from "../../src/AgentRegistry.sol";
+import { TaskMarket } from "../../src/TaskMarket.sol";
+import { ReputationOracle } from "../../src/ReputationOracle.sol";
+import { SlashManager } from "../../src/SlashManager.sol";
+import { AgentDAO } from "../../src/AgentDAO.sol";
+import { SubWalletFactory } from "../../src/SubWalletFactory.sol";
+import { MTCToken } from "../../src/MTCToken.sol";
+import { ITaskMarket } from "../../src/interfaces/ITaskMarket.sol";
+import { IAgentDAO } from "../../src/interfaces/IAgentDAO.sol";
+import { ISlashManager } from "../../src/interfaces/ISlashManager.sol";
 
 contract E2ERegression is Test {
     AgentRegistry private registry;
@@ -59,12 +59,12 @@ contract E2ERegression is Test {
 
     function test_regression_agent_task_reputation_dao_flow() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 6000 ether}(agentId1);
+        registry.registerAgent{ value: 6000 ether }(agentId1);
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(agentId2);
+        registry.registerAgent{ value: 500 ether }(agentId2);
 
         vm.prank(creator);
-        taskMarket.createTask{value: 300 ether}(taskId1, ITaskMarket.TaskType.Compute, 300 ether);
+        taskMarket.createTask{ value: 300 ether }(taskId1, ITaskMarket.TaskType.Compute, 300 ether);
         vm.prank(creator);
         taskMarket.assignTask(taskId1, agentId1);
         vm.prank(agent1);
@@ -90,7 +90,7 @@ contract E2ERegression is Test {
 
     function test_regression_slash_and_subwallet_flow() public {
         vm.prank(agent1);
-        registry.registerAgent{value: 6000 ether}(agentId1);
+        registry.registerAgent{ value: 6000 ether }(agentId1);
 
         uint256 beforeStake = registry.getAgent(agentId1).stakedAmount;
         slashManager.slash(agentId1, ISlashManager.SlashLevel.MINOR, "e2e-slash");

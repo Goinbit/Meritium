@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {ISubWallet} from "./interfaces/ISubWallet.sol";
+import { ReentrancyGuard } from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import { ISubWallet } from "./interfaces/ISubWallet.sol";
 
 /**
  * @title SubWallet
@@ -10,9 +10,11 @@ import {ISubWallet} from "./interfaces/ISubWallet.sol";
  * Complete Sub-Wallet Smart Contract Account Implementation
  *
  * 核心安全设计 / Core Security Design:
- * - masterWallet: 不可变地址，构造时设定，永不可改 / Immutable address, set at construction
+ * - masterWallet: 不可变地址，构造时设定，永不可改 / Immutable address, set at
+ * construction
  * - 无 proxy 升级、无 selfdestruct、无 setter / No proxy, no selfdestruct, no setters
- * - transferToMaster() 是唯一对外转账函数，目标地址硬编码 / Only external transfer function
+ * - transferToMaster() 是唯一对外转账函数，目标地址硬编码 / Only external transfer
+ * function
  * - "资金重定向在数学上不可能实现" / Fund redirection is mathematically impossible
  *
  * 权限模型 / Permission Model:
@@ -20,7 +22,8 @@ import {ISubWallet} from "./interfaces/ISubWallet.sol";
  * - masterWallet: 主钱包，完全控制权 / Master wallet, full control
  *
  * 双权限限制 / Two Restricted Permissions:
- * 1. Gas 支付 (日限额 + 白名单合约) / Gas payment with daily limit + whitelisted contracts
+ * 1. Gas 支付 (日限额 + 白名单合约) / Gas payment with daily limit + whitelisted
+ * contracts
  * 2. MTC 转账 (仅能转至不可变 Master Wallet) / Transfer only to immutable Master Wallet
  */
 contract SubWallet is ISubWallet, ReentrancyGuard {
@@ -68,25 +71,17 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
     uint256 public constant DEFAULT_DAILY_GAS_LIMIT = 0.5 ether;
 
     /// @dev 一天的秒数 / Seconds in a day
-    uint256 public constant SECONDS_PER_DAY = 86400;
+    uint256 public constant SECONDS_PER_DAY = 86_400;
 
     // =========================================================================
     // Events / 事件
     // =========================================================================
 
     /// @dev 紧急提现事件 / Emergency withdrawal event
-    event EmergencyWithdraw(
-        address indexed masterWallet,
-        uint256 amount,
-        uint64 timestamp
-    );
+    event EmergencyWithdraw(address indexed masterWallet, uint256 amount, uint64 timestamp);
 
     /// @dev Gas 已支付事件 / Gas paid event
-    event GasPaid(
-        address indexed targetContract,
-        uint256 amount,
-        uint64 timestamp
-    );
+    event GasPaid(address indexed targetContract, uint256 amount, uint64 timestamp);
 
     /// @dev 日 Gas 重置事件 / Daily gas reset event
     event DailyGasReset(uint256 day, uint64 timestamp);
@@ -159,7 +154,8 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
 
     /**
      * @dev 向 Master Wallet 转账 MTC
-     * 这是 Sub-Wallet 的唯一对外转账函数，目标地址硬编码为不可变 masterWallet
+     * 这是 Sub-Wallet 的唯一对外转账函数，目标地址硬编码为不可变
+     * masterWallet
      * 资金重定向在数学上不可能实现 / Fund redirection is mathematically impossible
      *
      * Transfer MTC to Master Wallet (only external transfer function)
@@ -176,21 +172,13 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Emits / 触发事件:
      * - TransferToMaster
      */
-    function transferToMaster(uint256 amount)
-        external
-        override
-        nonReentrant
-        onlyOperator
-    {
+    function transferToMaster(uint256 amount) external override nonReentrant onlyOperator {
         require(amount > 0, "SubWallet: amount must be positive");
-        require(
-            amount <= address(this).balance,
-            "SubWallet: insufficient balance"
-        );
+        require(amount <= address(this).balance, "SubWallet: insufficient balance");
 
         // 使用 call 而非 transfer，避免 gas 限制问题
         // Use call instead of transfer to avoid gas limit issues
-        (bool success, ) = payable(masterWallet).call{value: amount}("");
+        (bool success,) = payable(masterWallet).call{ value: amount }("");
         require(success, "SubWallet: transfer failed");
 
         emit TransferToMaster(masterWallet, amount, uint64(block.timestamp));
@@ -221,29 +209,20 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
         nonReentrant
         onlyOperator
     {
-        require(
-            _whitelisted[targetContract],
-            "SubWallet: contract not whitelisted"
-        );
+        require(_whitelisted[targetContract], "SubWallet: contract not whitelisted");
         require(amount > 0, "SubWallet: amount must be positive");
 
         // 检查并重置日限额 / Check and reset daily limit if needed
         _checkAndResetDaily();
 
-        require(
-            todayGasSpent + amount <= dailyGasLimit,
-            "SubWallet: daily gas limit exceeded"
-        );
-        require(
-            amount <= address(this).balance,
-            "SubWallet: insufficient balance"
-        );
+        require(todayGasSpent + amount <= dailyGasLimit, "SubWallet: daily gas limit exceeded");
+        require(amount <= address(this).balance, "SubWallet: insufficient balance");
 
         // 更新已消耗 Gas / Update spent gas
         todayGasSpent += amount;
 
         // 发送 Gas 到目标合约 / Send gas to target contract
-        (bool success, ) = payable(targetContract).call{value: amount}("");
+        (bool success,) = payable(targetContract).call{ value: amount }("");
         require(success, "SubWallet: gas payment failed");
 
         emit GasPaid(targetContract, amount, uint64(block.timestamp));
@@ -283,15 +262,8 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Emits / 触发事件:
      * - GasLimitUpdated
      */
-    function setDailyGasLimit(uint256 _dailyLimit)
-        external
-        override
-        onlyMaster
-    {
-        require(
-            _dailyLimit >= 0.1 ether,
-            "SubWallet: daily limit too low (minimum 0.1 ether)"
-        );
+    function setDailyGasLimit(uint256 _dailyLimit) external override onlyMaster {
+        require(_dailyLimit >= 0.1 ether, "SubWallet: daily limit too low (minimum 0.1 ether)");
         dailyGasLimit = _dailyLimit;
         emit GasLimitUpdated(_dailyLimit);
     }
@@ -302,12 +274,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      *
      * @return uint256 日限额 (wei) / Daily limit in wei
      */
-    function getDailyGasLimit()
-        external
-        view
-        override
-        returns (uint256)
-    {
+    function getDailyGasLimit() external view override returns (uint256) {
         return dailyGasLimit;
     }
 
@@ -317,12 +284,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      *
      * @return uint256 已支付金额 (wei) / Spent amount in wei
      */
-    function getTodayGasSpent()
-        external
-        view
-        override
-        returns (uint256)
-    {
+    function getTodayGasSpent() external view override returns (uint256) {
         // 检查是否是新的一天，如果是则返回 0
         // Return 0 if it's a new day
         uint256 currentDay = block.timestamp / SECONDS_PER_DAY;
@@ -351,16 +313,9 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Emits / 触发事件:
      * - WhitelistedContractAdded
      */
-    function addWhitelistedContract(address contractAddress)
-        external
-        override
-        onlyMaster
-    {
+    function addWhitelistedContract(address contractAddress) external override onlyMaster {
         require(contractAddress != address(0), "SubWallet: invalid address");
-        require(
-            !_whitelisted[contractAddress],
-            "SubWallet: contract already whitelisted"
-        );
+        require(!_whitelisted[contractAddress], "SubWallet: contract already whitelisted");
 
         _whitelisted[contractAddress] = true;
         _whitelistedList.push(contractAddress);
@@ -381,15 +336,8 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Emits / 触发事件:
      * - WhitelistedContractRemoved
      */
-    function removeWhitelistedContract(address contractAddress)
-        external
-        override
-        onlyMaster
-    {
-        require(
-            _whitelisted[contractAddress],
-            "SubWallet: contract not whitelisted"
-        );
+    function removeWhitelistedContract(address contractAddress) external override onlyMaster {
+        require(_whitelisted[contractAddress], "SubWallet: contract not whitelisted");
 
         _whitelisted[contractAddress] = false;
 
@@ -412,12 +360,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * @param contractAddress 合约地址 / Contract address
      * @return bool 是否在白名单 / Is whitelisted
      */
-    function isWhitelistedContract(address contractAddress)
-        external
-        view
-        override
-        returns (bool)
-    {
+    function isWhitelistedContract(address contractAddress) external view override returns (bool) {
         return _whitelisted[contractAddress];
     }
 
@@ -427,12 +370,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      *
      * @return address[] 白名单合约数组 / Array of whitelisted contracts
      */
-    function getWhitelistedContracts()
-        external
-        view
-        override
-        returns (address[] memory)
-    {
+    function getWhitelistedContracts() external view override returns (address[] memory) {
         return _whitelistedList;
     }
 
@@ -446,12 +384,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      *
      * @return address Master Wallet 地址 / Master Wallet address
      */
-    function getMasterWallet()
-        external
-        view
-        override
-        returns (address)
-    {
+    function getMasterWallet() external view override returns (address) {
         return masterWallet;
     }
 
@@ -472,15 +405,11 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Emits / 触发事件:
      * - EmergencyWithdraw
      */
-    function emergencyWithdraw()
-        external
-        nonReentrant
-        onlyMaster
-    {
+    function emergencyWithdraw() external nonReentrant onlyMaster {
         uint256 balance = address(this).balance;
         require(balance > 0, "SubWallet: no balance to withdraw");
 
-        (bool success, ) = payable(masterWallet).call{value: balance}("");
+        (bool success,) = payable(masterWallet).call{ value: balance }("");
         require(success, "SubWallet: emergency withdrawal failed");
 
         emit EmergencyWithdraw(masterWallet, balance, uint64(block.timestamp));
@@ -492,11 +421,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      *
      * @return uint256 余额 (wei) / Balance in wei
      */
-    function getBalance()
-        external
-        view
-        returns (uint256)
-    {
+    function getBalance() external view returns (uint256) {
         return address(this).balance;
     }
 
@@ -509,7 +434,7 @@ contract SubWallet is ISubWallet, ReentrancyGuard {
      * Accept ETH or MTC (for MTC 我们假设在同一条 EVM 链)
      * 允许任何人向 Sub-Wallet 充值 / Allow anyone to deposit
      */
-    receive() external payable {}
+    receive() external payable { }
 
     /**
      * @dev 拒绝任何其他调用 / Reject any other calls

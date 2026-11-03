@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
-import {IReputationOracle} from "./interfaces/IReputationOracle.sol";
-import {IAgentRegistry} from "./interfaces/IAgentRegistry.sol";
+import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
+import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
+import { IReputationOracle } from "./interfaces/IReputationOracle.sol";
+import { IAgentRegistry } from "./interfaces/IAgentRegistry.sol";
 
 /**
  * @title ReputationOracle
- * @dev 声誉分计算与存储的完整实现 / Complete implementation of reputation score calculation and storage
+ * @dev 声誉分计算与存储的完整实现 / Complete implementation of reputation score
+ * calculation and storage
  *
  * 核心功能 / Core Features:
  * - Agent 声誉分存储与更新 / Agent reputation score storage and updates
@@ -90,13 +91,15 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
     /// @dev Agent 完成任务数 / Mapping of agentId to completed task count
     mapping(bytes32 => uint256) private _completedTasks;
 
-    /// @dev Agent 累计质量分 (用于计算平均) / Mapping of agentId to accumulated quality score
+    /// @dev Agent 累计质量分 (用于计算平均) / Mapping of agentId to accumulated quality
+    /// score
     mapping(bytes32 => uint256) private _totalQualityScore;
 
     /// @dev 授权调用者 / Mapping of authorized callers
     mapping(address => bool) private _authorizedCallers;
 
-    /// @dev Agent 最后活动时间 (用于声誉衰减) / Last activity timestamp for reputation decay
+    /// @dev Agent 最后活动时间 (用于声誉衰减) / Last activity timestamp for reputation
+    /// decay
     mapping(bytes32 => uint256) private _lastActivityTime;
 
     /// @dev 任务是否已计分处理 / Whether task has already been processed for scoring
@@ -179,7 +182,12 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
      * @param agentId Agent ID
      * @return uint256 声誉分 (0-1000) / Reputation score (0-1000)
      */
-    function getReputation(bytes32 agentId) external view onlyValidAgent(agentId) returns (uint256) {
+    function getReputation(bytes32 agentId)
+        external
+        view
+        onlyValidAgent(agentId)
+        returns (uint256)
+    {
         return _getEffectiveReputation(agentId);
     }
 
@@ -223,7 +231,8 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
      * Calculate final PoAW reward for a completed task
      *
      * 公式 / Formula:
-     * finalReward = baseReward × (qualityScore/100) × speedCoeff × (reputation/500) × tierMultiplier
+     * finalReward = baseReward × (qualityScore/100) × speedCoeff × (reputation/500) ×
+     * tierMultiplier
      *
      * Requirements:
      * - Agent 必须已注册 / Agent must be registered
@@ -263,7 +272,8 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
 
         // 使用逐步系数计算，减少局部变量以避免 stack-too-deep
         // Calculate incrementally with a single coefficient variable to reduce stack usage
-        // finalReward = baseReward × qualityScore/100 × speedCoeff × (reputation/500) × tierMultiplier
+        // finalReward = baseReward × qualityScore/100 × speedCoeff × (reputation/500) ×
+        // tierMultiplier
         uint256 finalReward = baseReward;
         uint256 coeff;
 
@@ -360,7 +370,8 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
      *
      * @param agentIds Agent ID 数组 / Array of agent IDs
      * @param newReputations 新声誉分数组 / Array of new reputation scores
-     * @notice 逐个更新，单个失败不影响其他 / Updates individually, one failure doesn't affect others
+     * @notice 逐个更新，单个失败不影响其他 / Updates individually, one failure
+     * doesn't affect others
      */
     function batchUpdateReputation(bytes32[] calldata agentIds, uint256[] calldata newReputations)
         external
@@ -369,7 +380,9 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
     {
         // 验证数组长度 / Validate array lengths
         require(agentIds.length == newReputations.length, "ReputationOracle: array length mismatch");
-        require(agentIds.length > 0 && agentIds.length <= 100, "ReputationOracle: invalid batch size");
+        require(
+            agentIds.length > 0 && agentIds.length <= 100, "ReputationOracle: invalid batch size"
+        );
 
         // 逐个更新 / Update each agent
         for (uint256 i = 0; i < agentIds.length; i++) {

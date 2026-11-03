@@ -9,7 +9,8 @@ pragma solidity ^0.8.24;
  * Sub-Wallet 由 OpenClaw 持有，具有两项受限权限：
  * Sub-Wallet is held by OpenClaw with two restricted permissions:
  * 1. Gas 支付 (日限额 + 白名单合约) / Gas payment (daily limit + whitelisted contracts)
- * 2. MTC 转账 (仅能转至不可变的 Master Wallet) / MTC transfer (only to immutable Master Wallet)
+ * 2. MTC 转账 (仅能转至不可变的 Master Wallet) / MTC transfer (only to immutable Master
+ * Wallet)
  */
 interface ISubWallet {
     /**
@@ -20,11 +21,7 @@ interface ISubWallet {
     /**
      * @dev 向 Master Wallet 转账事件 / Transfer to Master Event
      */
-    event TransferToMaster(
-        address indexed masterWallet,
-        uint256 amount,
-        uint64 timestamp
-    );
+    event TransferToMaster(address indexed masterWallet, uint256 amount, uint64 timestamp);
 
     /**
      * @dev Gas 日限额更新事件 / Gas Limit Updated Event
@@ -107,10 +104,7 @@ interface ISubWallet {
      * @param contractAddress 合约地址 / Contract address
      * @return bool 是否在白名单 / Is whitelisted
      */
-    function isWhitelistedContract(address contractAddress)
-        external
-        view
-        returns (bool);
+    function isWhitelistedContract(address contractAddress) external view returns (bool);
 
     /**
      * @dev 获取所有白名单合约
@@ -118,8 +112,5 @@ interface ISubWallet {
      *
      * @return address[] 白名单合约数组 / Array of whitelisted contracts
      */
-    function getWhitelistedContracts()
-        external
-        view
-        returns (address[] memory);
+    function getWhitelistedContracts() external view returns (address[] memory);
 }

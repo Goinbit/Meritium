@@ -31,20 +31,15 @@ contract DeployFounderVesting is Script {
 
         uint64 startTs = uint64(vm.envOr("FOUNDER_VESTING_START_TS", block.timestamp));
         uint64 cliffSeconds = uint64(vm.envOr("FOUNDER_VESTING_CLIFF_SECONDS", uint256(180 days)));
-        uint64 durationSeconds = uint64(vm.envOr("FOUNDER_VESTING_DURATION_SECONDS", uint256(730 days)));
+        uint64 durationSeconds =
+            uint64(vm.envOr("FOUNDER_VESTING_DURATION_SECONDS", uint256(730 days)));
 
         require(beneficiary != address(0), "beneficiary is zero");
         require(admin != address(0), "admin is zero");
         require(cliffSeconds <= durationSeconds, "cliff exceeds duration");
 
         vm.startBroadcast();
-        vesting = new FounderVesting(
-            beneficiary,
-            startTs,
-            cliffSeconds,
-            durationSeconds,
-            admin
-        );
+        vesting = new FounderVesting(beneficiary, startTs, cliffSeconds, durationSeconds, admin);
         vm.stopBroadcast();
 
         console2.log("FounderVesting deployed at:", address(vesting));

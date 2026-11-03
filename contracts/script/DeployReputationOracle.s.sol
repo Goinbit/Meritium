@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity ^0.8.24;
 
-import {Script} from "forge-std/Script.sol";
-import {console} from "forge-std/console.sol";
-import {ReputationOracle} from "../src/ReputationOracle.sol";
-import {AgentRegistry} from "../src/AgentRegistry.sol";
+import { Script } from "forge-std/Script.sol";
+import { console } from "forge-std/console.sol";
+import { ReputationOracle } from "../src/ReputationOracle.sol";
+import { AgentRegistry } from "../src/AgentRegistry.sol";
 
 /**
  * @title DeployReputationOracle.s.sol
@@ -55,7 +55,8 @@ contract DeployReputationOracle is Script {
      * @dev 主要部署函数
      * Main deployment function
      *
-     * 将自动从环境变量读取 AgentRegistry 地址，如果未设置则会部署新的 AgentRegistry
+     * 将自动从环境变量读取 AgentRegistry 地址，如果未设置则会部署新的
+     * AgentRegistry
      * Automatically reads AgentRegistry address from environment variables
      * If not set, will deploy a new AgentRegistry instance
      *
@@ -160,11 +161,14 @@ contract DeployReputationOracle is Script {
             agentRegistryAddress = registryAddress;
             console.log("Using AgentRegistry from environment:", agentRegistryAddress);
             return;
-        } catch {}
+        } catch { }
 
-        // 如果环境变量中没有，则部署新的 AgentRegistry / Deploy new if not in environment
+        // 如果环境变量中没有，则部署新的 AgentRegistry / Deploy new if not in
+        // environment
         console.log("AgentRegistry address not found in environment. Need to deploy or specify it.");
-        console.log("Please set AGENT_REGISTRY_ADDRESS environment variable or use deploy(address) function");
+        console.log(
+            "Please set AGENT_REGISTRY_ADDRESS environment variable or use deploy(address) function"
+        );
 
         // 临时部署 AgentRegistry (用于测试) / Temporary deployment for testing
         vm.startBroadcast(deployerAddress);

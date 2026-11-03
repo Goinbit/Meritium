@@ -53,11 +53,7 @@ library MeritiumMath {
      * @dev 如果 c == 0 则回滚 / Reverts if c == 0
      *
      */
-    function mulDiv(
-        uint256 a,
-        uint256 b,
-        uint256 c
-    ) internal pure returns (uint256) {
+    function mulDiv(uint256 a, uint256 b, uint256 c) internal pure returns (uint256) {
         require(c != 0, "MeritiumMath: division by zero");
 
         unchecked {
@@ -135,11 +131,11 @@ library MeritiumMath {
      * @param maxValue 最大值 / Maximum value
      * @return 限制后的值 / Clamped value
      */
-    function clamp(
-        uint256 value,
-        uint256 minValue,
-        uint256 maxValue
-    ) internal pure returns (uint256) {
+    function clamp(uint256 value, uint256 minValue, uint256 maxValue)
+        internal
+        pure
+        returns (uint256)
+    {
         require(minValue <= maxValue, "MeritiumMath: invalid range");
         if (value < minValue) return minValue;
         if (value > maxValue) return maxValue;
@@ -154,11 +150,7 @@ library MeritiumMath {
      * @param pct 百分比 (0-100) / Percentage (0-100)
      * @return 百分比结果 / Percentage result
      */
-    function percentage(uint256 value, uint256 pct)
-        internal
-        pure
-        returns (uint256)
-    {
+    function percentage(uint256 value, uint256 pct) internal pure returns (uint256) {
         require(pct <= 100, "MeritiumMath: invalid percentage");
         return mulDiv(value, pct, 100);
     }
@@ -172,11 +164,11 @@ library MeritiumMath {
      * @param denominator 分母 / Denominator
      * @return 比例结果 / Proportion result
      */
-    function proportion(
-        uint256 value,
-        uint256 numerator,
-        uint256 denominator
-    ) internal pure returns (uint256) {
+    function proportion(uint256 value, uint256 numerator, uint256 denominator)
+        internal
+        pure
+        returns (uint256)
+    {
         return mulDiv(value, numerator, denominator);
     }
 

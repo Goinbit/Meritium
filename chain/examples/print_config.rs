@@ -7,9 +7,8 @@
 ///
 /// This example demonstrates how to use the meritium-chain library to access
 /// and print chain configuration for different network environments.
-
 use meritium_chain::{
-    get_devnet_config, get_mainnet_config, get_testnet_config, get_network_config, NetworkId,
+    get_devnet_config, get_mainnet_config, get_network_config, get_testnet_config, NetworkId,
 };
 
 fn main() {
@@ -45,8 +44,15 @@ fn main() {
 fn print_chain_config(network_name: &str, config: &meritium_chain::MeritiumChainConfig) {
     println!("▶ {} Configuration", network_name);
     println!("  ├─ Chain Name: {}", config.chain_name);
-    println!("  ├─ Chain ID: {} ({})", config.chain_id, config.chain_id_hex());
-    println!("  ├─ Precompile Address: 0x{:x}", config.agent_precompile_address);
+    println!(
+        "  ├─ Chain ID: {} ({})",
+        config.chain_id,
+        config.chain_id_hex()
+    );
+    println!(
+        "  ├─ Precompile Address: 0x{:x}",
+        config.agent_precompile_address
+    );
     println!("  │");
     println!("  ├─ Consensus Parameters:");
     println!(
@@ -107,8 +113,7 @@ fn print_chain_config(network_name: &str, config: &meritium_chain::MeritiumChain
             "Disabled"
         }
     );
-    println!(
-        "  │");
+    println!("  │");
     println!(
         "  └─ Genesis Validators: {} validator(s)",
         config.genesis_validators_count

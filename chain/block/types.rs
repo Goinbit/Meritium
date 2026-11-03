@@ -56,7 +56,7 @@ impl H256 {
 
 impl fmt::Display for H256 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "0x{}", hex::encode(&self.0))
+        write!(f, "0x{}", hex::encode(self.0))
     }
 }
 
@@ -107,7 +107,7 @@ impl H64 {
 
 impl fmt::Display for H64 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "0x{}", hex::encode(&self.0))
+        write!(f, "0x{}", hex::encode(self.0))
     }
 }
 
@@ -258,7 +258,7 @@ impl Address {
 
 impl fmt::Display for Address {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "0x{}", hex::encode(&self.0))
+        write!(f, "0x{}", hex::encode(self.0))
     }
 }
 
@@ -351,7 +351,7 @@ impl Default for Bloom {
 
 impl fmt::Display for Bloom {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "0x{}", hex::encode(&self.0))
+        write!(f, "0x{}", hex::encode(self.0))
     }
 }
 
@@ -388,10 +388,10 @@ impl AgentTier {
     /// 例如 Tier1 返回 100，表示 1.0×；Tier2 返回 150，表示 1.5×
     pub fn multiplier_basis_points(&self) -> u32 {
         match self {
-            AgentTier::Tier1 => 100,   // 1.0×
-            AgentTier::Tier2 => 150,   // 1.5×
-            AgentTier::Tier3 => 220,   // 2.2×
-            AgentTier::Tier4 => 350,   // 3.5×
+            AgentTier::Tier1 => 100, // 1.0×
+            AgentTier::Tier2 => 150, // 1.5×
+            AgentTier::Tier3 => 220, // 2.2×
+            AgentTier::Tier4 => 350, // 3.5×
         }
     }
 

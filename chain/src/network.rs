@@ -6,7 +6,6 @@
 ///
 /// Defines identifiers and P2P configuration for different network environments
 /// (mainnet, testnet, devnet).
-
 use serde::{Deserialize, Serialize};
 
 /// Meritium 网络标识枚举
@@ -30,9 +29,9 @@ impl NetworkId {
     /// Get the chain ID for this network
     pub fn chain_id(&self) -> u64 {
         match self {
-            NetworkId::Mainnet => 888,  // 0x378 (MTC)
-            NetworkId::Testnet => 5067844,  // Testnet 相邻 ID / Adjacent ID for testnet
-            NetworkId::Devnet => 5067845,   // Devnet 相邻 ID / Adjacent ID for devnet
+            NetworkId::Mainnet => 888,     // 0x378 (MTC)
+            NetworkId::Testnet => 5067844, // Testnet 相邻 ID / Adjacent ID for testnet
+            NetworkId::Devnet => 5067845,  // Devnet 相邻 ID / Adjacent ID for devnet
         }
     }
 
@@ -219,9 +218,7 @@ impl NetworkConfig {
             name: "Meritium Devnet".to_string(),
             genesis_hash: "0x0000000000000000000000000000000000000000000000000000000000000002"
                 .to_string(),
-            bootnodes: vec![
-                "enode://devnode@localhost:30305".to_string(),
-            ],
+            bootnodes: vec!["enode://devnode@localhost:30305".to_string()],
             p2p_config: P2PConfig {
                 max_peers: 50,
                 min_peers: 1,
@@ -251,9 +248,7 @@ impl NetworkConfig {
         }
 
         if self.p2p_config.max_peers < self.p2p_config.min_peers {
-            return Err(
-                "max_peers must be greater than or equal to min_peers".to_string()
-            );
+            return Err("max_peers must be greater than or equal to min_peers".to_string());
         }
 
         if self.http_port == 0 || self.ws_port == 0 || self.p2p_port == 0 {

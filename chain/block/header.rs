@@ -3,7 +3,9 @@
 //! 本模块定义和实现 Meritium 扩展的区块头结构。除了标准 EVM 区块头字段外，
 //! 还包含 Agent 相关的扩展字段，用于支持链上 Agent 管理和 PoAW 共识。
 
-use crate::block::types::{Address, AgentId, Bloom, BlockError, BlockResult, Bytes, H256, H64, U256};
+use crate::block::types::{
+    Address, AgentId, BlockError, BlockResult, Bloom, Bytes, H256, H64, U256,
+};
 use std::fmt;
 
 /// Meritium 扩展的区块头结构体 / Extended EVM Block Header with Agent Fields
@@ -130,12 +132,7 @@ impl AgentBlockHeader {
     }
 
     /// 创建创世块头 / Create a genesis block header
-    pub fn genesis(
-        state_root: H256,
-        timestamp: u64,
-        gas_limit: u64,
-        beneficiary: Address,
-    ) -> Self {
+    pub fn genesis(state_root: H256, timestamp: u64, gas_limit: u64, beneficiary: Address) -> Self {
         AgentBlockHeader {
             parent_hash: H256::zero(),
             ommers_hash: H256::zero(),
@@ -514,8 +511,14 @@ impl AgentBlockHeader {
 
             let length_bytes = &data[*offset..*offset + 8];
             let length = u64::from_be_bytes([
-                length_bytes[0], length_bytes[1], length_bytes[2], length_bytes[3],
-                length_bytes[4], length_bytes[5], length_bytes[6], length_bytes[7],
+                length_bytes[0],
+                length_bytes[1],
+                length_bytes[2],
+                length_bytes[3],
+                length_bytes[4],
+                length_bytes[5],
+                length_bytes[6],
+                length_bytes[7],
             ]) as usize;
 
             *offset += 8;
@@ -617,7 +620,9 @@ impl AgentBlockHeader {
         let poaw_rewards_minted = U256::from_slice(&poaw_rewards_minted_data)?;
 
         let validator_agent_id_data: Vec<u8> = read_field(rlp_data, &mut offset, 32)?;
-        let validator_agent_id = AgentId::new(H256::new(Self::vec_to_array::<32>(&validator_agent_id_data)?));
+        let validator_agent_id = AgentId::new(H256::new(Self::vec_to_array::<32>(
+            &validator_agent_id_data,
+        )?));
 
         let epoch_data: Vec<u8> = read_field(rlp_data, &mut offset, 8)?;
         let epoch = u64::from_be_bytes(Self::vec_to_array::<8>(&epoch_data)?);

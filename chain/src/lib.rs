@@ -1,3 +1,5 @@
+#[path = "../block/mod.rs"]
+pub mod block;
 /// Meritium 链配置库
 ///
 /// 这是 Meritium M1 模块的核心库，定义了 Monad Fork 基础配置。
@@ -7,20 +9,16 @@
 ///
 /// This is the core library for the Meritium M1 module, defining the Monad Fork base configuration.
 /// It contains chain configuration, network identification, consensus parameters, and Agent configuration.
-
 pub mod chain_config;
-pub mod network;
-#[path = "../block/mod.rs"]
-pub mod block; // M3 module: AgentBlockHeader + Agent State Partition
+pub mod network; // M3 module: AgentBlockHeader + Agent State Partition
 
 // 重新导出主要的公共类型和常量
 // Re-export main public types and constants
+pub use block::prelude::*;
 pub use chain_config::{
-    AgentConfig, ConsensusParams, MeritiumChainConfig, AGENT_PRECOMPILE_ADDRESS,
-    MERITIUM_CHAIN_ID,
+    AgentConfig, ConsensusParams, MeritiumChainConfig, AGENT_PRECOMPILE_ADDRESS, MERITIUM_CHAIN_ID,
 };
 pub use network::{get_network_config, NetworkConfig, NetworkId, P2PConfig};
-pub use block::prelude::*;
 
 /// Meritium 链版本
 /// Meritium chain version

@@ -32,7 +32,7 @@ pub mod types;
 pub use header::AgentBlockHeader;
 pub use state_partition::{AgentState, AgentStatePartition, MerkleProof, SlashRecord};
 pub use types::{
-    Address, AgentId, AgentTier, Bloom, BlockError, BlockResult, Bytes, H256, H64, SlashLevel, U256,
+    Address, AgentId, AgentTier, BlockError, BlockResult, Bloom, Bytes, SlashLevel, H256, H64, U256,
 };
 
 // ============================================================================

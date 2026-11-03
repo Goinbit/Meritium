@@ -73,6 +73,9 @@ jobs:
         with:
           version: nightly
 
+      - name: Install Solidity npm deps (OZ via node_modules remappings)
+        run: cd contracts && npm install --ignore-scripts --legacy-peer-deps
+
       - name: Check formatting
         run: cd contracts && forge fmt --check
 
@@ -100,7 +103,9 @@ jobs:
       # Repo uses npm workspaces (root package.json); no pnpm-lock.yaml is
       # committed (gitignored), so pnpm --frozen-lockfile could never work.
       - name: Install dependencies
-        run: npm install --ignore-scripts
+        # Hardhat/typechain peer-dep conflicts (ERESOLVE) — the standard
+        # workaround; repo has no lockfile committed yet.
+        run: npm install --ignore-scripts --legacy-peer-deps
 
       - name: Build packages
         run: npm run build --workspaces --if-present

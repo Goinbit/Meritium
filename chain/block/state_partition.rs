@@ -29,7 +29,7 @@ pub struct SlashRecord {
 impl SlashRecord {
     /// 创建新的惩罚记录 / Create a new slash record
     pub fn new(level: u8, amount: U256, reason: String, timestamp: u64) -> BlockResult<Self> {
-        if level < 1 || level > 4 {
+        if !(1..=4).contains(&level) {
             return Err(BlockError::InvalidSlashLevel);
         }
         Ok(SlashRecord {
@@ -85,12 +85,7 @@ pub struct AgentState {
 
 impl AgentState {
     /// 创建新的 Agent 状态 / Create new agent state
-    pub fn new(
-        agent_id: AgentId,
-        wallet: Address,
-        tier: AgentTier,
-        registered_at: u64,
-    ) -> Self {
+    pub fn new(agent_id: AgentId, wallet: Address, tier: AgentTier, registered_at: u64) -> Self {
         AgentState {
             agent_id,
             wallet,
@@ -194,8 +189,13 @@ impl fmt::Display for AgentState {
             f,
             "AgentState {{ agent_id: {}, wallet: {}, tier: {}, reputation: {}, \
              task_count: {}, staked: {}, is_active: {} }}",
-            self.agent_id, self.wallet, self.tier, self.reputation, self.task_count,
-            self.staked_amount, self.is_active
+            self.agent_id,
+            self.wallet,
+            self.tier,
+            self.reputation,
+            self.task_count,
+            self.staked_amount,
+            self.is_active
         )
     }
 }
@@ -224,7 +224,7 @@ impl MerkleProof {
         let mut pos = self.position;
 
         for hash in &self.path {
-            let (left, right) = if pos % 2 == 0 {
+            let (left, right) = if pos.is_multiple_of(2) {
                 (current, *hash)
             } else {
                 (*hash, current)
@@ -524,7 +524,8 @@ mod tests {
 
     #[test]
     fn test_slash_record_creation() {
-        let slash = SlashRecord::new(2, U256::from_u64(100), "Task fraud".to_string(), 1000).unwrap();
+        let slash =
+            SlashRecord::new(2, U256::from_u64(100), "Task fraud".to_string(), 1000).unwrap();
         assert_eq!(slash.level, 2);
         assert_eq!(slash.reason, "Task fraud");
     }

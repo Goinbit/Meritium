@@ -7,7 +7,6 @@
 ///
 /// This module defines the core configuration parameters for the Meritium blockchain,
 /// including consensus parameters, agent configuration, and chain defaults.
-
 use serde::{Deserialize, Serialize};
 
 /// Meritium 区块链标准的 Chain ID
@@ -59,12 +58,12 @@ impl Default for ConsensusParams {
     /// Default consensus parameters for Meritium
     fn default() -> Self {
         Self {
-            block_time: 2,                    // 2 秒区块时间 / 2 second block time
-            min_validators: 15,               // 最小 15 个验证者 / Minimum 15 validators
-            max_validators: 128,              // 最多 128 个验证者 / Maximum 128 validators
-            epoch_length: 1024,               // 1024 个区块 1 个 Epoch / 1 epoch = 1024 blocks
-            finality_delay: 2,                // 2 个区块确认 / 2 block confirmations for finality
-            consensus_threshold: 0.6666667,   // 2/3 投票阈值 / 2/3 voting threshold
+            block_time: 2,                  // 2 秒区块时间 / 2 second block time
+            min_validators: 15,             // 最小 15 个验证者 / Minimum 15 validators
+            max_validators: 128,            // 最多 128 个验证者 / Maximum 128 validators
+            epoch_length: 1024,             // 1024 个区块 1 个 Epoch / 1 epoch = 1024 blocks
+            finality_delay: 2,              // 2 个区块确认 / 2 block confirmations for finality
+            consensus_threshold: 0.6666667, // 2/3 投票阈值 / 2/3 voting threshold
         }
     }
 }
@@ -127,12 +126,12 @@ impl Default for AgentConfig {
     /// Default Agent configuration for Meritium
     fn default() -> Self {
         Self {
-            max_agents_per_block: 1000,                    // 每个区块最多 1000 个 Agent / Max 1000 agents per block
-            enable_agent_state_partition: true,             // 启用 Agent 状态分区 / Enable state partitioning
-            precompile_gas_cost: 3000,                      // 3000 Gas / 3000 Gas
-            min_agent_stake: 500_000_000_000_000_000u128,  // 0.5 MTC 最小质押 / 0.5 MTC minimum stake
-            state_sync_interval: 10,                        // 每 10 秒同步一次 / Sync every 10 seconds
-            enable_task_tracking: true,                     // 启用任务追踪 / Enable task tracking
+            max_agents_per_block: 1000, // 每个区块最多 1000 个 Agent / Max 1000 agents per block
+            enable_agent_state_partition: true, // 启用 Agent 状态分区 / Enable state partitioning
+            precompile_gas_cost: 3000,  // 3000 Gas / 3000 Gas
+            min_agent_stake: 500_000_000_000_000_000u128, // 0.5 MTC 最小质押 / 0.5 MTC minimum stake
+            state_sync_interval: 10, // 每 10 秒同步一次 / Sync every 10 seconds
+            enable_task_tracking: true, // 启用任务追踪 / Enable task tracking
         }
     }
 }
@@ -198,7 +197,7 @@ impl Default for MeritiumChainConfig {
             consensus: ConsensusParams::default(),
             agent: AgentConfig::default(),
             agent_precompile_address: AGENT_PRECOMPILE_ADDRESS,
-            genesis_validators_count: 1,  // 初始 1 个验证者 / Initial 1 validator
+            genesis_validators_count: 1, // 初始 1 个验证者 / Initial 1 validator
         }
     }
 }
@@ -213,21 +212,26 @@ impl MeritiumChainConfig {
     /// 创建 Meritium 测试网配置
     /// Create Meritium testnet configuration
     pub fn testnet() -> Self {
-        let mut config = Self::default();
-        config.chain_name = "Meritium Testnet".to_string();
-        config.genesis_validators_count = 3;  // 测试网 3 个验证者 / 3 validators for testnet
-        config
+        Self {
+            chain_name: "Meritium Testnet".to_string(),
+            genesis_validators_count: 3, // 测试网 3 个验证者 / 3 validators for testnet
+            ..Self::default()
+        }
     }
 
     /// 创建 Meritium 开发网配置
     /// Create Meritium devnet configuration
     pub fn devnet() -> Self {
-        let mut config = Self::default();
-        config.chain_name = "Meritium Devnet".to_string();
-        config.consensus.block_time = 1;      // 开发网 1 秒出块 / 1 second block time for devnet
-        config.consensus.epoch_length = 64;   // 开发网 64 块 1 Epoch / 64 blocks per epoch for devnet
-        config.genesis_validators_count = 1;  // 开发网 1 个验证者 / 1 validator for devnet
-        config
+        Self {
+            chain_name: "Meritium Devnet".to_string(),
+            consensus: ConsensusParams {
+                block_time: 1,    // 开发网 1 秒出块 / 1 second block time for devnet
+                epoch_length: 64, // 开发网 64 块 1 Epoch / 64 blocks per epoch for devnet
+                ..ConsensusParams::default()
+            },
+            genesis_validators_count: 1, // 开发网 1 个验证者 / 1 validator for devnet
+            ..Self::default()
+        }
     }
 
     /// 验证整个链配置的有效性

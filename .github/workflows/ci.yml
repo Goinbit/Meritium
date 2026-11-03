@@ -67,10 +67,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # forge-std + openzeppelin-contracts are vendored submodules; OZ is
-          # pinned to v5.6.1 via remappings, no npm needed for forge builds.
-          submodules: recursive
+
+      # Selective submodule init: contracts/lib only. `submodules: recursive`
+      # also clones the multi-GB monad-fork submodules, which the Solidity job
+      # never uses (observed: 20+ min checkout hang).
+      - name: Init forge submodules (contracts/lib only)
+        run: |
+          git submodule update --init --depth 1 \
+            contracts/lib/forge-std contracts/lib/openzeppelin-contracts
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1

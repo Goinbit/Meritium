@@ -37,13 +37,6 @@ export const Charts: React.FC<ChartsProps> = ({
     value,
   }));
 
-  const taskTypeColors = [
-    '#3b82f6', // blue - Compute
-    '#10b981', // green - Data
-    '#a855f7', // purple - Verification
-    '#ec4899', // pink - Creative
-    '#f97316', // orange - Coordination
-  ];
 
   return (
     <div className="space-y-6">

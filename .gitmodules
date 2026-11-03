@@ -9,3 +9,6 @@
 	path = monad-fork/monad
 	url = https://github.com/Goinbit/monad.git
 	branch = meritium/main
+[submodule "contracts/lib/openzeppelin-contracts"]
+	path = contracts/lib/openzeppelin-contracts
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts.git

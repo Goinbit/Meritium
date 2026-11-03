@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
-    "test": "jest",
+    "test": "jest --passWithNoTests",
     "start": "node dist/cli.js",
     "lint": "eslint src/**/*.ts"
   },

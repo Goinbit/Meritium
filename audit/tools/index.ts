@@ -163,7 +163,7 @@ export class AuditPipeline {
    * @param config - 审计配置 / Audit configuration
    * @returns 审计报告 / Audit report
    */
-  async auditSkill(skillPath: string, config?: any): Promise<AuditReport> {
+  async auditSkill(_skillPath: string, _config?: any): Promise<AuditReport> {
     // 实现将由审计工具提供
     // Implementation provided by audit-pipeline.ts
     throw new Error('Not implemented - use audit-pipeline.ts directly');
@@ -176,7 +176,7 @@ export class AuditPipeline {
    * @param skillName - Skill 名称
    * @returns 审计报告或 null
    */
-  async getAuditReport(skillName: string): Promise<AuditReport | null> {
+  async getAuditReport(_skillName: string): Promise<AuditReport | null> {
     throw new Error('Not implemented - use audit-pipeline.ts directly');
   }
 
@@ -270,14 +270,15 @@ export function getVersionInfo() {
  */
 export async function importAuditTools() {
   try {
-    const scanner = await import('./skill-scanner.ts');
-    const sandbox = await import('./sandbox-analyzer.ts');
-    const pipeline = await import('./audit-pipeline.ts');
+    // Named class exports (no default) — return the classes themselves.
+    const { SkillScanner } = await import('./skill-scanner');
+    const { SandboxAnalyzer } = await import('./sandbox-analyzer');
+    const { AuditPipeline } = await import('./audit-pipeline');
 
     return {
-      scanner: scanner.default || scanner,
-      sandbox: sandbox.default || sandbox,
-      pipeline: pipeline.default || pipeline,
+      scanner: SkillScanner,
+      sandbox: SandboxAnalyzer,
+      pipeline: AuditPipeline,
     };
   } catch (error) {
     console.error('Failed to import audit tools:', error);

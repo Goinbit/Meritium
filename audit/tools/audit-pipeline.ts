@@ -97,12 +97,12 @@ const MANUAL_REVIEW_RULES: ManualReviewRule[] = [
   },
   // 沙箱发现异常
   {
-    condition: (_, level2) => level2 && level2.anomalies.length > 0,
+    condition: (_, level2) => !!level2 && level2.anomalies.length > 0,
     reason: 'Sandbox analysis detected anomalies',
     severity: 'MEDIUM',
   },
   {
-    condition: (_, level2) => level2 && level2.anomalies.some(a => a.severity === 'HIGH'),
+    condition: (_, level2) => !!level2 && level2.anomalies.some(a => a.severity === 'HIGH'),
     reason: 'Sandbox analysis found high severity anomalies',
     severity: 'HIGH',
   },

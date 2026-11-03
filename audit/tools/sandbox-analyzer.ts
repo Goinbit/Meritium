@@ -209,7 +209,7 @@ export class SandboxAnalyzer {
    * 运行测试用例 / Run test case
    */
   private async runTestCase(
-    skillPath: string,
+    _skillPath: string,
     testCase: TestCase,
     monitor: SandboxMonitor
   ): Promise<void> {

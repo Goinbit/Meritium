@@ -3,9 +3,9 @@
  * 区块浏览器主应用
  */
 
-import React, { useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { Menu, X, LogOut } from 'lucide-react';
-import { AgentInfo, TaskInfo, SearchResult, ChainStatus, BlockInfo } from './types';
+import { AgentInfo, SearchResult, ChainStatus } from './types';
 import {
   generateMockAgents,
   generateMockTasks,
@@ -26,7 +26,7 @@ type Page = 'dashboard' | 'agents' | 'tasks' | 'blocks';
 function App() {
   const [currentPage, setCurrentPage] = useState<Page>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [selectedAgent, setSelectedAgent] = useState<AgentInfo | null>(null);
+  const [, setSelectedAgent] = useState<AgentInfo | null>(null);
 
   // 生成模拟数据 / Generate mock data
   const agents = useMemo(() => generateMockAgents(20), []);

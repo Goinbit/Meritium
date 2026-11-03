@@ -1,3 +1,4 @@
+import type { AgentInfo, TaskInfo } from '../types';
 /**
  * Search Bar Component
  * 搜索栏组件
@@ -50,8 +51,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({ onSearch, onResultClick })
           </p>
           <div className="bg-slate-700/50 p-3 rounded text-white text-sm">
             <p className="font-medium mb-1">
-              {result.type === 'agent' && `Agent: ${result.data?.agentId}`}
-              {result.type === 'task' && `Task: ${result.data?.taskId}`}
+              {result.type === 'agent' && `Agent: ${(result.data as AgentInfo | null)?.agentId}`}
+              {result.type === 'task' && `Task: ${(result.data as TaskInfo | null)?.taskId}`}
               {result.type === 'block' && `Block: #${(result.data as any)?.blockNumber}`}
               {result.type === 'transaction' && 'Transaction Found'}
             </p>

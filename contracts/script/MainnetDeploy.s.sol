@@ -9,8 +9,6 @@ import {SlashManager} from "../src/SlashManager.sol";
 import {AgentDAO} from "../src/AgentDAO.sol";
 import {SubWalletFactory} from "../src/SubWalletFactory.sol";
 import {MTCToken} from "../src/MTCToken.sol";
-import {ProxyAdmin} from "../src/upgrades/ProxyAdmin.sol";
-import {MeritiumProxy} from "../src/upgrades/MeritiumProxy.sol";
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
 
 /**
@@ -20,7 +18,7 @@ import {TimelockController} from "@openzeppelin/contracts/governance/TimelockCon
  * 部署步骤 / Deployment Steps:
  * 1. Deploy core contracts in dependency order
  * 2. Set up permission matrix (who calls whom)
- * 3. Deploy proxy contracts for upgradeable components
+ * 3. Deploy governance timelock (72 hours)
  * 4. Deploy governance timelock (72 hours)
  * 5. Transfer ownership to timelock (multi-sig proposer)
  * 6. Verify all critical addresses and permissions
@@ -63,8 +61,6 @@ contract MainnetDeploy is Script {
         address agentDAO;
         address subWalletFactory;
         address timelock;
-        address proxyAdmin;
-        address mtcTokenProxy;
     }
 
     DeploymentAddresses private addresses;
@@ -191,19 +187,13 @@ contract MainnetDeploy is Script {
         addresses.timelock = address(timelock);
         console.log("TimelockController deployed at:", addresses.timelock);
 
-        console.log("Deploying ProxyAdmin...");
-        addresses.proxyAdmin = address(new ProxyAdmin(MULTISIG_OWNER));
-        console.log("ProxyAdmin deployed at:", addresses.proxyAdmin);
-
-        // Deploy MeritiumProxy for MTCToken (upgradeable)
-        console.log("Deploying MeritiumProxy for MTCToken...");
-        MeritiumProxy mtcTokenProxy = new MeritiumProxy(
-            addresses.mtcToken,
-            addresses.proxyAdmin,
-            abi.encodeWithSignature("initialize(address)", MULTISIG_OWNER)
-        );
-        addresses.mtcTokenProxy = address(mtcTokenProxy);
-        console.log("MTCToken proxy deployed at:", addresses.mtcTokenProxy);
+        // NOTE (2026-11-04): MTCToken 代理部署已移除。演练发现 MTCToken 是
+        // 构造器初始化模式（constructor(address)），无 initialize() 且未预留
+        // proxy 存储布局——包进 proxy 后 proxy 上下文存储全空（owner=0、
+        // registry=0），任何经 proxy 的治理调用都会 OwnableUnauthorizedAccount。
+        // 给构造器初始化合约套 proxy 是反模式。等出现真正的 Initializable
+        // 代币变体时，再恢复 ProxyAdmin + MeritiumProxy 部署（升级基础设施
+        // 本身已经 test/upgrades 覆盖并可用）。
 
         // =====================================================================
         // Phase 4: Access Control & Ownership Transfer
@@ -260,7 +250,6 @@ contract MainnetDeploy is Script {
         console.log("AgentDAO:", addresses.agentDAO);
         console.log("SubWalletFactory:", addresses.subWalletFactory);
         console.log("TimelockController:", addresses.timelock);
-        console.log("ProxyAdmin:", addresses.proxyAdmin);
         console.log("");
         console.log("MultiSig Owner:", MULTISIG_OWNER);
         console.log("Emergency Admin:", EMERGENCY_ADMIN);
@@ -290,7 +279,6 @@ contract MainnetDeploy is Script {
             "SubWalletFactory deployment failed"
         );
         require(addrs.timelock != address(0), "Timelock deployment failed");
-        require(addrs.proxyAdmin != address(0), "ProxyAdmin deployment failed");
 
         // Verify critical permissions
         console.log("All contracts deployed successfully");

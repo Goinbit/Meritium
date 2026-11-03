@@ -3,7 +3,12 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-06-16(H-07 portable restore + validator boot drill 验收)
+> 最后更新: 2026-09-15(M-08 复核转 CODE COMPLETE + aderyn 二扫归档审计包)
+>
+> **项目状态快照(2026-10-27 补记):** 自 09-15(`09dea2e`)后无新提交,开发暂停 6 周。
+> 当前阻塞面:M-08/H-05/H-07 同批等 Linux x86 服务器可用(重编 C++ + 单测 + 测试网 E2E);
+> 审计包已含 slither + aderyn 双扫描分诊证据(9 High 剩余均判误报,见 AUDIT-FIRM-PACKAGE)。
+> 恢复开发时的第一步:M-08 E2E → 转 ✅,然后按本清单从上往下消红。
 
 ---
 

@@ -111,8 +111,17 @@ jobs:
       - name: Build packages
         run: npm run build --workspaces --if-present
 
-      - name: Run tests
-        run: npm test --workspaces --if-present
+      # Skip the contracts workspace here: its test script is `forge test`
+      # (no forge in this job — covered by the Solidity Checks job).
+      - name: Run tests (workspaces except contracts)
+        run: |
+          for w in $(node -e "console.log(require('./package.json').workspaces.join(' '))"); do
+            [ "$w" = "contracts" ] && continue
+            s=$(node -e "try{console.log(require('./'+process.argv[1]+'/package.json').scripts?.test||'')}catch{}" "$w") || true
+            [ -z "$s" ] && continue
+            echo "=== npm test ($w) ==="
+            (cd "$w" && npm test) || exit 1
+          done
 
       - name: Lint
         # 69 pre-existing eslint errors + missing per-package configs (backlog);

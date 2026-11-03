@@ -36,16 +36,33 @@
 
 另有 `CrossContractInvariants.t.sol`（invariant 套件，95.6% 自身覆盖）驱动跨合约状态机。
 
-### 2.2 ⚠️ 已知覆盖缺口（请审计重点核查）
+### 2.2 已知覆盖缺口（请审计重点核查）
+
+> 更新 2026-11-04: `src/upgrades/` 0% 缺口已由 `test/upgrades/UpgradePath.t.sol`（42 tests）关闭——
+> MeritiumProxy 91.4% / ProxyAdmin 98.5% / UpgradeGuard 92.6%（行覆盖）。全仓回归 349/349。
 
 | 模块 | 覆盖 | 说明 |
 |------|------|------|
-| `src/upgrades/` — MeritiumProxy / ProxyAdmin / UpgradeGuard | **0%** | **升级路径无测试**。代理部署/升级/守卫逻辑仅靠编译期检查。审计前补测试或审计中重点人工审查 |
+| ~~`src/upgrades/`~~ | ~~0%~~ → **91-98%** | 已关闭。测试固化了三个非显而易见行为：代理真函数选择器优先于 fallback（`_fallback` 的 admin 自委托分支为死代码）、`upgradeProxyAndCall` 整笔原子回滚、`UpgradeGuard.rollback` 豁免冷却且不回写历史 |
 | `src/libraries/` — AgentLib / MeritiumMath | 0%（LCOV 口径） | internal 库函数被内联进调用方，行归属可能在调用方文件；需审计确认真实执行路径 |
 | `src/verification/` — Echidna / Invariants 夹具 | 0% | 需要 echidna runner（未纳入 CI）；夹具本身非生产代码 |
-| 13 个 Deploy `.s.sol` 脚本 | 0% | 部署脚本，预期仅人工 + 测试网演练覆盖 |
+| 13 个 Deploy `.s.sol` 脚本 | 0% | 部署脚本，预期仅人工 + 测试网演练覆盖（Anvil 演练见下） |
 
-### 2.3 全量数字说明
+### 2.3 ⚠️ 测试驱动的关键修复：MeritiumProxy 构造器初始化 payload 错误（2026-11-04）
+
+写升级路径测试时发现 **Slither 与 Aderyn 均未检出的真实 bug**：
+
+- **位置**: `src/upgrades/MeritiumProxy.sol` 构造器
+- **旧实现**: `if (_data.length > 0) { _delegate(_implementation); }`，而 `_delegate` 内部用
+  `calldatacopy(0, 0, calldatasize())` 复制 calldata。运行期 fallback 场景下 calldata 就是消息本体，
+  没问题；但构造器执行时 calldata 是【构造参数】（impl/admin/_data 的完整 ABI 编码），
+  delegatecall 的 payload 因此变成整段构造参数而非 `_data` → **任何带初始化数据的代理部署必然 revert**
+- **主网影响**: `MainnetDeploy.s.sol:200` 部署 MTCToken 代理时传 `initialize(address)` ——
+  主网部署脚本第一步就会失败。此脚本此前从未被执行过（0% 覆盖），故从未暴露
+- **修复**: 构造器改为标准 OZ 模式——显式对 `_data` 做 delegatecall 并透传 revert 数据
+- **教训**: 手写代理通过了两个静态扫描器的 "ERC1967 标准模式" 判定，但语义级错误只有执行路径测试能抓到
+
+### 2.4 全量数字说明
 
 全仓库行覆盖率 42.7%（1244/2912）——分母包含 OZ vendor 文件、脚本与夹具。**核心 11 合约加权覆盖率 ≈ 95%**，才是审计对象的正确口径。
 

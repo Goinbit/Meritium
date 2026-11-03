@@ -62,8 +62,24 @@ contract MeritiumProxy {
         StorageSlot.getAddressSlot(ADMIN_SLOT).value = _admin;
 
         // 如果有初始化数据，调用实现合约 / If there's initialization data, call implementation
+        //
+        // BUGFIX (2026-11-04): 旧实现复用 `_delegate(_implementation)`，而
+        // `_delegate` 用 `calldatasize()` 复制 calldata —— 运行期 fallback 场景
+        // 这是消息本体，但在构造器里 calldata 是【构造参数】（impl/admin/_data
+        // 的 ABI 编码），于是 delegatecall 的 payload 变成整段构造参数而非
+        // `_data`，任何带初始化数据的部署必然 revert。MainnetDeploy.s.sol
+        // 部署 MTCToken 代理时传 `initialize(address)` 正中此雷。
+        // 现改为标准 OZ 模式：显式对 `_data` 做 delegatecall 并透传 revert 数据。
         if (_data.length > 0) {
-            _delegate(_implementation);
+            (bool ok, bytes memory returndata) = _implementation.delegatecall(_data);
+            if (!ok) {
+                if (returndata.length > 0) {
+                    assembly {
+                        revert(add(32, returndata), mload(returndata))
+                    }
+                }
+                revert("MeritiumProxy: init failed");
+            }
         }
     }
 

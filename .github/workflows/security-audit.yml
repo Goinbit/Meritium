@@ -56,7 +56,7 @@ jobs:
       - name: Install Solidity dependencies
         run: |
           cd contracts
-          npm install --omit=dev --ignore-scripts
+          npm install --omit=dev --ignore-scripts --legacy-peer-deps
           forge install --no-git --no-commit
 
       - name: Run Forge tests with coverage
@@ -192,9 +192,10 @@ jobs:
           # 101 and fail the job (cargo's panic code).
           cargo tree --manifest-path chain/Cargo.toml --depth 2 > dependency-tree.txt
           echo "=== Direct dependencies with security concerns ==="
-          cargo metadata --format-version 1 --manifest-path chain/Cargo.toml | python3 << 'EOF'
-          import json, sys
-          meta = json.load(sys.stdin)
+          cargo metadata --format-version 1 --manifest-path chain/Cargo.toml > cargo-metadata.json
+          python3 << 'EOF'
+          import json
+          meta = json.load(open('cargo-metadata.json'))
           for pkg in meta['packages']:
               if pkg['source'] is None:  # Direct dependencies only
                   print(f"{pkg['name']} {pkg['version']}")
@@ -226,7 +227,7 @@ jobs:
           node-version: '18'
 
       - name: Install dependencies
-        run: npm install --ignore-scripts
+        run: npm install --ignore-scripts --legacy-peer-deps
 
       - name: Run npm audit
         id: npm-audit

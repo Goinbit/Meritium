@@ -35,37 +35,98 @@
   "mixHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
   "coinbase": "0x0000000000000000000000000000000000000000",
   "alloc": {
-    "0x0000000000000000000000000000000000000000": {
+    "0x2e84cfb5d55f4c5d223ffd6f40137f6ec82102fa": {
       "balance": "0x0"
     },
-    "0x0000000000000000000000000000000000000004": {
-      "code": "0x",
-      "storage": {},
+    "0x3ca55197a258fbc3abfdb3f3d870d7cca8b52dec": {
+      "balance": "0x0"
+    },
+    "0x9bec62ce53b129eda9e242c7ecd765ecb412e543": {
+      "balance": "0x0"
+    },
+    "0xef08abd86c983ead2908663d1115fb8abe4ef176": {
+      "balance": "0x0"
+    },
+    "0xc50de5cfda3663bb128c22c5e53242548d8d752d": {
+      "balance": "0x0"
+    },
+    "0xa0195dd3335b6dacfdb4f424a5a2d1db4f6b42e1": {
+      "balance": "0x0"
+    },
+    "0x086726f4c695437d9da5c6b22eddddffd06ca004": {
+      "balance": "0x0"
+    },
+    "0xb1157cc5c703577d40262370f1fc30c2797f4d58": {
+      "balance": "0x0"
+    },
+    "0x22030462f67e318e812358c1b7ee1a46f737b856": {
+      "balance": "0x0"
+    },
+    "0xea752cc8d3680604b0e43d394c855b758a6cdec7": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001000": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001001": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001002": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001003": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001004": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001005": {
+      "balance": "0x0"
+    },
+    "0x0000000000000000000000000000000000001006": {
       "balance": "0x0"
     }
   },
   "parentHash": "0x0000000000000000000000000000000000000000000000000000000000000000",
   "genesisValidators": [
     {
-      "address": "0x0000000000000000000000000000000000000001",
-      "stake": "0x56bc75e2d630eb20000",
+      "address": "0xEF08abD86c983EaD2908663d1115fb8Abe4eF176",
+      "stake": "0x10f0cf064dd59200000",
+      "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "address": "0xc50DE5Cfda3663BB128c22C5E53242548d8d752D",
+      "stake": "0x10f0cf064dd59200000",
       "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "address": "0xA0195DD3335B6DACFdB4f424a5A2D1DB4f6B42E1",
+      "stake": "0x10f0cf064dd59200000",
+      "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000002"
+    },
+    {
+      "address": "0x086726F4C695437D9dA5c6B22EddddFfD06Ca004",
+      "stake": "0x10f0cf064dd59200000",
+      "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000003"
+    },
+    {
+      "address": "0xB1157CC5c703577d40262370f1FC30C2797f4D58",
+      "stake": "0x10f0cf064dd59200000",
+      "pubKey": "0x0000000000000000000000000000000000000000000000000000000000000004"
     }
   ],
   "agent": {
-    "precompileAddress": "0x0000000000000000000000000000000000000010",
+    "precompileAddress": "0x0000000000000000000000000000000000000101",
     "enableAgentStatePartition": true,
     "maxAgentsPerBlock": 1000,
     "minAgentStake": "0x56bc75e2d630eb20000"
   },
   "comment": {
     "chainId": "888 = 0x378 (Meritium mainnet)",
-    "blockTime": "2 seconds for fast finality",
-    "epochLength": "1024 blocks per epoch",
-    "minValidators": "Minimum 15 validators required for network launch",
-    "maxValidators": "Maximum 128 validators to maintain decentralization",
-    "alloc": "Zero pre-allocation (no pre-mine) - all MTC minted via PoAW",
-    "consensusType": "MonadBFT (improved HotStuff BFT)",
-    "agentPrecompile": "Address 0x10 reserved for Agent identity verification"
+    "status": "FINALIZED 2026-11-04 — cross-referenced with deploy/config/founders.json",
+    "agentPrecompile": "0x0101 (0x10 conflicts with Monad PRAGUE BLS12)",
+    "alloc": "Zero pre-mine — all MTC minted via PoAW. alloc seeds account existence only.",
+    "genesisValidators": "5 founder agents (Tier 4, 5000 MTC stake each)",
+    "minValidators": "15 required for launch (see cold-start strategy)"
   }
 }

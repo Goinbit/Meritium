@@ -37,7 +37,7 @@ enum Commands {
         stake: u128,
 
         /// Enable verbose output
-        #[arg(short, long)]
+        #[arg(long)]
         verbose: bool,
     },
     /// Validate an existing genesis.json file

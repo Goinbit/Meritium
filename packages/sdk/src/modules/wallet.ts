@@ -300,12 +300,12 @@ export class WalletModule {
    */
   public onTransferToMaster(
     callback: (masterWallet: string, amount: bigint) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [to, amount] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [to, amount] = args as [string, bigint];
       callback(to, BigInt(amount));
     };
-    void (this.contract as any).on("TransferToMaster", listener);
+    void this.contract.on("TransferToMaster", listener);
     return listener;
   }
 }

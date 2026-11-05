@@ -1,4 +1,4 @@
-import { MeritiumSDK, SDKConfig } from '@meritium/sdk';
+import { MeritiumSDK } from '@meritium/sdk';
 import { EventEmitter } from 'events';
 import { Logger } from 'winston';
 import {
@@ -149,7 +149,7 @@ export class MeritiumMonitor extends EventEmitter {
    */
   private async monitorBlocks(): Promise<void> {
     try {
-      const status = await this.sdk.chain.getStatus();
+      const _status = await this.sdk.chain.getStatus();
       const currentBlock = status.blockNumber;
 
       if (currentBlock > this.lastBlockNumber) {
@@ -271,7 +271,7 @@ export class MeritiumMonitor extends EventEmitter {
     try {
       // Query actual minted amount from MTCToken contract
       const totalMinted = await this.sdk.token.getTotalMinted();
-      const totalSupply = await this.sdk.token.getTotalSupply();
+      const _totalSupply = await this.sdk.token.getTotalSupply();
 
       // Calculate actual emission rate (tokens minted in last hour)
       const hourAgoBlockNumber = Math.max(0, this.lastBlockNumber - (3600 / 12)); // ~12s per block
@@ -340,7 +340,7 @@ export class MeritiumMonitor extends EventEmitter {
   private async monitorNetworkHealth(): Promise<void> {
     try {
       const networkInfo = await this.sdk.chain.getNetworkInfo();
-      const status = await this.sdk.chain.getStatus();
+      const _status = await this.sdk.chain.getStatus();
 
       // Calculate health score (0-100)
       let healthScore = 100;
@@ -387,7 +387,7 @@ export class MeritiumMonitor extends EventEmitter {
    * Get current metrics snapshot
    */
   async getMetricsSnapshot(): Promise<MetricsSnapshot> {
-    const status = await this.sdk.chain.getStatus();
+    const _status = await this.sdk.chain.getStatus();
     const networkInfo = await this.sdk.chain.getNetworkInfo();
 
     const blockInfo: BlockInfo = {

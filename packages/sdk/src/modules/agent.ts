@@ -5,6 +5,7 @@
  */
 
 import { ethers } from "ethers";
+import { callMethod, getErrorMessage } from '../errors';
 import { AgentInfo, AgentTier } from "../types";
 import type { MeritiumClient } from "../client";
 import AgentRegistryABI from "../abis/AgentRegistry.json";
@@ -84,11 +85,11 @@ export class AgentModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).registerAgent(agentId, { value: stakeAmount });
+      const tx = await callMethod(contract, 'registerAgent', agentId, { value: stakeAmount });
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to register Agent: ${error.message || error.reason || String(error)}`
+        `Failed to register Agent: ${getErrorMessage(error)}`
       );
     }
   }
@@ -130,9 +131,9 @@ export class AgentModule {
         registeredAt: Number(agentInfo.registeredAt),
         isActive: agentInfo.isActive,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get Agent info: ${error.message || error.reason || String(error)}`
+        `Failed to get Agent info: ${getErrorMessage(error)}`
       );
     }
   }
@@ -157,9 +158,9 @@ export class AgentModule {
 
     try {
       return await contract.isRegistered(agentId);
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to check Agent registration: ${error.message || error.reason || String(error)}`
+        `Failed to check Agent registration: ${getErrorMessage(error)}`
       );
     }
   }
@@ -195,9 +196,9 @@ export class AgentModule {
         registeredAt: Number(agentInfo.registeredAt),
         isActive: agentInfo.isActive,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get Agent by wallet: ${error.message || error.reason || String(error)}`
+        `Failed to get Agent by wallet: ${getErrorMessage(error)}`
       );
     }
   }
@@ -237,11 +238,11 @@ export class AgentModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).upgradeTier(agentId, { value: additionalStake });
+      const tx = await callMethod(contract, 'upgradeTier', agentId, { value: additionalStake });
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to upgrade tier: ${error.message || error.reason || String(error)}`
+        `Failed to upgrade tier: ${getErrorMessage(error)}`
       );
     }
   }
@@ -267,11 +268,11 @@ export class AgentModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).deactivateAgent(agentId);
+      const tx = await callMethod(contract, 'deactivateAgent', agentId);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to deactivate Agent: ${error.message || error.reason || String(error)}`
+        `Failed to deactivate Agent: ${getErrorMessage(error)}`
       );
     }
   }
@@ -312,9 +313,9 @@ export class AgentModule {
     try {
       const total = await contract.totalAgents();
       return Number(total);
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get total Agent count: ${error.message || error.reason || String(error)}`
+        `Failed to get total Agent count: ${getErrorMessage(error)}`
       );
     }
   }
@@ -327,10 +328,10 @@ export class AgentModule {
    */
   public onAgentRegistered(
     callback: (agentId: string, wallet: string, tier: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [agentId, wallet, tier] = args;
+    const listener = (...args: unknown[]) => {
+      const [agentId, wallet, tier] = args as [string, string, number];
       callback(agentId, wallet, Number(tier));
     };
 
@@ -346,10 +347,10 @@ export class AgentModule {
    */
   public onTierUpgraded(
     callback: (agentId: string, oldTier: number, newTier: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [agentId, oldTier, newTier] = args;
+    const listener = (...args: unknown[]) => {
+      const [agentId, oldTier, newTier] = args as [string, number, number];
       callback(agentId, Number(oldTier), Number(newTier));
     };
 

@@ -102,13 +102,13 @@ export class SlashModule {
   public async getSlashHistory(agentId: string): Promise<SlashRecord[]> {
     try {
       const records = await this.contract.getSlashHistory(agentId);
-      return records.map((record: any) => ({
-        agentId: record.agentId,
+      return records.map((record: Record<string, unknown>) => ({
+        agentId: String(record.agentId),
         level: record.level as SlashLevel,
-        slashedAmount: BigInt(record.slashedAmount),
+        slashedAmount: BigInt(record.slashedAmount as string | number),
         timestamp: Number(record.timestamp),
-        reason: record.reason,
-        executed: record.executed,
+        reason: String(record.reason),
+        executed: Boolean(record.executed),
       }));
     } catch (error) {
       throw new Error(
@@ -264,9 +264,9 @@ export class SlashModule {
       reason: string,
       timestamp: number
     ) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [agentId, level, amount, reason, timestamp] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [agentId, level, amount, reason, timestamp] = args as [string, number, bigint, string, number];
       callback(agentId, level as SlashLevel, BigInt(amount), reason, Number(timestamp));
     };
     void this.contract.on("AgentSlashed", listener);
@@ -281,9 +281,9 @@ export class SlashModule {
    */
   public onAgentBanned(
     callback: (agentId: string, timestamp: number) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [agentId, timestamp] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [agentId, timestamp] = args as [string, number];
       callback(agentId, Number(timestamp));
     };
     void this.contract.on("AgentBanned", listener);

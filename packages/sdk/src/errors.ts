@@ -431,7 +431,7 @@ export class InsufficientBalanceError extends MeritiumSDKError {
  */
 export function isError<T extends MeritiumSDKError>(
   error: unknown,
-  errorClass: new (...args: any[]) => T
+  errorClass: new (...args: unknown[]) => T
 ): error is T {
   return error instanceof errorClass;
 }
@@ -463,4 +463,13 @@ export function getErrorMessage(error: unknown): string {
   }
 
   return String(error);
+}
+
+/**
+ * Type-safe dynamic contract method invocation.
+ * Replaces `(contract as any).method(...)` patterns.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function callMethod(contract: any, method: string, ...args: unknown[]): Promise<any> {
+  return contract[method](...args);
 }

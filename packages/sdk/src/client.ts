@@ -371,7 +371,8 @@ export class MeritiumClient {
     // 注意：在生产环境中应该使用完整的 ABI 导入
     // Note: Production should use full ABI imports
     try {
-      const abiMap: Record<string, any[]> = {
+      const abiMap: // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      Record<string, any[]> = {
         'AgentRegistry': require('./abis/AgentRegistry.json'),
         'TaskMarket': require('./abis/TaskMarket.json'),
         'ReputationOracle': require('./abis/ReputationOracle.json'),

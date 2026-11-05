@@ -75,7 +75,7 @@ export function validatePassword(password: string): PasswordValidationResult {
   }
 
   // 检查特殊字符 / Check for special characters
-  if (/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)) {
+  if (/[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password)) {
     score += 20;
   } else {
     issues.push("Password should contain special characters");

@@ -320,9 +320,9 @@ export class TokenModule {
    */
   public onTransfer(
     callback: (from: string, to: string, amount: bigint) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [from, to, amount] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [from, to, amount] = args as [string, string, bigint];
       callback(from, to, BigInt(amount));
     };
     void this.contract.on("Transfer", listener);
@@ -339,9 +339,9 @@ export class TokenModule {
    */
   public onRewardMinted(
     callback: (to: string, amount: bigint) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [to, amount] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [to, amount] = args as [string, bigint];
       callback(to, BigInt(amount));
     };
     void this.contract.on("Mint", listener);
@@ -356,9 +356,9 @@ export class TokenModule {
    */
   public onBurn(
     callback: (burner: string, amount: bigint) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [burner, amount] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [burner, amount] = args as [string, bigint];
       callback(burner, BigInt(amount));
     };
     void this.contract.on("Burn", listener);

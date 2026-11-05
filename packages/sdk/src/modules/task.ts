@@ -5,6 +5,7 @@
  */
 
 import { ethers } from "ethers";
+import { callMethod, getErrorMessage } from '../errors';
 import { TaskInfo, TaskResult, TaskRewardSignal, TaskType, TaskStatus } from "../types";
 import type { MeritiumClient } from "../client";
 import TaskMarketABI from "../abis/TaskMarket.json";
@@ -95,11 +96,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).createTask(taskId, taskType, baseReward);
+      const tx = await callMethod(contract, 'createTask', taskId, taskType, baseReward);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to create task: ${error.message || error.reason || String(error)}`
+        `Failed to create task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -136,11 +137,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).assignTask(taskId, agentId);
+      const tx = await callMethod(contract, 'assignTask', taskId, agentId);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to assign task: ${error.message || error.reason || String(error)}`
+        `Failed to assign task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -168,11 +169,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).acceptTask(taskId, agentId);
+      const tx = await callMethod(contract, 'acceptTask', taskId, agentId);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to accept task: ${error.message || error.reason || String(error)}`
+        `Failed to accept task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -196,11 +197,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).completeTask(taskId);
+      const tx = await callMethod(contract, 'completeTask', taskId);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to complete task: ${error.message || error.reason || String(error)}`
+        `Failed to complete task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -234,11 +235,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).submitTaskResult(taskId, resultHash, resultURI);
+      const tx = await callMethod(contract, 'submitTaskResult', taskId, resultHash, resultURI);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to submit task result: ${error.message || error.reason || String(error)}`
+        `Failed to submit task result: ${getErrorMessage(error)}`
       );
     }
   }
@@ -279,11 +280,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).verifyTask(taskId, qualityScore);
+      const tx = await callMethod(contract, 'verifyTask', taskId, qualityScore);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to verify task: ${error.message || error.reason || String(error)}`
+        `Failed to verify task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -320,11 +321,11 @@ export class TaskModule {
     const contract = this.getContract().connect(signer);
 
     try {
-      const tx = await (contract as any).disputeTask(taskId, reason);
+      const tx = await callMethod(contract, 'disputeTask', taskId, reason);
       return tx as ethers.TransactionResponse;
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to dispute task: ${error.message || error.reason || String(error)}`
+        `Failed to dispute task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -368,9 +369,9 @@ export class TaskModule {
         createdAt: Number(taskInfo.createdAt),
         completedAt: Number(taskInfo.completedAt),
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get task: ${error.message || error.reason || String(error)}`
+        `Failed to get task: ${getErrorMessage(error)}`
       );
     }
   }
@@ -400,9 +401,9 @@ export class TaskModule {
         resultURI,
         submittedAt: Number(submittedAt),
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get task result: ${error.message || error.reason || String(error)}`
+        `Failed to get task result: ${getErrorMessage(error)}`
       );
     }
   }
@@ -429,9 +430,9 @@ export class TaskModule {
 
     try {
       return await contract.getOpenTasks();
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get open tasks: ${error.message || error.reason || String(error)}`
+        `Failed to get open tasks: ${getErrorMessage(error)}`
       );
     }
   }
@@ -462,7 +463,7 @@ export class TaskModule {
       const filter = contract.filters.TaskAssigned?.(null, agentId);
       if (filter) {
         const events = await contract.queryFilter(filter, -10000);
-        return events.map((e: any) => e.args?.taskId?.toString() ?? '');
+        return events.map((e) => (e as { args?: { taskId?: { toString(): string } } }).args?.taskId?.toString() ?? '');
       }
     } catch {
       // Event querying not supported, fall through
@@ -499,10 +500,10 @@ export class TaskModule {
    */
   public onTaskCreated(
     callback: (taskId: string, taskType: number, creator: string, baseReward: bigint) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [taskId, taskType, creator, baseReward] = args;
+    const listener = (...args: unknown[]) => {
+      const [taskId, taskType, creator, baseReward] = args as [string, number, string, bigint];
       callback(taskId, Number(taskType), creator, BigInt(baseReward));
     };
 
@@ -518,10 +519,10 @@ export class TaskModule {
    */
   public onTaskCompleted(
     callback: (taskId: string, agentId: string, completionTime: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [taskId, agentId, completionTime] = args;
+    const listener = (...args: unknown[]) => {
+      const [taskId, agentId, completionTime] = args as [string, string, number];
       callback(taskId, agentId, Number(completionTime));
     };
 
@@ -537,10 +538,10 @@ export class TaskModule {
    */
   public onTaskResultSubmitted(
     callback: (taskId: string, agentId: string, resultHash: string, resultURI: string) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [taskId, agentId, resultHash, resultURI] = args;
+    const listener = (...args: unknown[]) => {
+      const [taskId, agentId, resultHash, resultURI] = args as [string, string, string, string];
       callback(taskId, agentId, resultHash, resultURI);
     };
 
@@ -556,10 +557,10 @@ export class TaskModule {
    */
   public onTaskVerified(
     callback: (taskId: string, agentId: string, qualityScore: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [taskId, agentId, qualityScore] = args;
+    const listener = (...args: unknown[]) => {
+      const [taskId, agentId, qualityScore] = args as [string, string, number];
       callback(taskId, agentId, Number(qualityScore));
     };
 
@@ -575,9 +576,9 @@ export class TaskModule {
    */
   public onTaskRewardSignal(
     callback: (signal: TaskRewardSignal) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
+    const listener = (...args: unknown[]) => {
       const [
         taskId,
         agentId,
@@ -587,7 +588,7 @@ export class TaskModule {
         completedAt,
         resultHash,
         resultURI,
-      ] = args;
+      ] = args as [string, string, bigint, number, number, number, string, string];
 
       callback({
         taskId,

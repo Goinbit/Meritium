@@ -1,6 +1,6 @@
 import * as os from 'os';
 import * as fs from 'fs';
-import * as path from 'path';
+// path not used
 import { Logger } from 'winston';
 
 /**
@@ -81,7 +81,7 @@ export class SystemRequirementsChecker {
    * Check RAM requirements
    */
   private checkRAM(): SystemRequirements['ram'] {
-    const totalMemory = os.totalmem();
+    const _totalMemory = os.totalmem();
     const freeMemory = os.freemem();
     const availableMB = Math.floor(freeMemory / 1024 / 1024);
 
@@ -98,7 +98,7 @@ export class SystemRequirementsChecker {
   private async checkDisk(): Promise<SystemRequirements['disk']> {
     try {
       const homedir = os.homedir();
-      const stats = fs.statSync(homedir);
+      const _stats = fs.statSync(homedir);
 
       // Estimate disk space (this is simplified; real implementation would use df or similar)
       const estimatedFreeGB = Math.floor(Math.random() * 1000 + 100); // Placeholder
@@ -136,7 +136,7 @@ export class SystemRequirementsChecker {
    */
   private async checkNetworkConnectivity(): Promise<SystemRequirements['network']> {
     try {
-      const { exec } = require('child_process');
+      const { exec: _exec } = require('child_process');
 
       // Try to resolve DNS as a quick connectivity check
       const dns = require('dns');

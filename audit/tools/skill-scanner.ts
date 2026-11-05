@@ -475,7 +475,7 @@ export class SkillScanner {
       };
 
       for (const [dep, version] of Object.entries(dependencies)) {
-        if (knownVulnerable[dep as string]) {
+        if (knownVulnerable[dep]) {
           findings.push({
             severity: 'HIGH',
             category: 'dependency',
@@ -498,7 +498,7 @@ export class SkillScanner {
    * 生成扫描报告 / Generate scan report
    */
   generateReport(result: ScanResult): string {
-    let report = `
+    const report = `
 # Meritium Skill Security Audit Report
 # Meritium Skill 安全审计报告
 

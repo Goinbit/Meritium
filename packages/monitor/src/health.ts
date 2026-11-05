@@ -1,4 +1,4 @@
-import { MeritiumSDK, SDKConfig } from '@meritium/sdk';
+import { MeritiumSDK } from '@meritium/sdk';
 import { Logger } from 'winston';
 import { HealthCheckResult } from './types';
 

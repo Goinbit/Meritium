@@ -147,14 +147,14 @@ app.use(cors());
 app.use(express.json());
 
 // Request logging
-app.use((req: Request, res: Response, next: NextFunction) => {
+app.use((req: Request, _res: Response, _next: NextFunction) => {
   const timestamp = new Date().toISOString();
   console.log(`[${timestamp}] ${req.method} ${req.path}`);
-  next();
+  _next();
 });
 
 // Error handling middleware
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
+app.use((err: Error, req: Request, res: Response, _next: NextFunction) => {
   console.error('[Error]', err);
   res.status(500).json({
     success: false,
@@ -227,7 +227,7 @@ const checkDailyLimit = (address: string): { withinLimit: boolean; claimed: bigi
 /**
  * 记录用户领取
  */
-const recordClaim = (address: string, amount: bigint, txHash: string): void => {
+const recordClaim = (address: string, amount: bigint, _txHash: string): void => {
   const lowerAddress = address.toLowerCase();
   const normalizedAddress = normalizeAddress(address);
 

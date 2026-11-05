@@ -9,7 +9,7 @@
     "dev": "ts-node",
     "test": "jest --coverage",
     "test:watch": "jest --watch",
-    "lint": "eslint src/**/*.ts",
+    "lint": "eslint *.ts",
     "lint:fix": "eslint src/**/*.ts --fix",
     "audit:scan": "ts-node skill-scanner.ts",
     "audit:sandbox": "ts-node sandbox-analyzer.ts",

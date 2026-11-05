@@ -180,7 +180,7 @@ export class DAOModule {
   public async getActiveProposals(): Promise<number[]> {
     try {
       const active = await this.contract.getActiveProposals();
-      return active.map((id: any) => Number(id));
+      return active.map((id: unknown) => Number(id));
     } catch (error) {
       throw new Error(
         `Failed to fetch active proposals: ${(error as Error).message}`
@@ -225,9 +225,9 @@ export class DAOModule {
       title: string,
       startBlock: number
     ) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [id, proposer, title, startBlock] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [id, proposer, title, startBlock] = args as [number, string, string, number];
       callback(Number(id), proposer, title, Number(startBlock));
     };
     void this.contract.on("ProposalCreated", listener);
@@ -247,9 +247,9 @@ export class DAOModule {
       support: boolean,
       power: bigint
     ) => void
-  ): (...args: any[]) => void {
-    const listener = (...args: any[]) => {
-      const [agentId, proposalId, support, power] = args;
+  ): (...args: unknown[]) => void {
+    const listener = (...args: unknown[]) => {
+      const [agentId, proposalId, support, power] = args as [string, number, boolean, number];
       callback(agentId, Number(proposalId), support, BigInt(power));
     };
     void this.contract.on("VoteCast", listener);
@@ -259,20 +259,20 @@ export class DAOModule {
   /**
    * 解析提案数据 / Parse proposal data from contract
    */
-  private parseProposal(raw: any): Proposal {
+  private parseProposal(raw: Record<string, unknown>): Proposal {
     return {
       id: Number(raw.id),
-      proposerAgentId: raw.proposer,
-      title: raw.title,
-      description: raw.description,
-      forVotes: BigInt(raw.forVotes),
-      againstVotes: BigInt(raw.againstVotes),
+      proposerAgentId: String(raw.proposer),
+      title: String(raw.title),
+      description: String(raw.description),
+      forVotes: BigInt(raw.forVotes as string | number),
+      againstVotes: BigInt(raw.againstVotes as string | number),
       startBlock: Number(raw.startBlock),
       endBlock: Number(raw.endBlock),
       eta: Number(raw.eta),
       status: raw.status as ProposalStatus,
-      cancelled: raw.cancelled,
-      executed: raw.executed,
+      cancelled: Boolean(raw.cancelled),
+      executed: Boolean(raw.executed),
     };
   }
 

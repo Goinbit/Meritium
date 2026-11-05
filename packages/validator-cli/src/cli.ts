@@ -7,7 +7,7 @@ import ora from 'ora';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createLogger, format, transports } from 'winston';
-import { MeritiumSDK } from '@meritium/sdk';
+// MeritiumSDK not used
 import { SystemRequirementsChecker } from './requirements';
 import { ValidatorConfigGenerator, ValidatorNodeConfig } from './config';
 
@@ -245,7 +245,7 @@ async function generateKeys(): Promise<void> {
         },
       ]);
 
-      const keyContent = fs.readFileSync(privateKeyPath, 'utf-8');
+      const _keyContent = fs.readFileSync(privateKeyPath, 'utf-8');
       logger.info('Private key imported');
     } else {
       // Generate new keys

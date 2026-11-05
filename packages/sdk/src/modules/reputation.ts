@@ -5,6 +5,7 @@
  */
 
 import { ethers } from "ethers";
+import { getErrorMessage } from '../errors';
 import type { MeritiumClient } from "../client";
 import { PoAWScoreResult, AgentTier } from "../types";
 import ReputationOracleABI from "../abis/ReputationOracle.json";
@@ -76,9 +77,9 @@ export class ReputationModule {
     try {
       const reputation = await contract.getReputation(agentId);
       return Number(reputation);
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get reputation: ${error.message || error.reason || String(error)}`
+        `Failed to get reputation: ${getErrorMessage(error)}`
       );
     }
   }
@@ -175,9 +176,9 @@ export class ReputationModule {
         reputationMultiplier,
         tierMultiplier,
       };
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to calculate PoAW score: ${error.message || error.reason || String(error)}`
+        `Failed to calculate PoAW score: ${getErrorMessage(error)}`
       );
     }
   }
@@ -258,9 +259,9 @@ export class ReputationModule {
     try {
       const rate = await contract.getTaskCompletionRate(agentId);
       return Number(rate);
-    } catch (error: any) {
+    } catch (error: unknown) {
       throw new Error(
-        `Failed to get task completion rate: ${error.message || error.reason || String(error)}`
+        `Failed to get task completion rate: ${getErrorMessage(error)}`
       );
     }
   }
@@ -366,10 +367,10 @@ export class ReputationModule {
    */
   public onReputationUpdated(
     callback: (agentId: string, newReputation: number, timestamp: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [agentId, newReputation, timestamp] = args;
+    const listener = (...args: unknown[]) => {
+      const [agentId, newReputation, timestamp] = args as [string, number, number];
       callback(agentId, Number(newReputation), Number(timestamp));
     };
 
@@ -385,10 +386,10 @@ export class ReputationModule {
    */
   public onScoreCalculated(
     callback: (agentId: string, taskId: string, finalReward: bigint, timestamp: number) => void
-  ): (...args: any[]) => void {
+  ): (...args: unknown[]) => void {
     const contract = this.getContract();
-    const listener = (...args: any[]) => {
-      const [agentId, taskId, finalReward, timestamp] = args;
+    const listener = (...args: unknown[]) => {
+      const [agentId, taskId, finalReward, timestamp] = args as [string, string, number, number];
       callback(agentId, taskId, BigInt(finalReward), Number(timestamp));
     };
 

@@ -396,7 +396,7 @@ export class SandboxAnalyzer {
    * 生成行为分析报告 / Generate behavior analysis report
    */
   generateReport(report: BehaviorReport): string {
-    let html = `
+    const html = `
 <!DOCTYPE html>
 <html>
 <head>

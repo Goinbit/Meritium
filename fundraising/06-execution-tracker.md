@@ -2,7 +2,7 @@
 
 > 创始人自用 · 不外发 · 边发边填
 >
-> 版本 1.0 · 2026-05-08
+> 版本 2.0 · 2026-11-05（技术就绪 + CI 全绿）
 
 ---
 
@@ -12,19 +12,42 @@
 
 ---
 
-## ✅ 现状(2026-05-08)
+## ✅ 现状(2026-11-05 · 技术就绪)
 
-| 项 | 状态 | 链接 |
-|----|------|------|
-| 01 项目介绍 PDF | ✅ 最新(链上数据 189,602 + 0.00000% 守恒) | `pdf/01-project-brief.pdf` |
-| 02 验证者招募 PDF | ✅ 最新(含 GPL 源码链接) | `pdf/02-seed-validator-recruitment.pdf` |
-| 03 担保信 PDF | ⚠️ 模板(每份签前手填应急联系人) | `pdf/03-personal-guarantee-letter.pdf` |
-| 04 FAQ PDF | ✅ | `pdf/04-faq.pdf` |
-| 05 微信话术 PDF | ✅ v2.0(普通朋友友好) | `pdf/05-outreach-templates.pdf` |
-| **链上活证据(随时可发链接)** | ✅ | http://47.82.156.191:3000(浏览器) |
-| **GPL 源码(技术朋友审计)** | ✅ | https://github.com/Goinbit/monad |
-| **Phase A 经济模型链上守恒** | ✅ 0.00000% 误差 | block 189,600 |
-| 测试网零宕机天数 | 20+ 天 | `meritium-restart.log` |
+| 项 | 状态 | 链接/证据 |
+|----|------|----------|
+| **合约测试** | ✅ 349/349 全绿(17 套件) | `cd contracts && forge test` |
+| **SDK 测试** | ✅ 33/33 全绿(真实 API 契约) | `cd packages/sdk && jest` |
+| **CI/CD** | ✅ 3 pipeline 全绿(Rust/Solidity/TS) | GitHub Actions |
+| **安全审计包** | ✅ 双扫描器分诊 + 覆盖率证据 | `deploy/AUDIT-FIRM-PACKAGE/` |
+| **静态分析** | ✅ Slither + Aderyn 全量,真实 bug 已修 | `contracts/SLITHER-TRIAGE-*.md` |
+| **主网 genesis** | ✅ 11 项校验全绿,chain_id 888 | `chain/genesis.json` |
+| **部署演练** | ✅ Anvil 全链 7/7 后验通过 | `deploy/scripts/anvil-deploy-smoke.sh` |
+| **Phase A 经济守恒** | ✅ 0.00000% 误差(历史验证) | block 189,600 |
+| **开源代码** | ✅ GPL-3.0,完整可审计 | https://github.com/Goinbit/Meritium |
+| 01 项目介绍 PDF | ⚠️ 需更新数据 | `pdf/01-project-brief.pdf` |
+| 02 验证者招募 PDF | ✅ | `pdf/02-seed-validator-recruitment.pdf` |
+| 03 担保信 PDF | ⚠️ 模板(每份签前手填) | `pdf/03-personal-guarantee-letter.pdf` |
+| 04 FAQ PDF | ⚠️ 需更新技术数据 | `pdf/04-faq.pdf` |
+| 05 微信话术 PDF | ✅ v2.0 | `pdf/05-outreach-templates.pdf` |
+
+---
+
+## 🔬 技术证据速查(发给技术朋友/审计公司)
+
+> 每条都可独立验证,不需要信任我说的任何话。
+
+| 证据 | 怎么验证 | 一句话说辞 |
+|------|---------|-----------|
+| **349 个合约测试全绿** | `git clone https://github.com/Goinbit/Meritium && cd contracts && forge test` | "不是 PPT 项目,是跑得过的代码" |
+| **33 个 SDK 测试全绿** | `cd packages/sdk && npm test` | "SDK 有 API 契约测试,不是玩具" |
+| **CI 3 个 pipeline 全绿** | GitHub Actions 页面 | "每次提交自动验证,不是手动 build 一次就完" |
+| **Slither + Aderyn 双扫描** | `contracts/SLITHER-TRIAGE-2026-09-15.md` | "两个独立静态分析器,发现的真 bug 都修了" |
+| **主网 genesis 已定稿** | `python3 scripts/validate-genesis.py` | "创世配置 11 项一致性校验通过" |
+| **部署脚本实测** | `bash deploy/scripts/anvil-deploy-smoke.sh` | "主网部署脚本跑过 7 项链上后验" |
+| **经济模型链上守恒** | 历史 block 189,600 数据 | "24h 数学守恒误差 < 0.00001%" |
+| **VRF 是真的** | `cd chain/poaw-engine && cargo test vrf` | "schnorrkel RFC 9381,不是 placeholder" |
+| **审计包齐备** | `deploy/AUDIT-FIRM-PACKAGE/` | "RFP + 自审 + 静态分析 + 覆盖率,可直接发审计公司" |
 
 ---
 

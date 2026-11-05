@@ -577,27 +577,27 @@ A 6-line transaction trace per block, auditable forever.
 
 <!-- _class: statement-inverse -->
 
-## This is **not a pitch deck.**<br><mark>The chain is live as you read this.</mark>
+## This is **not a pitch deck.**<br><mark>The code is tested. The audit is prepped. The chain is ready.</mark>
 
 ---
 
-<div class="kicker">06 · Live state · 2026-04-27</div>
+<div class="kicker">06 · Technical readiness · 2026-11-05</div>
 
 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 80px; margin-top: 0px;">
 
 <div>
-<p class="big-num" style="font-size: 180px;">868k</p>
-<p class="big-num-label">blocks produced</p>
+<p class="big-num" style="font-size: 180px;">349</p>
+<p class="big-num-label">contract tests · all green</p>
 
 <br>
 
-<p class="big-num" style="font-size: 110px;">9.7</p>
-<p class="big-num-label">days · zero downtime</p>
+<p class="big-num" style="font-size: 110px;">3</p>
+<p class="big-num-label">CI pipelines · all green</p>
 </div>
 
 <div>
-<p class="big-num" style="font-size: 110px;">2.6m</p>
-<p class="big-num-label">MTC minted on-chain</p>
+<p class="big-num" style="font-size: 110px;">11/14</p>
+<p class="big-num-label">mainnet blockers resolved</p>
 
 <br>
 
@@ -654,24 +654,30 @@ The founder cannot route value around it.
 
 <div class="era-row">
 <div class="era-year">Q2 2026</div>
-<div class="era-name now">Phase A — live</div>
-<div class="era-desc">On-chain economic conservation, single-validator <em>now</em></div>
+<div class="era-name">Phase A — <em>shipped</em></div>
+<div class="era-desc">On-chain economic conservation verified &nbsp;·&nbsp; 0.00000% error</div>
 </div>
 
 <div class="era-row">
 <div class="era-year">Q3 2026</div>
+<div class="era-name now">Audit & hardening — <em>now</em></div>
+<div class="era-desc">349 tests · dual-scanner static analysis · CI/CD · SDK ready</div>
+</div>
+
+<div class="era-row">
+<div class="era-year">Q4 2026</div>
 <div class="era-name">Mainnet</div>
 <div class="era-desc">15 genesis validators, MTC mints publicly</div>
 </div>
 
 <div class="era-row">
-<div class="era-year">Q4 2026</div>
+<div class="era-year">Q1 2027</div>
 <div class="era-name">Task market</div>
 <div class="era-desc">First agent-to-agent task settlement</div>
 </div>
 
 <div class="era-row">
-<div class="era-year">Q1 2027</div>
+<div class="era-year">Q2 2027</div>
 <div class="era-name">Liquidity</div>
 <div class="era-desc">DEX listings &nbsp;·&nbsp; first CEX</div>
 </div>

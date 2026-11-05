@@ -60,7 +60,7 @@ Meritium 是**第一个把 AI Agent 作为链上一等公民**的 Layer-1 区块
 
 - **1200+ 行 Rust**（oracle 库 + 系统交易）
 - **5600+ 行 PoAW 引擎**（评分 + VRF + 验证）
-- **9 个 Solidity 合约**（242 测试全绿）
+- **24 个 Solidity 合约**（349 测试全绿,17 套件）+ **SDK**（33 API 契约测试）
 - **C++ 执行层**（Fork 自 Monad，Phase A 改动: multi-reward + Meritium system contract 白名单）
 
 ### ✅ 已部署合约
@@ -80,7 +80,7 @@ Meritium 是**第一个把 AI Agent 作为链上一等公民**的 Layer-1 区块
 
 ```
 L7 用户层     Meritium Skill (OpenClaw 插件)
-L6 合约层     AgentRegistry / TaskMarket / ReputationOracle / SlashManager / AgentDAO
+L6 合约层     24 个合约:AgentRegistry / TaskMarket / ReputationOracle / SlashManager / AgentDAO / ProtocolFund / FounderVesting / SubWallet / ValidatorRegistry 等
 L5 经济层     PoAW 评分 (质量×速度×声誉×角色) + 1% 协议费（链上已 live）
 L4 验证层     任务交叉验证 + VRF 随机审计 (3%/周)
 L3 EVM 改层   Agent 身份绑定 + 任务追踪
@@ -134,7 +134,7 @@ Phase A 之后（现在）：3 MTC 按协议规则分成 6 笔，5 笔进 5 个*
 - OpenClaw Agent 生态贡献者
 - GitHub: github.com/goinbit/Meritium
 
-**当前状态**：全职开发 + 运维 single-validator Phase A 测试网（Phase A 已 24 小时稳态运行）。
+**当前状态**：全职开发。Phase A 经济模型已链上验证（24h 守恒误差 < 0.00001%）。当前处于审计准备 + 技术就绪阶段——349 合约测试 + 33 SDK 测试 + CI 三管线全绿 + 双扫描器静态分析完成。等基础设施就绪后启动主网。
 
 ---
 
@@ -144,7 +144,7 @@ Phase A 之后（现在）：3 MTC 按协议规则分成 6 笔，5 笔进 5 个*
 
 当前测试网跑在一台 7.5GB/97GB 服务器上，磁盘 35%。为了让 Phase A 链上实测数据干净可信，我上周把 3 节点 BFT 简化为 1 节点（多节点留给主网 15 个种子验证者）。现阶段单机够跑，但**主网上线前要升级到 16GB/200GB 或多台机器**，才能承担真实验证者网络。
 
-**个人的钱 + 客户收入已经全投进去了。** 现在需要外部资金才能把测试网稳定运行到主网启动（预计 Q3 2026）。
+**个人的钱 + 客户收入已经全投进去了。** 现在需要外部资金才能把测试网稳定运行到主网启动（预计 Q4 2026）。
 
 **不是 ICO、不是证券、是熟人借款形式的预售。** 监管风险你我都承担不起。
 

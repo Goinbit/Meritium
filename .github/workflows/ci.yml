@@ -112,6 +112,10 @@ jobs:
         # workaround; repo has no lockfile committed yet.
         run: npm install --ignore-scripts --legacy-peer-deps
 
+      # SDK must build first — monitor/validator-cli import its type declarations
+      - name: Build SDK first (type declarations)
+        run: npm run build --workspace @meritium/sdk --if-present
+
       - name: Build packages
         run: npm run build --workspaces --if-present
 

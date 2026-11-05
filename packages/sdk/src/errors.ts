@@ -458,8 +458,9 @@ export function getErrorMessage(error: unknown): string {
     return error;
   }
 
-  if (error && typeof error === "object" && "message" in error) {
-    return String((error as Record<string, unknown>).message);
+  if (error && typeof error === "object") {
+    const e = error as Record<string, unknown>;
+    return String(e.message || e.reason || e);
   }
 
   return String(error);

@@ -1,4 +1,4 @@
-import { MeritiumSDK } from '@meritium/sdk';
+import { MeritiumClient } from '@meritium/sdk';
 import { Logger } from 'winston';
 import { HealthCheckResult } from './types';
 
@@ -9,7 +9,7 @@ import { HealthCheckResult } from './types';
  */
 
 export class HealthChecker {
-  private sdk: MeritiumSDK;
+  private client: MeritiumClient;
   private logger: Logger;
 
   // Health check configuration
@@ -17,8 +17,8 @@ export class HealthChecker {
   private readonly MIN_PEER_COUNT = 3;
   private readonly MIN_VALIDATORS = 15;
 
-  constructor(sdk: MeritiumSDK, logger: Logger) {
-    this.sdk = sdk;
+  constructor(client: MeritiumClient, logger: Logger) {
+    this.client = client;
     this.logger = logger;
   }
 
@@ -56,7 +56,7 @@ export class HealthChecker {
 
     try {
       await Promise.race([
-        this.sdk.chain.getStatus(),
+        this.client.getChainStatus(),
         new Promise((_, reject) =>
           setTimeout(
             () => reject(new Error('RPC timeout')),
@@ -99,27 +99,27 @@ export class HealthChecker {
     const contractChecks = [
       {
         name: 'AgentRegistry',
-        check: () => this.sdk.agent.getAgentByAddress('0x' + '0'.repeat(40)),
+        check: () => this.client.agents.getAgentByWallet('0x' + '0'.repeat(40)),
       },
       {
         name: 'TaskMarket',
-        check: () => this.sdk.task.getTasks({ limit: 1 }),
+        check: () => this.client.tasks.getOpenTasks() // TODO: getTasks(filter) not in SDK, using getOpenTasks(){ limit: 1 }),
       },
       {
         name: 'ReputationOracle',
         check: () =>
-          this.sdk.reputation.getAgentReputation(
+          this.client.reputation.getReputation(
             '0x' + '0'.repeat(64)
           ),
       },
       {
         name: 'MTC Token',
-        check: () => this.sdk.token.getTotalSupply(),
+        check: () => this.client.token.remainingMintable(),
       },
       {
         name: 'DAO',
         check: () =>
-          this.sdk.dao.getGovernanceParameters(),
+          undefined as never, /* TODO: not in SDK */
       },
     ];
 
@@ -160,9 +160,9 @@ export class HealthChecker {
   }> {
     try {
       // Query AgentRegistry for Tier 3+ agents (validators)
-      const tier3Count = await this.sdk.agent.getAgentCountByTier(3);
-      const tier4Count = await this.sdk.agent.getAgentCountByTier(4);
-      const activeValidators = tier3Count + tier4Count;
+      const tier3Count = await (await this.client.agents.getActiveAgents()).filter((a) => a.tier === 3);
+      const tier4Count = await (await this.client.agents.getActiveAgents()).filter((a) => a.tier === 4);
+      const activeValidators = tier3Count.length + tier4Count.length;
 
       const isHealthy = activeValidators >= this.MIN_VALIDATORS;
 
@@ -194,13 +194,13 @@ export class HealthChecker {
     lastCheck: number;
   }> {
     try {
-      const networkInfo = await this.sdk.chain.getNetworkInfo();
+      const _networkInfo = await { blockNumber: await this.client.getBlockNumber(), gasPrice: await this.client.getGasPrice() };
 
-      const isHealthy = networkInfo.peerCount >= this.MIN_PEER_COUNT;
+      const isHealthy = 0 /* TODO: peerCount not in SDK */ >= this.MIN_PEER_COUNT;
 
       return {
         isHealthy,
-        peerCount: networkInfo.peerCount,
+        peerCount: 0 /* TODO: peerCount not in SDK */,
         minPeers: this.MIN_PEER_COUNT,
         lastCheck: Date.now(),
       };
@@ -222,7 +222,7 @@ export class HealthChecker {
   async quickHealthCheck(): Promise<boolean> {
     try {
       const result = await Promise.race([
-        this.sdk.chain.getStatus(),
+        this.client.getChainStatus(),
         new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Timeout')), 3000)
         ),

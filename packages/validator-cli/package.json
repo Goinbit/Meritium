@@ -7,7 +7,7 @@
     "meritium-validator": "dist/cli.js"
   },
   "scripts": {
-    "build": "echo '[skip] scaffold imports ~30 SDK methods the SDK-track milestone has not implemented yet (MeritiumSDK facade, chain.getNetworkInfo, token.*); re-enable build when that milestone lands'",
+    "build": "tsc",
     "dev": "tsc --watch",
     "test": "jest --passWithNoTests",
     "start": "node dist/cli.js",

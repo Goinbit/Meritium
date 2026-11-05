@@ -160,8 +160,8 @@ export class HealthChecker {
   }> {
     try {
       // Query AgentRegistry for Tier 3+ agents (validators)
-      const tier3Count = await (await this.client.agents.getActiveAgents()).filter((a) => a.tier === 3);
-      const tier4Count = await (await this.client.agents.getActiveAgents()).filter((a) => a.tier === 4);
+      const tier3Count = await (await this.client.agents.getActiveAgents()).filter((a: { tier: number }) => a.tier === 3);
+      const tier4Count = await (await this.client.agents.getActiveAgents()).filter((a: { tier: number }) => a.tier === 4);
       const activeValidators = tier3Count.length + tier4Count.length;
 
       const isHealthy = activeValidators >= this.MIN_VALIDATORS;

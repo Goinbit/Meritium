@@ -128,7 +128,4 @@ jobs:
           done
 
       - name: Lint
-        # 69 pre-existing eslint errors + missing per-package configs (backlog);
-        # do not gate CI on lint debt until the cleanup milestone.
         run: npm run lint --workspaces --if-present
-        continue-on-error: true

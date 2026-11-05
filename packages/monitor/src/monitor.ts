@@ -23,7 +23,7 @@ export class MeritiumMonitor extends EventEmitter {
   private config: MonitorConfig;
   private logger: Logger;
   private isRunning: boolean = false;
-  private monitoringIntervals: NodeJS.Timer[] = [];
+  private monitoringIntervals: ReturnType<typeof setInterval>[] = [];
 
   private lastBlockNumber: number = 0;
   private blockProducedAt: number = 0;

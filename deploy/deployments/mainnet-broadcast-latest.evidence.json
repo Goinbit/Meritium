@@ -1,0 +1,125 @@
+{
+  "class": "local-suspected",
+  "network": "mainnet",
+  "chain_id": 888,
+  "deployed_at": "2026-11-13T12:38:18Z",
+  "commit": "d3e76f456650a838004db44584f65c33c015326a",
+  "deploy_script": "contracts/broadcast/MainnetDeploy.s.sol/888/run-latest.json",
+  "deployer": null,
+  "rpc": {
+    "url_redacted": "redacted",
+    "chain_id_verified": false
+  },
+  "contracts": [
+    {
+      "name": "AgentRegistry",
+      "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "tx_hash": "0x5f5a41e2e6c2ca44d03b7655e4778e874cb767df3a93458a6c9fb69ad8c97b3c",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "MTCToken",
+      "address": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "tx_hash": "0x59b2b83f334094e2c4b94ea5a5eb22bc36ce0b79789591b4feda80a817598fdc",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "ReputationOracle",
+      "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+      "tx_hash": "0x15ed4036af25d3439e27cb888d941da45858112481af646afe3a51853e9c342d",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "TaskMarket",
+      "address": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+      "tx_hash": "0x5f100399ad9dd6cf02b2408210d52af91e4e0583d3b6602c85ee00254db604d9",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "SlashManager",
+      "address": "0xdc64a140aa3e981100a9beca4e685f962f0cf6c9",
+      "tx_hash": "0x42afd4b6d69a5e5f0ad112a804d035fc20e315465e1d03120530f78433c47975",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "AgentDAO",
+      "address": "0x5fc8d32690cc91d4c39d9d3abcbd16989f875707",
+      "tx_hash": "0x19bace1418c42ebd70bec1c5ff6a8afd99b58157fa1d13bb806a23a9700bdc98",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "SubWalletFactory",
+      "address": "0x0165878a594ca255338adfa4d48449f69242eb8f",
+      "tx_hash": "0x27324852391011f97d68f24c8b69cefbf25de6d01c0b0dbcea8007099aeeb85a",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "ReputationOracle",
+      "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+      "tx_hash": "0x48776174175e37da18d7f24b76a784613ef8731ac85dcbf56c7645e0b828ecef",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "ReputationOracle",
+      "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+      "tx_hash": "0x81017c91e14c96109dcbaff5927118037a61d5a95d664a33bf0dc453cf433d70",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "SlashManager",
+      "address": "0xdc64a140aa3e981100a9beca4e685f962f0cf6c9",
+      "tx_hash": "0x2556be1664a0d1e03cb71caf9097acbb0e2975369bcc7f08d8e00d9905af3743",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "TimelockController",
+      "address": "0x610178da211fef7d417bc0e6fed39f05609ad788",
+      "tx_hash": "0xe4e96c473c0ea34c5d8d083979e7a2216862247c069af30e762622a3181f8abe",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "SlashManager",
+      "address": "0xdc64a140aa3e981100a9beca4e685f962f0cf6c9",
+      "tx_hash": "0x01dac49df68afb918d3da7a631b98356b3f538a172e5ad1856fdeed5afcebdb0",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "AgentRegistry",
+      "address": "0x5fbdb2315678afecb367f032d93f642f64180aa3",
+      "tx_hash": "0x6a8d8b39c7c22a9cd75df48329249523a679f9ebe1f15551cfd0e86b6a8a7f9f",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "ReputationOracle",
+      "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0",
+      "tx_hash": "0x2c64b174c7795ec7c2f21d0f6a3a339633afdeaa4f65d9e9677e7882631a9420",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "TaskMarket",
+      "address": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9",
+      "tx_hash": "0x2cf53775235f6e59a6a4b2232c2f47cf0518449932b4a4bc095689a38a175f4e",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "SlashManager",
+      "address": "0xdc64a140aa3e981100a9beca4e685f962f0cf6c9",
+      "tx_hash": "0x6f4a2d5480fd4c34395749a4491daa1251a54f855fef7f977b7cf28caff33a93",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "AgentDAO",
+      "address": "0x5fc8d32690cc91d4c39d9d3abcbd16989f875707",
+      "tx_hash": "0x428599dfb9e8b0bf3b6ea1e43615d1c3005a23086412ab18462c9e9bb51949fe",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    },
+    {
+      "name": "MTCToken",
+      "address": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512",
+      "tx_hash": "0x7c61f657fb4eb7c56ba7612ebb6c4f10fe717698f85e02ad4b9ad22f34d88280",
+      "deployer": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266"
+    }
+  ],
+  "verification_note": "unverified (no --rpc provided)",
+  "evidence_version": "1"
+}

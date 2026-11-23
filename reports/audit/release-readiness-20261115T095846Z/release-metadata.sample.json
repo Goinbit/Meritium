@@ -1,0 +1,38 @@
+{
+  "version": "",
+  "status": "snapshot",
+  "created_at": "2026-11-15T09:58:50Z",
+  "repo_commit": "d3e76f456650a838004db44584f65c33c015326a",
+  "submodules": {
+    "monad-fork/monad": "613bc91cc1191b14bffc4a163529dff07d226dfe",
+    "monad-fork/monad-bft": "70d9d82db045aaecf0c67f09b0f4bb93a007c263"
+  },
+  "protocol_manifest_version": "1.0.0",
+  "protocol_manifest_sha256": "4a7e211e9aa8f1a768f5b99d8a305a28679a2f9cf337615949aae0cfd9fbe638",
+  "networks": {
+    "devnet": {
+      "chain_id": 20260401
+    },
+    "testnet": {
+      "chain_id": 5067844
+    },
+    "mainnet": {
+      "chain_id": 888
+    }
+  },
+  "artifact_hashes": {},
+  "known_open": [
+    "O-001",
+    "O-002",
+    "O-003",
+    "O-004",
+    "O-005",
+    "O-006",
+    "O-007",
+    "M-06",
+    "M-08",
+    "H-05",
+    "H-07"
+  ],
+  "waivers": []
+}

@@ -1,0 +1,69 @@
+{
+  "version": "1.0.0-draft",
+  "description": "P1-02 example: expected on-chain permission/role assertions for post-deploy verification. Fill with real deployed addresses and approved owners/roles before use.",
+  "network": "mainnet",
+  "chain_id": 888,
+  "contracts": {
+    "AgentRegistry": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "paused": false
+      }
+    },
+    "TaskMarket": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "verifier": "0x0000000000000000000000000000000000000000",
+        "paused": false
+      }
+    },
+    "ReputationOracle": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "paused": false,
+        "authorizedCallers": ["0x0000000000000000000000000000000000000000"]
+      }
+    },
+    "SlashManager": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "paused": false,
+        "slashers": ["0x0000000000000000000000000000000000000000"]
+      }
+    },
+    "AgentDAO": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "paused": false
+      }
+    },
+    "MTCToken": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "owner": "0x0000000000000000000000000000000000000000",
+        "paused": false,
+        "minters": ["0x0000000000000000000000000000000000000000"]
+      }
+    },
+    "ProtocolFund": {
+      "address": "0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC",
+      "expect": {
+        "multisig_threshold": 2,
+        "members": [
+          "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
+          "0x22030462F67e318E812358C1B7EE1a46f737B856",
+          "0xEA752cC8D3680604B0e43D394c855b758A6CdEc7"
+        ]
+      }
+    }
+  },
+  "notes": [
+    "Use only with verified deployment evidence and correct RPC.",
+    "Extend check-permissions-config.sh or dedicated verifier to assert each field via ABI calls."
+  ]
+}

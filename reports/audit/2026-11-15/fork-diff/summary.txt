@@ -1,0 +1,20 @@
+# monad-fork diff snapshot
+generated_at_utc=2026-11-15T09:58:46Z
+repo_commit=d3e76f456650a838004db44584f65c33c015326a
+
+## monad (monad-fork/monad)
+head=613bc91cc1191b14bffc4a163529dff07d226dfe
+head_subject=feat(meritium): M-03/M-04/M-05 execution-layer fixes + test updates
+status_porcelain:
+ M third_party/yellowpaper
+?? .DS_Store
+?? third_party/.DS_Store
+
+## monad-bft (monad-fork/monad-bft)
+head=70d9d82db045aaecf0c67f09b0f4bb93a007c263
+head_subject=fix(system-calls): test-system-sender-key feature for downstream test builds
+status_porcelain:
+ M monad-chain-config/src/lib.rs
+ M monad-execution
+?? .DS_Store
+

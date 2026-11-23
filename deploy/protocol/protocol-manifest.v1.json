@@ -1,0 +1,114 @@
+{
+  "manifest_version": "1.0.0",
+  "status": "draft",
+  "generated_for": "meritium",
+  "source_of_truth_note": "Canonical protocol constants for chain/contracts/deploy/ecosystem alignment. Update via PR with evidence when values change.",
+  "networks": {
+    "devnet": {
+      "chain_id_dec": 20260401,
+      "chain_id_hex": "0x1352631",
+      "rpc_hint": "http://43.103.2.62:8545",
+      "explorer_hint": "http://goinmax.com:3000",
+      "block_time_seconds": 1,
+      "consensus": "MonadBFT",
+      "epoch_length_blocks": 50000,
+      "native_token": {
+        "symbol": "MTC",
+        "name": "Meritium Coin",
+        "decimals": 18
+      }
+    },
+    "testnet": {
+      "chain_id_dec": 5067844,
+      "chain_id_hex": "0x4d5444",
+      "rpc_hint": null,
+      "explorer_hint": null,
+      "block_time_seconds": 1,
+      "consensus": "MonadBFT",
+      "epoch_length_blocks": 50000,
+      "native_token": {
+        "symbol": "MTC",
+        "name": "Meritium Coin",
+        "decimals": 18
+      }
+    },
+    "mainnet": {
+      "chain_id_dec": 888,
+      "chain_id_hex": "0x378",
+      "rpc_hint": null,
+      "explorer_hint": null,
+      "block_time_seconds": 1,
+      "consensus": "MonadBFT",
+      "epoch_length_blocks": 50000,
+      "native_token": {
+        "symbol": "MTC",
+        "name": "Meritium Coin",
+        "decimals": 18
+      }
+    }
+  },
+  "system_contracts": {
+    "agent_reward": {
+      "address": "0x0000000000000000000000000000000000001001",
+      "purpose": "PoAW agent reward system transaction target"
+    },
+    "agent_audit": {
+      "address": "0x0000000000000000000000000000000000001002",
+      "purpose": "VRF/audit system transaction target"
+    },
+    "agent_verification": {
+      "address": "0x0000000000000000000000000000000000001003",
+      "purpose": "Task verification system transaction target"
+    },
+    "agent_registration": {
+      "address": "0x0000000000000000000000000000000000001004",
+      "purpose": "Agent registration/state-write system transaction target"
+    }
+  },
+  "precompiles": {
+    "agent_identity": {
+      "address": "0x0000000000000000000000000000000000000101",
+      "purpose": "Agent identity/state query precompile (M5 read path)"
+    }
+  },
+  "economics": {
+    "block_reward_mtc": "3",
+    "protocol_fee_bps": 100,
+    "protocol_fee_split": "99% agents / 1% protocol fund (Phase A baseline)",
+    "founder_vesting": {
+      "enabled_when_configured": true,
+      "activation": "founder_vesting_address + optional founder_vesting_activation_seq"
+    }
+  },
+  "known_addresses": {
+    "protocol_fund": "0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC",
+    "founder_master_wallet": "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA"
+  },
+  "events": {
+    "task_reward_signal": {
+      "contract": "TaskMarket",
+      "signature": "TaskRewardSignal(bytes32,bytes32,uint256,uint256,uint64,uint64,bytes32,string)",
+      "indexed_topics": [
+        "taskId",
+        "agentId"
+      ],
+      "notes": "Consensus/offchain indexing input; decoding must remain deterministic and versioned."
+    }
+  },
+  "compatibility": {
+    "requires_evidence_for_changes": true,
+    "consumers": [
+      "monad-fork/monad-bft",
+      "monad-fork/monad",
+      "chain/meritium-node",
+      "contracts/deployments",
+      "deploy/config",
+      "packages/sdk",
+      "packages/skill",
+      "packages/explorer",
+      "packages/faucet",
+      "packages/wallet-cli",
+      "packages/validator-cli"
+    ]
+  }
+}

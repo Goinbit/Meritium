@@ -17,6 +17,7 @@
 
 # Required field inherited from upstream Monad.
 chain_id = 20260401
+# protocol-manifest: sha256=4a7e211e9aa8f1a768f5b99d8a305a28679a2f9cf337615949aae0cfd9fbe638 version=1.0.0
 
 # -----------------------------------------------------------------------------
 # Meritium oracles — optional TOML section (M7 Day 1).

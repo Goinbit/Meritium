@@ -26,7 +26,7 @@ export interface SkillConfig {
  * 网络配置 / Network Configuration
  */
 export interface NetworkConfig {
-  /** Chain ID，Meritium 为 5067843 / Chain ID, 5067843 for Meritium */
+  /** Chain ID（manifest 对齐：devnet 20260401 / mainnet 888）/ Chain ID (manifest-aligned) */
   chainId: number;
 
   /** 网络名称 / Network name */

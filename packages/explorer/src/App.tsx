@@ -117,7 +117,7 @@ function App() {
           <div className="hidden md:flex items-center gap-4 text-sm">
             <div className="text-right">
               <p className="text-slate-400">Chain ID</p>
-              <p className="font-mono font-semibold">5067843</p>
+              <p className="font-mono font-semibold">20260401</p>
             </div>
             <div className="w-px h-8 bg-slate-700" />
             <div className="text-right">
@@ -382,7 +382,7 @@ function App() {
       <footer className="border-t border-slate-700 bg-slate-800/50 py-4 px-6">
         <div className="max-w-7xl mx-auto flex items-center justify-between text-sm text-slate-400">
           <p>Meritium Explorer v0.1.0</p>
-          <p>Chain ID: 5067843 | Network Health: {chainStatus.networkHealth}%</p>
+          <p>Chain ID: 20260401 (devnet) | Network Health: {chainStatus.networkHealth}%</p>
         </div>
       </footer>
     </div>

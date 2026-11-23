@@ -34,7 +34,7 @@ export async function getNetworkStatus(
     command: 'network:status',
     data: {
       chainId: client.getConfig().chainId,
-      chainName: 'Meritium Mainnet',
+      chainName: 'Meritium',
       blockHeight: blockNumber,
       blockTime: '~2.4 seconds',
       activeAgents: totalAgents,

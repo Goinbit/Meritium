@@ -48,7 +48,7 @@ export class MeritiumSkill {
     this.client = new MeritiumClient({
       config: {
         rpcUrl: this.config.rpcUrl,
-        chainId: this.config.network?.chainId || 5067843,
+        chainId: this.config.network?.chainId || 20260401,
         contracts: {
           agentRegistry: c.agentRegistry ?? ZERO,
           taskMarket: c.taskMarket ?? ZERO,
@@ -81,9 +81,9 @@ export class MeritiumSkill {
     try {
       // 测试 RPC 连接 / Test RPC connection
       const chainId = await this.client.getChainId();
-      if (chainId !== (this.config.network?.chainId || 5067843)) {
+      if (chainId !== (this.config.network?.chainId || 20260401)) {
         throw new ValidationError('Chain ID mismatch', {
-          expected: this.config.network?.chainId || 5067843,
+          expected: this.config.network?.chainId || 20260401,
           actual: chainId,
         });
       }

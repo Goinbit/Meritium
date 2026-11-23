@@ -439,7 +439,7 @@ app.get('/api/status', async (req: Request, res: Response) => {
       BigInt(0)
     );
 
-    let chainId = 1337;
+    let chainId = 20260401; // devnet default; actual value read from provider when available
     try {
       const network = await provider.getNetwork();
       chainId = Number(network.chainId);

@@ -1,0 +1,113 @@
+name: Release Candidate Gates
+
+on:
+  workflow_dispatch:
+    inputs:
+      strict_artifacts:
+        description: 'Fail on contract artifact/evidence warnings (STRICT_ARTIFACTS=1)'
+        required: false
+        type: boolean
+        default: true
+      require_no_waivers:
+        description: 'Fail if active release waivers exist'
+        required: false
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'rc-*'
+      - 'v*-rc*'
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-and-release-gates:
+    name: Protocol / Manifest / Blockers / Artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Show release context
+        run: |
+          echo "ref=$GITHUB_REF"
+          echo "sha=$GITHUB_SHA"
+          git log -1 --oneline --decorate
+
+      - name: Validate protocol manifest
+        run: ./deploy/scripts/validate-protocol-manifest.sh
+
+      - name: Enforce no active waivers (optional)
+        if: ${{ inputs.require_no_waivers == true }}
+        run: |
+          if [ -s deploy/mainnet/waivers/active.md ] && grep -qE '^- (M|H)-[0-9]+:' deploy/mainnet/waivers/active.md; then
+            echo "Active waivers present but require_no_waivers=true"
+            cat deploy/mainnet/waivers/active.md
+            exit 1
+          fi
+
+      - name: Protocol release check
+        env:
+          STRICT_ARTIFACTS: ${{ (inputs.strict_artifacts == false) && '0' || '1' }}
+        run: ./deploy/scripts/protocol-check.sh
+
+      - name: Reconcile contract deployment artifacts
+        run: ./deploy/scripts/check-contract-artifacts.sh
+
+      - name: Validate deployment evidence records (best-effort)
+        run: |
+          if compgen -G "deploy/deployments/*.json" > /dev/null; then
+            ./deploy/scripts/check-deployment-evidence.sh deploy/deployments/*.json || true
+          else
+            echo "no deployment evidence files found"
+          fi
+
+      - name: Emit release metadata (artifact)
+        run: |
+          mkdir -p release-artifacts
+          ./deploy/scripts/emit-release-metadata.sh --status candidate --out release-artifacts/release-metadata.json
+          cp deploy/protocol/protocol-manifest.v1.json release-artifacts/
+          cp deploy/protocol/manifest.sha256 release-artifacts/ 2>/dev/null || true
+
+      - name: Validate release metadata
+        run: ./deploy/scripts/check-release-metadata.sh release-artifacts/release-metadata.json
+
+      - name: Check alert rule syntax (best-effort)
+        run: |
+          if command -v promtool >/dev/null 2>&1; then
+            promtool check rules deploy/prometheus-rules/meritium-alerts.yml
+            promtool check rules deploy/prometheus-rules/meritium-protocol-alerts.yml
+          else
+            echo "promtool not installed; skipping rule syntax check"
+          fi
+
+      - name: Record artifact checksums
+        run: |
+          sha256sum release-artifacts/* > release-artifacts/SHA256SUMS.txt || shasum -a 256 release-artifacts/* > release-artifacts/SHA256SUMS.txt
+
+      - name: Upload release gate artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-gates
+          path: release-artifacts/
+          if-no-files-found: error
+
+  # Placeholder for future hard gates (requires dedicated environments/runners)
+  e2e-evidence-gate:
+    name: E2E / Build Evidence (manual attachment required)
+    runs-on: ubuntu-latest
+    needs: protocol-and-release-gates
+    steps:
+      - name: Document required evidence
+        run: |
+          cat <<'EOF'
+          P0-09 requires attached evidence for candidate claims:
+          - M-08 E2E (deploy/mainnet/M08-e2e-acceptance-runbook.md)
+          - M-06 epoch-boundary validation if claiming closure (deploy/mainnet/M06-epoch-boundary-validation-runbook.md)
+          - Verified deployment evidence records (reports/audit/2026-11-11/deployment-evidence-spec.md)
+          - Build/test logs and binary/config hashes
+          This workflow does not execute full x86 E2E/builds; attach evidence artifacts before promotion.
+          EOF

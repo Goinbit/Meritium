@@ -195,6 +195,6 @@ export const metadata = {
     'web4',
     'smart-contracts',
   ],
-  chainId: 5067843,
+  chainId: 20260401,
   supportedNetworks: ['meritium-mainnet', 'meritium-testnet'],
 };

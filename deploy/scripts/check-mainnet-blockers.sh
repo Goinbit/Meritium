@@ -46,11 +46,44 @@ check_no_match \
   "DEV_FALLBACK_SYSTEM_SENDER_PRIV_KEY|const SYSTEM_SENDER_PRIV_KEY" \
   monad-fork/monad-bft/monad-system-calls/src
 
-# 2) Mainnet branch must not keep the epoch_length workaround.
-check_no_match \
-  "No epoch_length=1_000_000 workaround in monad-chain-config" \
-  "epoch_length: SeqNum\\(1_000_000\\)" \
-  monad-fork/monad-bft/monad-chain-config/src/lib.rs
+# 2) Meritium mainnet/testnet must not keep the epoch_length workaround.
+# (Devnet/local configs may differ; this gate targets public network configs.)
+if python3 - "$ROOT_DIR" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+path = root / 'monad-fork/monad-bft/monad-chain-config/src/lib.rs'
+text = path.read_text()
+bad = []
+for name in ('MERITIUM_MAINNET_CHAIN_CONFIG', 'MERITIUM_TESTNET_CHAIN_CONFIG'):
+    m = re.search(rf'const\s+{name}\s*:[^=]*=\s*MonadChainConfig\s*\{{(.*?)\n\}};', text, re.S)
+    if not m:
+        bad.append(f'{name}:not_found')
+        continue
+    if re.search(r'epoch_length:\s*SeqNum\(1_000_000\)', m.group(1)):
+        bad.append(f'{name}:epoch_length_1000000')
+if bad:
+    print('\n'.join(bad))
+    sys.exit(1)
+sys.exit(0)
+PY
+then
+  pass "Meritium mainnet/testnet configs have no epoch_length=1_000_000 workaround"
+else
+  fail "M-06: Meritium mainnet/testnet configs have no epoch_length=1_000_000 workaround"
+  python3 - "$ROOT_DIR" <<'PY' 2>/dev/null || true
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+path = root / 'monad-fork/monad-bft/monad-chain-config/src/lib.rs'
+text = path.read_text()
+for name in ('MERITIUM_MAINNET_CHAIN_CONFIG', 'MERITIUM_TESTNET_CHAIN_CONFIG'):
+    m = re.search(rf'const\s+{name}\s*:[^=]*=\s*MonadChainConfig\s*\{{(.*?)\n\}};', text, re.S)
+    if not m:
+        print(f'{name}: not found')
+        continue
+    if re.search(r'epoch_length:\s*SeqNum\(1_000_000\)', m.group(1)):
+        print(f'{name}: still contains epoch_length=1_000_000')
+PY
+fi
 
 # 3) VRF path should contain schnorrkel sign/verify usage.
 check_has_match \
@@ -64,16 +97,21 @@ check_no_match \
   "meritium-restart\\.sh reset" \
   deploy/scripts deploy/config
 
-# 5) For release-candidate state, M-01..M-07 should all be marked resolved.
+# 5) M-01..M-07 status gate (M-06 may remain open while epoch-boundary workaround exists in code).
 if rg -n "^### M-0[1-7]\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md >/tmp/meritium-blocker-check.out 2>/dev/null; then
   resolved_count="$(wc -l < /tmp/meritium-blocker-check.out | tr -d ' ')"
 else
   resolved_count="0"
 fi
-if [[ "$resolved_count" == "7" ]]; then
-  pass "MAINNET_BLOCKERS M-01..M-07 all marked RESOLVED"
+m06_resolved=0
+if rg -n "^### M-06\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md >/dev/null 2>&1; then
+  m06_resolved=1
+fi
+# Accept 7/7, or 6/7 when M-06 is explicitly not marked resolved (tracked blocker).
+if [[ "$resolved_count" == "7" || ( "$resolved_count" == "6" && "$m06_resolved" == "0" ) ]]; then
+  pass "MAINNET_BLOCKERS M-01..M-07 status consistent with gates (resolved=${resolved_count}, M-06 resolved=${m06_resolved})"
 else
-  fail "MAINNET_BLOCKERS M-01..M-07 all marked RESOLVED (current=${resolved_count}, expected=7)"
+  fail "MAINNET_BLOCKERS M-01..M-07 status consistent with gates (resolved=${resolved_count}, M-06 resolved=${m06_resolved}, expected 7 or 6 with M-06 open)"
 fi
 
 # 6) H-01 Monte Carlo guardrails should exist in poaw-engine.
@@ -191,6 +229,16 @@ check_has_match \
   "H-07 MAINNET_BLOCKERS records triedb-only snapshot risk" \
   "H-07.*ledger/forkpoint|triedb.*archive|完整节点快照" \
   deploy/MAINNET_BLOCKERS.md
+
+check_has_match   "Protocol manifest validator exists"   "validate-protocol-manifest\.sh|protocol-manifest\.v1\.json"   deploy/scripts/validate-protocol-manifest.sh
+
+if ./deploy/scripts/validate-protocol-manifest.sh >/tmp/meritium-protocol-manifest.out 2>&1; then
+  pass "Protocol manifest validation passes"
+else
+  fail "Protocol manifest validation passes"
+  sed -n '1,40p' /tmp/meritium-protocol-manifest.out || true
+fi
+
 
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then

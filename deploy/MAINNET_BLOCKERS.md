@@ -3,12 +3,19 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-09-15(M-08 复核转 CODE COMPLETE + aderyn 二扫归档审计包)
+> 最后更新: 2026-11-13 (M-06 Option B 代码恢复为 50k、waiver 移除、PENDING epoch-boundary 验证；protocol manifest 门禁与部署 evidence 治理持续演进)
 >
-> **项目状态快照(2026-10-27 补记):** 自 09-15(`09dea2e`)后无新提交,开发暂停 6 周。
-> 当前阻塞面:M-08/H-05/H-07 同批等 Linux x86 服务器可用(重编 C++ + 单测 + 测试网 E2E);
-> 审计包已含 slither + aderyn 双扫描分诊证据(9 High 剩余均判误报,见 AUDIT-FIRM-PACKAGE)。
-> 恢复开发时的第一步:M-08 E2E → 转 ✅,然后按本清单从上往下消红。
+> **项目状态快照(2026-11-11 二次刷新):** 09-15 起的 6 周暂停已于 **11/04 结束**——
+> 11/04-11/05 两日 23 commits:六条 CI workflow 全修复(Rust/Solidity/TS 三线全绿)、
+> 主网 genesis 定稿(chain_id 888)、MainnetDeploy 首次实跑 + Anvil 冒烟 7/7、
+> MeritiumProxy constructor bug + 42-test 升级套件、8 包 lint 清零、SDK 重写对齐
+> 真实 MeritiumClient API(33/33)、fundraising 追踪表 v2.0"技术就绪"
+> (`fundraising/06-execution-tracker.md`)。
+> **11/11 本日**:M-06 按实际代码复核回调为 🟡 PARTIAL/TRACKED(1M epoch workaround
+> 仍在 mainnet/testnet 配置中,勿误判已消除);`deploy/protocol/` protocol manifest
+> v1 草案落盘(跨层对齐门禁,P0 验证门前 draft)。
+> **硬阻塞未消**:M-08(0x0101 E2E)仍待 Linux x86 服务器,H-05/H-07 同批;
+> monad-fork 子模块保持 dirty。下个里程碑 = 众筹启动(30 天 ≥5 人入局)。
 
 ---
 
@@ -87,17 +94,18 @@
   - 比例错误拒绝: `meritium_phase_a_reward_ratio_invalid`
   - 缺失 protocol fund 拒绝: `meritium_phase_a_missing_protocol_fund_fails`
 
-### M-06. `epoch_length=1_000_000` workaround 残留 ✅ RESOLVED (2026-05-22)
-- **修复位置**:
-  - `monad-fork/monad-bft/monad-chain-config/src/lib.rs:183,201`（testnet/mainnet 已回到 `SeqNum(50_000)`）
-  - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs:198-211`（epoch 边界统一走 `read_valset_at_block`，不再依赖本地 `validators.toml` 轮询切换）
-- **现状**:
-  - 旧的 `epoch_length=1_000_000` 长 epoch workaround 已从主链配置移除。
-  - 当前 epoch 参数恢复为常规 50k，验证者集更新在边界块通过 triedb 读取路径推进。
-  - 该条“拉长 epoch 兜底”已不再是主网硬阻塞；ValidatorRegistry 合约化增强继续作为后续演进项跟踪。
-- **验证**:
-  - `rg -n "epoch_length: SeqNum\\(1_000_000\\)" monad-fork/monad-bft/monad-chain-config/src/lib.rs` 无命中。
-  - `./deploy/scripts/check-mainnet-blockers.sh` 第 2 项通过。
+### M-06. `epoch_length` 目标值恢复（50k）🟡 CODE UPDATED / PENDING VALIDATION (Option B, D-008 2026-11-13)
+- **修复位置/相关代码**:
+  - `monad-fork/monad-bft/monad-chain-config/src/lib.rs`（`MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 已改为 `SeqNum(50_000)`，对齐 Monad mainnet/testnet 基线；`MERITIUM_DEVNET_CHAIN_CONFIG` 仍为 `SeqNum(10_000)`）
+  - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs`（epoch 边界读取/验证者集切换路径需与实际配置联动验证）
+- **现状（2026-11-13，确认推进）**:
+  - 已按 O-007 授权执行 **Option B 代码配置恢复**：移除 `1_000_000` workaround，mainnet/testnet 目标 epoch 恢复为 `50_000`；`deploy/mainnet/waivers/active.md` 中 M-06 waiver 已移除。
+  - **尚未形成闭环证据**：需在可用 testnet/devnet 环境完成 epoch-boundary 验证（ValidatorRegistry/epoch-end snapshot/validator-set transition、跨多 epoch、重启/恢复、与 H-05/H-07 联动场景）后方可标记 RESOLVED。
+  - 在验证证据缺失前，不应宣称主网 epoch 语义已安全验证。
+- **验证（当前）**:
+  - `MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 包含 `epoch_length: SeqNum(50_000)`。
+  - `./deploy/scripts/check-mainnet-blockers.sh` 第 2 项通过（无 `1_000_000` workaround）。
+  - 仍需补充：target 环境构建/测试、epoch-boundary 运行证据与审计记录。
 
 ### M-07. 启动时 `reset` 清 checkpoint 风险 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

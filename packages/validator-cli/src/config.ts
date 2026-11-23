@@ -72,7 +72,8 @@ export interface ConsensusConfig {
 
 export class ValidatorConfigGenerator {
   private logger: Logger;
-  private readonly CHAIN_ID = 5067843;
+  // Manifest-aligned devnet chain ID (see deploy/protocol/protocol-manifest.v1.json)
+  private readonly CHAIN_ID = 20260401;
   private readonly DEFAULT_RPC_PORT = 26657;
   private readonly DEFAULT_P2P_PORT = 26656;
   private readonly DEFAULT_PROMETHEUS_PORT = 26660;

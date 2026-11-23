@@ -326,6 +326,30 @@ impl SharedPendingRewardBatch {
             .expect("pending reward batch lock poisoned")
             .retain(|block_num, _| *block_num >= seq_num.0);
     }
+
+    /// Remove pending reward batches at or after `seq_num` (reorg rollback helper).
+    pub fn prune_at_or_after(&self, seq_num: SeqNum) {
+        self.inner
+            .write()
+            .expect("pending reward batch lock poisoned")
+            .retain(|block_num, _| *block_num < seq_num.0);
+    }
+
+    /// Remove a single pending reward batch for a block (if present).
+    pub fn remove_block(&self, seq_num: SeqNum) -> Option<PendingRewardBatch> {
+        self.inner
+            .write()
+            .expect("pending reward batch lock poisoned")
+            .remove(&seq_num.0)
+    }
+
+    /// Clear all pending reward batches (operator/recovery use; destructive).
+    pub fn clear(&self) {
+        self.inner
+            .write()
+            .expect("pending reward batch lock poisoned")
+            .clear();
+    }
 }
 
 /// MVP default used when TaskMarket does not emit a task-specific
@@ -516,9 +540,25 @@ pub struct TaskRewardSignalLogRef<'a> {
 pub struct TaskRewardSignalOwnedLog {
     pub topics: Vec<B256>,
     pub data: Vec<u8>,
+    /// Optional block hash from RPC log metadata (for reorg detection/cursor binding).
+    pub block_hash: Option<B256>,
+    /// Optional transaction hash from RPC log metadata (for idempotency keys).
+    pub transaction_hash: Option<B256>,
+    /// Optional log index from RPC log metadata (for idempotency keys).
+    pub log_index: Option<u64>,
 }
 
 impl TaskRewardSignalOwnedLog {
+    pub fn new(topics: Vec<B256>, data: Vec<u8>) -> Self {
+        Self {
+            topics,
+            data,
+            block_hash: None,
+            transaction_hash: None,
+            log_index: None,
+        }
+    }
+
     pub fn as_ref(&self) -> TaskRewardSignalLogRef<'_> {
         TaskRewardSignalLogRef {
             topics: &self.topics,
@@ -747,7 +787,29 @@ fn decode_task_reward_signal_rpc_log(
         ))
         .and_then(|data| decode_rpc_hex_bytes(data, "data"))?;
 
-    Ok(TaskRewardSignalOwnedLog { topics, data })
+    let block_hash = value
+        .get("blockHash")
+        .and_then(serde_json::Value::as_str)
+        .map(|v| decode_rpc_b256(v, "blockHash"))
+        .transpose()?;
+    let transaction_hash = value
+        .get("transactionHash")
+        .and_then(serde_json::Value::as_str)
+        .map(|v| decode_rpc_b256(v, "transactionHash"))
+        .transpose()?;
+    let log_index = value
+        .get("logIndex")
+        .and_then(serde_json::Value::as_str)
+        .map(|v| decode_rpc_quantity_u64(v, "logIndex"))
+        .transpose()?;
+
+    Ok(TaskRewardSignalOwnedLog {
+        topics,
+        data,
+        block_hash,
+        transaction_hash,
+        log_index,
+    })
 }
 
 fn rpc_quantity(value: u64) -> String {
@@ -772,6 +834,22 @@ fn decode_rpc_b256(
         }
     })?;
     Ok(B256::from(bytes))
+}
+
+
+fn decode_rpc_quantity_u64(
+    value: &str,
+    field: &'static str,
+) -> Result<u64, TaskRewardSignalRpcLogProviderError> {
+    let raw = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+        .unwrap_or(value);
+    u64::from_str_radix(raw, 16).map_err(|err| TaskRewardSignalRpcLogProviderError::InvalidHex {
+        field,
+        value: value.to_owned(),
+        reason: err.to_string(),
+    })
 }
 
 fn decode_rpc_hex_bytes(
@@ -812,7 +890,18 @@ pub struct TaskRewardSignalIndexPolicy {
     pub reward_delay_blocks: u64,
     /// Retain indexed pending batches at or after `source_block - depth`.
     pub prune_depth_blocks: u64,
+    /// Blocks behind chain head before a source block is considered safe to index
+    /// (reorg resistance). `0` preserves legacy behavior (head is safe).
+    pub confirmation_depth_blocks: u64,
     pub context: TaskRewardSignalContext,
+}
+
+/// Compute the highest source block considered safe to index given a chain head
+/// and confirmation depth (blocks behind head). `confirmation_depth_blocks=0`
+/// means the head itself is considered safe.
+/// Returns `None` if `head < confirmation_depth_blocks`.
+pub fn safe_latest_source_block(head: SeqNum, confirmation_depth_blocks: u64) -> Option<SeqNum> {
+    head.0.checked_sub(confirmation_depth_blocks).map(SeqNum)
 }
 
 impl Default for TaskRewardSignalIndexPolicy {
@@ -820,6 +909,7 @@ impl Default for TaskRewardSignalIndexPolicy {
         Self {
             reward_delay_blocks: 1,
             prune_depth_blocks: 4_096,
+            confirmation_depth_blocks: 0,
             context: TaskRewardSignalContext::default(),
         }
     }
@@ -871,15 +961,87 @@ impl TaskRewardSignalIndexPolicy {
             context: self.context,
         }))
     }
+
+    /// Highest source block considered safe to index for `chain_head` under this
+    /// policy's confirmation depth.
+    pub fn safe_latest_source_block_for_head(&self, chain_head: SeqNum) -> Option<SeqNum> {
+        safe_latest_source_block(chain_head, self.confirmation_depth_blocks)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaskRewardSignalIndexReport {
     pub source_block: SeqNum,
     pub reward_block: SeqNum,
+    /// Raw logs returned by provider for the source block.
     pub log_count: usize,
+    /// Duplicate logs skipped by idempotency key (same fetch/index pass).
+    pub deduped_count: usize,
+    /// Entries ingested into pending reward batch.
     pub pending_count: usize,
     pub pruned_before: Option<SeqNum>,
+    /// Best-effort source block hash observed from log metadata (if consistent).
+    pub source_block_hash: Option<B256>,
+}
+
+/// Lightweight in-process metrics snapshot for P0-05 indexer instrumentation.
+/// Intended as a bridge until OTLP/Prometheus wiring is finalized.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TaskRewardSignalIndexMetrics {
+    pub blocks_indexed: u64,
+    pub logs_seen: u64,
+    pub logs_deduped: u64,
+    pub entries_pending: u64,
+    pub continuity_errors: u64,
+    pub provider_errors: u64,
+    pub ingest_errors: u64,
+    pub policy_errors: u64,
+    pub last_source_block: Option<u64>,
+    pub last_reward_block: Option<u64>,
+}
+
+impl TaskRewardSignalIndexMetrics {
+    pub fn observe_report(&mut self, report: &TaskRewardSignalIndexReport) {
+        self.blocks_indexed = self.blocks_indexed.saturating_add(1);
+        self.logs_seen = self.logs_seen.saturating_add(report.log_count as u64);
+        self.logs_deduped = self.logs_deduped.saturating_add(report.deduped_count as u64);
+        self.entries_pending = self.entries_pending.saturating_add(report.pending_count as u64);
+        self.last_source_block = Some(report.source_block.0);
+        self.last_reward_block = Some(report.reward_block.0);
+    }
+
+    pub fn observe_reports(&mut self, reports: &[TaskRewardSignalIndexReport]) {
+        for r in reports { self.observe_report(r); }
+    }
+
+    pub fn observe_error<E>(&mut self, err: &TaskRewardSignalIndexError<E>) {
+        match err {
+            TaskRewardSignalIndexError::Policy(_) => self.policy_errors = self.policy_errors.saturating_add(1),
+            TaskRewardSignalIndexError::Provider(_) => self.provider_errors = self.provider_errors.saturating_add(1),
+            TaskRewardSignalIndexError::Ingest(_) => self.ingest_errors = self.ingest_errors.saturating_add(1),
+            TaskRewardSignalIndexError::Continuity(_) => self.continuity_errors = self.continuity_errors.saturating_add(1),
+        }
+    }
+
+    pub fn observe_result<E>(
+        &mut self,
+        res: &Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<E>>,
+    ) {
+        match res {
+            Ok(reports) => self.observe_reports(reports),
+            Err(err) => self.observe_error(err),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRewardSignalContinuityError {
+    /// Source block hash observed from logs conflicts with expected hash.
+    SourceBlockHashMismatch { expected: B256, observed: B256 },
+    /// Provider/log metadata did not expose a usable source block hash.
+    MissingSourceBlockHash,
+    /// Conflicting block hashes observed within a single source block response.
+    ConflictingSourceBlockHashes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -887,7 +1049,435 @@ pub enum TaskRewardSignalIndexError<E> {
     Policy(TaskRewardSignalIndexPolicyError),
     Provider(E),
     Ingest(TaskRewardSignalIngestError),
+    Continuity(TaskRewardSignalContinuityError),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TaskRewardSignalLogDedupKey {
+    Metadata { block_hash: B256, tx_hash: B256, log_index: u64 },
+    /// Deterministic content hash fallback when full log metadata is unavailable.
+    Fallback(B256),
+}
+
+fn task_reward_signal_log_dedup_key(log: &TaskRewardSignalOwnedLog) -> TaskRewardSignalLogDedupKey {
+    match (log.block_hash, log.transaction_hash, log.log_index) {
+        (Some(block_hash), Some(tx_hash), Some(log_index)) => {
+            TaskRewardSignalLogDedupKey::Metadata {
+                block_hash,
+                tx_hash,
+                log_index,
+            }
+        }
+        _ => {
+            // Fallback: deterministic content hash (topics + data) for providers
+            // that do not expose full log metadata. This is best-effort and does
+            // not replace block-hash-aware reorg handling.
+            use alloy_primitives::keccak256;
+            let mut buf = Vec::with_capacity(log.topics.len() * 32 + log.data.len() + 8);
+            buf.extend_from_slice(&(log.topics.len() as u64).to_be_bytes());
+            for t in &log.topics {
+                buf.extend_from_slice(t.as_slice());
+            }
+            buf.extend_from_slice(&(log.data.len() as u64).to_be_bytes());
+            buf.extend_from_slice(&log.data);
+            TaskRewardSignalLogDedupKey::Fallback(keccak256(buf))
+        }
+    }
+}
+
+fn dedupe_task_reward_signal_logs(
+    logs: Vec<TaskRewardSignalOwnedLog>,
+) -> (Vec<TaskRewardSignalOwnedLog>, usize, Option<B256>) {
+    use std::collections::BTreeSet;
+    let mut seen = BTreeSet::new();
+    let mut unique = Vec::with_capacity(logs.len());
+    let mut deduped_count = 0usize;
+    let mut source_block_hash: Option<B256> = None;
+    let mut hash_conflict = false;
+
+    for log in logs {
+        if let Some(h) = log.block_hash {
+            match source_block_hash {
+                None => source_block_hash = Some(h),
+                Some(prev) if prev != h => hash_conflict = true,
+                _ => {}
+            }
+        }
+        let key = task_reward_signal_log_dedup_key(&log);
+        if seen.insert(key) {
+            unique.push(log);
+        } else {
+            deduped_count += 1;
+        }
+    }
+
+    if hash_conflict {
+        // Conflicting block hashes in one source-block response: treat as unsafe
+        // for continuity tracking; caller/reorg logic must handle.
+        source_block_hash = None;
+    }
+
+    (unique, deduped_count, source_block_hash)
+}
+
+/// Durable/retained idempotency store for TaskRewardSignal log keys (P0-05).
+/// Implementations are responsible for persistence semantics as needed.
+pub trait TaskRewardSignalSeenLogStore: Send {
+    /// Returns true if the key was newly inserted (not seen before).
+    fn insert_if_new(&mut self, key: TaskRewardSignalLogDedupKey) -> bool;
+
+    /// Block-aware insert hook for stores that track retention by source block.
+    /// Default delegates to [`Self::insert_if_new`].
+    fn insert_if_new_for_block(&mut self, key: TaskRewardSignalLogDedupKey, _source_block: SeqNum) -> bool {
+        self.insert_if_new(key)
+    }
+
+    /// Optional pruning hook (e.g. by source block/window) for bounded retention.
+    fn prune(&mut self) { }
+
+    /// Optional block-window pruning hook. Default is no-op.
+    fn prune_before_block(&mut self, _source_block: SeqNum) { }
+}
+
+/// In-memory seen-log store (non-durable). Useful for tests and single-process
+/// best-effort dedupe; does not survive restarts.
+#[derive(Debug, Default)]
+pub struct InMemoryTaskRewardSignalSeenLogStore {
+    seen: std::collections::BTreeSet<TaskRewardSignalLogDedupKey>,
+}
+
+impl TaskRewardSignalSeenLogStore for InMemoryTaskRewardSignalSeenLogStore {
+    fn insert_if_new(&mut self, key: TaskRewardSignalLogDedupKey) -> bool {
+        self.seen.insert(key)
+    }
+}
+
+impl InMemoryTaskRewardSignalSeenLogStore {
+    pub fn len(&self) -> usize { self.seen.len() }
+    pub fn is_empty(&self) -> bool { self.seen.is_empty() }
+
+    /// Best-effort bounded retention: drops entries in key order when over limit.
+    /// Not recency-aware (scaffold); prefer block-window pruning in production.
+    pub fn retain_max_entries(&mut self, max_entries: usize) {
+        while self.seen.len() > max_entries {
+            if let Some(first) = self.seen.iter().next().copied() {
+                self.seen.remove(&first);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+/// File-backed seen-log store (best-effort durability scaffold, P0-05).
+///
+/// Persists entries as JSON:
+/// - v2 (current): `{"version":2,"entries":[{"k":<key>,"b":<source_block_or_null>},...]}`
+/// - v1 (read-compat): `{"version":1,"keys":[<key>,...]}` (block unknown)
+///
+/// Key objects: `{"t":"m","b":"0x..","x":"0x..","i":123}` (metadata) or
+/// `{"t":"f","h":"0x.."}` (fallback). Writes are atomic (temp+rename+fsync).
+/// Block-aware pruning removes only entries with known source block < prune boundary.
+/// Entries with unknown block are retained unless `retain_max_entries_persisted` is used.
+#[derive(Debug)]
+pub struct FileTaskRewardSignalSeenLogStore {
+    path: std::path::PathBuf,
+    /// key -> optional source block (for block-window pruning)
+    seen: std::collections::BTreeMap<TaskRewardSignalLogDedupKey, Option<u64>>,
+}
+
+impl FileTaskRewardSignalSeenLogStore {
+    /// Insert and persist, returning an error if durability write fails.
+    pub fn insert_if_new_persisted(&mut self, key: TaskRewardSignalLogDedupKey) -> io::Result<bool> {
+        self.insert_if_new_persisted_for_block(key, None)
+    }
+
+    /// Insert with optional source block and persist on new insertion.
+    pub fn insert_if_new_persisted_for_block(
+        &mut self,
+        key: TaskRewardSignalLogDedupKey,
+        source_block: Option<SeqNum>,
+    ) -> io::Result<bool> {
+        let block_u64 = source_block.map(|s| s.0);
+        use std::collections::btree_map::Entry;
+        match self.seen.entry(key) {
+            Entry::Occupied(mut e) => {
+                // If block becomes known later, record it (helps pruning).
+                if e.get().is_none() && block_u64.is_some() {
+                    e.insert(block_u64);
+                    self.persist()?;
+                }
+                Ok(false)
+            }
+            Entry::Vacant(e) => {
+                e.insert(block_u64);
+                self.persist()?;
+                Ok(true)
+            }
+        }
+    }
+
+    pub fn open(path: impl Into<std::path::PathBuf>) -> io::Result<Self> {
+        let path = path.into();
+        let seen = match fs::read_to_string(&path) {
+            Ok(contents) => Self::decode_entries(&contents).unwrap_or_default(),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Default::default(),
+            Err(err) => return Err(err),
+        };
+        Ok(Self { path, seen })
+    }
+
+    pub fn path(&self) -> &Path { &self.path }
+    pub fn len(&self) -> usize { self.seen.len() }
+    pub fn is_empty(&self) -> bool { self.seen.is_empty() }
+
+    /// Best-effort bounded retention + persist. Drops entries in key order when
+    /// over limit (not recency/block-aware beyond stored metadata). Prefer
+    /// block-window pruning when source blocks are known.
+    pub fn retain_max_entries_persisted(&mut self, max_entries: usize) -> io::Result<()> {
+        let mut changed = false;
+        while self.seen.len() > max_entries {
+            if let Some(first) = self.seen.keys().next().copied() {
+                self.seen.remove(&first);
+                changed = true;
+            } else {
+                break;
+            }
+        }
+        if changed { self.persist()?; }
+        Ok(())
+    }
+
+    /// Prune entries whose known source block is `< prune_before`. Entries with
+    /// unknown block are retained. Persists only if changes were made.
+    pub fn prune_before_block_persisted(&mut self, prune_before: SeqNum) -> io::Result<()> {
+        let before = self.seen.len();
+        self.seen.retain(|_, b| match b {
+            Some(bb) => *bb >= prune_before.0,
+            None => true,
+        });
+        if self.seen.len() != before { self.persist()?; }
+        Ok(())
+    }
+
+    fn b256_hex(b: &B256) -> String { format!("0x{}", alloy_primitives::hex::encode(b)) }
+
+    fn parse_b256(s: &str) -> Option<B256> {
+        let raw = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+        let bytes = alloy_primitives::hex::decode(raw).ok()?;
+        if bytes.len() != 32 { return None; }
+        let mut arr = [0u8; 32];
+        arr.copy_from_slice(&bytes);
+        Some(B256::from(arr))
+    }
+
+    fn encode_key_obj(k: &TaskRewardSignalLogDedupKey) -> serde_json::Value {
+        match *k {
+            TaskRewardSignalLogDedupKey::Metadata { block_hash, tx_hash, log_index } => serde_json::json!({
+                "t":"m","b":Self::b256_hex(&block_hash),"x":Self::b256_hex(&tx_hash),"i":log_index
+            }),
+            TaskRewardSignalLogDedupKey::Fallback(h) => serde_json::json!({"t":"f","h":Self::b256_hex(&h)}),
+        }
+    }
+
+    fn decode_key_obj(item: &serde_json::Value) -> Option<TaskRewardSignalLogDedupKey> {
+        let t = item.get("t")?.as_str()?;
+        match t {
+            "m" => {
+                let b = Self::parse_b256(item.get("b")?.as_str()?)?;
+                let x = Self::parse_b256(item.get("x")?.as_str()?)?;
+                let i = item.get("i")?.as_u64()?;
+                Some(TaskRewardSignalLogDedupKey::Metadata { block_hash: b, tx_hash: x, log_index: i })
+            }
+            "f" => Some(TaskRewardSignalLogDedupKey::Fallback(Self::parse_b256(item.get("h")?.as_str()?)?)),
+            _ => None,
+        }
+    }
+
+    fn encode_entries(&self) -> String {
+        let entries: Vec<serde_json::Value> = self.seen.iter().map(|(k, b)| serde_json::json!({
+            "k": Self::encode_key_obj(k),
+            "b": b,
+        })).collect();
+        let payload = serde_json::json!({"version":2,"entries":entries});
+        let mut body = serde_json::to_string(&payload).unwrap_or_else(|_| "{\"version\":2,\"entries\":[]}".to_owned());
+        body.push('\n');
+        body
+    }
+
+    fn decode_entries(contents: &str) -> Option<std::collections::BTreeMap<TaskRewardSignalLogDedupKey, Option<u64>>> {
+        let v: serde_json::Value = serde_json::from_str(contents.trim()).ok()?;
+        let mut out = std::collections::BTreeMap::new();
+        if let Some(arr) = v.get("entries").and_then(|x| x.as_array()) {
+            // v2
+            for item in arr {
+                let k = Self::decode_key_obj(item.get("k")?)?;
+                let b = item.get("b").and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok())));
+                out.insert(k, b);
+            }
+            return Some(out);
+        }
+        if let Some(arr) = v.get("keys").and_then(|x| x.as_array()) {
+            // v1 compat
+            for item in arr {
+                let k = Self::decode_key_obj(item)?;
+                out.insert(k, None);
+            }
+            return Some(out);
+        }
+        None
+    }
+
+    fn persist(&self) -> io::Result<()> {
+        if let Some(parent) = self.path.parent() {
+            if !parent.as_os_str().is_empty() { fs::create_dir_all(parent)?; }
+        }
+        let tmp = self.path.with_extension("tmp");
+        {
+            use std::io::Write;
+            let mut f = fs::File::create(&tmp)?;
+            f.write_all(self.encode_entries().as_bytes())?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, &self.path)?;
+        if let Some(parent) = self.path.parent() {
+            if let Ok(dir) = fs::File::open(parent) { let _ = dir.sync_all(); }
+        }
+        Ok(())
+    }
+}
+
+impl TaskRewardSignalSeenLogStore for FileTaskRewardSignalSeenLogStore {
+    fn insert_if_new(&mut self, key: TaskRewardSignalLogDedupKey) -> bool {
+        self.insert_if_new_persisted(key).unwrap_or_else(|_| self.seen.contains_key(&key))
+    }
+
+    fn insert_if_new_for_block(&mut self, key: TaskRewardSignalLogDedupKey, source_block: SeqNum) -> bool {
+        self.insert_if_new_persisted_for_block(key, Some(source_block))
+            .unwrap_or_else(|_| self.seen.contains_key(&key))
+    }
+
+    fn prune(&mut self) { }
+
+    fn prune_before_block(&mut self, source_block: SeqNum) {
+        let _ = self.prune_before_block_persisted(source_block);
+    }
+}
+
+
+/// Compute dedupe key for an owned log (public helper for store integration).
+pub fn task_reward_signal_log_dedup_key_for_log(log: &TaskRewardSignalOwnedLog) -> TaskRewardSignalLogDedupKey {
+    task_reward_signal_log_dedup_key(log)
+}
+
+/// Dedupe logs within a batch and against an optional retained seen-log store.
+/// Returns (unique_logs_to_ingest, deduped_count, source_block_hash).
+/// `deduped_count` includes both in-batch duplicates and store hits.
+/// When `source_block` is provided, block-aware store hooks are used.
+pub fn dedupe_task_reward_signal_logs_with_store<S: TaskRewardSignalSeenLogStore + ?Sized>(
+    logs: Vec<TaskRewardSignalOwnedLog>,
+    store: Option<&mut S>,
+) -> (Vec<TaskRewardSignalOwnedLog>, usize, Option<B256>) {
+    dedupe_task_reward_signal_logs_with_store_for_block(logs, store, None)
+}
+
+/// Block-aware variant of [`dedupe_task_reward_signal_logs_with_store`].
+pub fn dedupe_task_reward_signal_logs_with_store_for_block<S: TaskRewardSignalSeenLogStore + ?Sized>(
+    logs: Vec<TaskRewardSignalOwnedLog>,
+    store: Option<&mut S>,
+    source_block: Option<SeqNum>,
+) -> (Vec<TaskRewardSignalOwnedLog>, usize, Option<B256>) {
+    use std::collections::BTreeSet;
+    let mut seen_in_batch = BTreeSet::new();
+    let mut unique = Vec::with_capacity(logs.len());
+    let mut deduped_count = 0usize;
+    let mut source_block_hash: Option<B256> = None;
+    let mut hash_conflict = false;
+
+    for log in logs {
+        if let Some(h) = log.block_hash {
+            match source_block_hash {
+                None => source_block_hash = Some(h),
+                Some(prev) if prev != h => hash_conflict = true,
+                _ => {}
+            }
+        }
+        let key = task_reward_signal_log_dedup_key(&log);
+        if !seen_in_batch.insert(key) {
+            deduped_count += 1;
+            continue;
+        }
+        if let Some(ref mut st) = store {
+            let is_new = match source_block {
+                Some(b) => st.insert_if_new_for_block(key, b),
+                None => st.insert_if_new(key),
+            };
+            if !is_new {
+                deduped_count += 1;
+                continue;
+            }
+        }
+        unique.push(log);
+    }
+
+    if hash_conflict {
+        source_block_hash = None;
+    }
+
+    (unique, deduped_count, source_block_hash)
+}
+
+/// Store-aware variant of [`index_task_reward_signal_logs_for_block`].
+/// When `seen_store` is provided, log keys are checked/recorded for
+/// cross-pass/cross-restart idempotency (subject to store durability).
+/// Block-aware store hooks are invoked with `request.source_block`.
+pub fn index_task_reward_signal_logs_for_block_with_store<P, S>(
+    provider: &P,
+    source: &SharedPendingRewardBatch,
+    request: TaskRewardSignalIndexRequest,
+    mut seen_store: Option<&mut S>,
+) -> Result<TaskRewardSignalIndexReport, TaskRewardSignalIndexError<P::Error>>
+where
+    P: TaskRewardSignalLogProvider,
+    S: TaskRewardSignalSeenLogStore + ?Sized,
+{
+    let logs = provider
+        .task_reward_signal_logs(request.source_block)
+        .map_err(TaskRewardSignalIndexError::Provider)?;
+    let log_count = logs.len();
+    let (logs, deduped_count, source_block_hash) =
+        dedupe_task_reward_signal_logs_with_store_for_block(
+            logs,
+            seen_store.as_deref_mut(),
+            Some(request.source_block),
+        );
+    let refs = logs.iter().map(TaskRewardSignalOwnedLog::as_ref);
+    let pending_count = ingest_task_reward_signal_logs_for_block(
+        source,
+        request.reward_block,
+        refs,
+        request.context,
+    )
+    .map_err(TaskRewardSignalIndexError::Ingest)?;
+
+    if let Some(prune_before) = request.prune_before {
+        source.prune_before(prune_before);
+        if let Some(ref mut st) = seen_store {
+            st.prune_before_block(prune_before);
+        }
+    }
+
+    Ok(TaskRewardSignalIndexReport {
+        source_block: request.source_block,
+        reward_block: request.reward_block,
+        log_count,
+        deduped_count,
+        pending_count,
+        pruned_before: request.prune_before,
+        source_block_hash,
+    })
+}
+
 
 pub fn index_task_reward_signal_logs_for_block<P>(
     provider: &P,
@@ -901,6 +1491,7 @@ where
         .task_reward_signal_logs(request.source_block)
         .map_err(TaskRewardSignalIndexError::Provider)?;
     let log_count = logs.len();
+    let (logs, deduped_count, source_block_hash) = dedupe_task_reward_signal_logs(logs);
     let refs = logs.iter().map(TaskRewardSignalOwnedLog::as_ref);
     let pending_count = ingest_task_reward_signal_logs_for_block(
         source,
@@ -918,8 +1509,102 @@ where
         source_block: request.source_block,
         reward_block: request.reward_block,
         log_count,
+        deduped_count,
         pending_count,
         pruned_before: request.prune_before,
+        source_block_hash,
+    })
+}
+
+/// Like [`index_task_reward_signal_logs_for_block`] but enforces optional
+/// source-block hash continuity checks for reorg-aware callers.
+///
+/// - If `expected_source_block_hash` is provided, the observed
+///   `report.source_block_hash` must match it.
+/// - If logs report conflicting hashes for the same source block, continuity fails.
+/// - If an expected hash is provided but none can be observed, continuity fails.
+///
+/// Callers are responsible for rollback/rewind strategy when continuity fails.
+pub fn index_task_reward_signal_logs_for_block_checked<P>(
+    provider: &P,
+    source: &SharedPendingRewardBatch,
+    request: TaskRewardSignalIndexRequest,
+    expected_source_block_hash: Option<B256>,
+) -> Result<TaskRewardSignalIndexReport, TaskRewardSignalIndexError<P::Error>>
+where
+    P: TaskRewardSignalLogProvider,
+{
+    // Preserve the underlying behavior, but detect conflicting-hash responses
+    // explicitly when caller requests continuity checking.
+    let logs = provider
+        .task_reward_signal_logs(request.source_block)
+        .map_err(TaskRewardSignalIndexError::Provider)?;
+    let log_count = logs.len();
+    let (logs, deduped_count, source_block_hash) = dedupe_task_reward_signal_logs(logs);
+
+    // If caller asked for hash continuity, conflicting hashes in the response
+    // (which dedupe maps to None) must be surfaced.
+    if expected_source_block_hash.is_some() && source_block_hash.is_none() {
+        // Distinguish missing metadata from explicit conflict: recompute quickly.
+        let mut seen_hash: Option<B256> = None;
+        let mut conflict = false;
+        let mut any_hash = false;
+        for l in &logs {
+            if let Some(h) = l.block_hash {
+                any_hash = true;
+                match seen_hash {
+                    None => seen_hash = Some(h),
+                    Some(prev) if prev != h => { conflict = true; break; }
+                    _ => {}
+                }
+            }
+        }
+        if conflict || (any_hash && seen_hash.is_none()) {
+            return Err(TaskRewardSignalIndexError::Continuity(
+                TaskRewardSignalContinuityError::ConflictingSourceBlockHashes,
+            ));
+        }
+        if !any_hash {
+            return Err(TaskRewardSignalIndexError::Continuity(
+                TaskRewardSignalContinuityError::MissingSourceBlockHash,
+            ));
+        }
+    }
+
+    if let (Some(expected), Some(observed)) = (expected_source_block_hash, source_block_hash) {
+        if expected != observed {
+            return Err(TaskRewardSignalIndexError::Continuity(
+                TaskRewardSignalContinuityError::SourceBlockHashMismatch { expected, observed },
+            ));
+        }
+    } else if let (Some(expected), None) = (expected_source_block_hash, source_block_hash) {
+        // handled above for missing/conflict; keep defensive fallback
+        return Err(TaskRewardSignalIndexError::Continuity(
+            TaskRewardSignalContinuityError::MissingSourceBlockHash,
+        ));
+    }
+
+    let refs = logs.iter().map(TaskRewardSignalOwnedLog::as_ref);
+    let pending_count = ingest_task_reward_signal_logs_for_block(
+        source,
+        request.reward_block,
+        refs,
+        request.context,
+    )
+    .map_err(TaskRewardSignalIndexError::Ingest)?;
+
+    if let Some(prune_before) = request.prune_before {
+        source.prune_before(prune_before);
+    }
+
+    Ok(TaskRewardSignalIndexReport {
+        source_block: request.source_block,
+        reward_block: request.reward_block,
+        log_count,
+        deduped_count,
+        pending_count,
+        pruned_before: request.prune_before,
+        source_block_hash,
     })
 }
 
@@ -928,6 +1613,9 @@ pub struct TaskRewardSignalIndexer<P> {
     source: SharedPendingRewardBatch,
     policy: TaskRewardSignalIndexPolicy,
     next_source_block: SeqNum,
+    /// Best-effort hash of the last indexed source block (`next_source_block - 1`).
+    /// Used for cursor continuity; full reorg rollback requires external control.
+    last_indexed_block_hash: Option<B256>,
 }
 
 impl<P> TaskRewardSignalIndexer<P>
@@ -945,11 +1633,29 @@ where
             source,
             policy,
             next_source_block,
+            last_indexed_block_hash: None,
         }
     }
 
     pub fn next_source_block(&self) -> SeqNum {
         self.next_source_block
+    }
+
+    pub fn last_indexed_block_hash(&self) -> Option<B256> {
+        self.last_indexed_block_hash
+    }
+
+    pub fn cursor_state(&self) -> TaskRewardSignalCursorState {
+        TaskRewardSignalCursorState {
+            next_source_block: self.next_source_block,
+            last_indexed_block_hash: self.last_indexed_block_hash,
+        }
+    }
+
+    /// Restore cursor/continuity state (e.g. after restart or reorg rollback).
+    pub fn restore_cursor_state(&mut self, state: TaskRewardSignalCursorState) {
+        self.next_source_block = state.next_source_block;
+        self.last_indexed_block_hash = state.last_indexed_block_hash;
     }
 
     pub fn tick_to_latest_source_block(
@@ -964,14 +1670,23 @@ where
                 .policy
                 .request_for_source_block(source_block)
                 .map_err(TaskRewardSignalIndexError::Policy)?;
-            reports.push(index_task_reward_signal_logs_for_block(
+            let report = index_task_reward_signal_logs_for_block(
                 &self.provider,
                 &self.source,
                 request,
-            )?);
+            )?;
+            // Continuity tracking: record best-effort source block hash when available.
+            // If absent (e.g. empty block/no metadata), preserve prior hash rather than
+            // forcing a false reorg signal; full reorg detection requires provider/block
+            // hash verification at the indexing boundary.
+            if let Some(h) = report.source_block_hash {
+                self.last_indexed_block_hash = Some(h);
+            }
+            reports.push(report);
 
             if source_block.0 == u64::MAX {
-                break;
+                self.next_source_block = source_block;
+                return Ok(reports);
             }
             source_block = SeqNum(source_block.0 + 1);
         }
@@ -979,6 +1694,108 @@ where
         self.next_source_block = source_block;
         Ok(reports)
     }
+
+    /// Index up to the highest source block considered safe given `chain_head`
+    /// and `confirmation_depth_blocks`. This is a convenience wrapper around
+    /// [`safe_latest_source_block`] + [`Self::tick_to_latest_source_block`].
+    ///
+    /// Returns an empty report set if the chain head is not deep enough yet.
+    /// Callers are responsible for providing a consistent `chain_head` view;
+    /// reorg detection/rollback is not yet implemented (see P0-05 gap analysis).
+    pub fn tick_to_safe_head(
+        &mut self,
+        chain_head: SeqNum,
+        confirmation_depth_blocks: u64,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        let Some(safe) = safe_latest_source_block(chain_head, confirmation_depth_blocks) else {
+            return Ok(Vec::new());
+        };
+        self.tick_to_latest_source_block(safe)
+    }
+
+    /// Convenience wrapper using `policy.confirmation_depth_blocks`.
+    pub fn tick_to_policy_safe_head(
+        &mut self,
+        chain_head: SeqNum,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        self.tick_to_safe_head(chain_head, self.policy.confirmation_depth_blocks)
+    }
+
+    /// Store-aware variant of [`tick_to_latest_source_block`] for cross-pass
+    /// idempotency (subject to store implementation/durability).
+    pub fn tick_to_latest_source_block_with_store<S: TaskRewardSignalSeenLogStore + ?Sized>(
+        &mut self,
+        latest_source_block: SeqNum,
+        mut seen_store: Option<&mut S>,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        let mut reports = Vec::new();
+        let mut source_block = self.next_source_block;
+
+        while source_block <= latest_source_block {
+            let request = self
+                .policy
+                .request_for_source_block(source_block)
+                .map_err(TaskRewardSignalIndexError::Policy)?;
+            let report = index_task_reward_signal_logs_for_block_with_store(
+                &self.provider,
+                &self.source,
+                request,
+                seen_store.as_deref_mut(),
+            )?;
+            if let Some(h) = report.source_block_hash {
+                self.last_indexed_block_hash = Some(h);
+            }
+            reports.push(report);
+
+            if source_block.0 == u64::MAX {
+                self.next_source_block = source_block;
+                return Ok(reports);
+            }
+            source_block = SeqNum(source_block.0 + 1);
+        }
+
+        self.next_source_block = source_block;
+        Ok(reports)
+    }
+
+    /// Store-aware safe-head tick using explicit confirmation depth.
+    pub fn tick_to_safe_head_with_store<S: TaskRewardSignalSeenLogStore + ?Sized>(
+        &mut self,
+        chain_head: SeqNum,
+        confirmation_depth_blocks: u64,
+        seen_store: Option<&mut S>,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        let Some(safe) = safe_latest_source_block(chain_head, confirmation_depth_blocks) else {
+            return Ok(Vec::new());
+        };
+        self.tick_to_latest_source_block_with_store(safe, seen_store)
+    }
+
+    /// Convenience wrapper using `policy.confirmation_depth_blocks` with a seen-log store.
+    pub fn tick_to_policy_safe_head_with_store<S: TaskRewardSignalSeenLogStore + ?Sized>(
+        &mut self,
+        chain_head: SeqNum,
+        seen_store: Option<&mut S>,
+    ) -> Result<Vec<TaskRewardSignalIndexReport>, TaskRewardSignalIndexError<P::Error>> {
+        self.tick_to_safe_head_with_store(chain_head, self.policy.confirmation_depth_blocks, seen_store)
+    }
+
+    /// Rewind cursor for reorg/replay recovery. Clears continuity hash because
+    /// the caller must revalidate the boundary block before trusting continuity.
+    ///
+    /// This does not rollback persisted seen-log stores or already-ingested
+    /// pending batches by itself; callers should coordinate external store/state
+    /// rollback as needed (P0-05 production wiring pending).
+    pub fn rewind_to(&mut self, next_source_block: SeqNum) {
+        self.next_source_block = next_source_block;
+        self.last_indexed_block_hash = None;
+    }
+
+    /// Clear continuity hash (e.g. after detected reorg) while keeping cursor.
+    pub fn clear_continuity_hash(&mut self) {
+        self.last_indexed_block_hash = None;
+    }
+
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -995,9 +1812,43 @@ pub enum TaskRewardSignalCursorError {
     },
 }
 
-pub fn load_task_reward_signal_next_source_block(
+/// Persistent cursor state for the TaskRewardSignal indexer.
+///
+/// - `next_source_block`: next source block to index.
+/// - `last_indexed_block_hash`: best-effort hash of the last fully indexed
+///   source block (`next_source_block - 1`) for continuity/reorg checks.
+///   May be `None` when unavailable (e.g. empty blocks, legacy cursors, or
+///   providers without block hash metadata).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskRewardSignalCursorState {
+    pub next_source_block: SeqNum,
+    pub last_indexed_block_hash: Option<B256>,
+}
+
+impl TaskRewardSignalCursorState {
+    pub fn new(next_source_block: SeqNum, last_indexed_block_hash: Option<B256>) -> Self {
+        Self { next_source_block, last_indexed_block_hash }
+    }
+
+    /// Cursor state for rewind/reorg recovery: clears continuity hash.
+    pub fn rewound_to(next_source_block: SeqNum) -> Self {
+        Self { next_source_block, last_indexed_block_hash: None }
+    }
+}
+
+fn parse_cursor_b256(value: &serde_json::Value) -> Option<B256> {
+    let s = value.as_str()?;
+    let raw = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s);
+    let bytes = alloy_primitives::hex::decode(raw).ok()?;
+    if bytes.len() != 32 { return None; }
+    let mut arr = [0u8; 32];
+    arr.copy_from_slice(&bytes);
+    Some(B256::from(arr))
+}
+
+pub fn load_task_reward_signal_cursor_state(
     path: &Path,
-) -> Result<Option<SeqNum>, TaskRewardSignalCursorError> {
+) -> Result<Option<TaskRewardSignalCursorState>, TaskRewardSignalCursorError> {
     let contents = match fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -1011,20 +1862,55 @@ pub fn load_task_reward_signal_next_source_block(
     };
 
     let value = contents.trim();
-    let block = value
-        .parse::<u64>()
-        .map_err(|err| TaskRewardSignalCursorError::InvalidCursor {
+    if value.is_empty() {
+        return Err(TaskRewardSignalCursorError::InvalidCursor {
             path: path.display().to_string(),
             value: value.to_owned(),
-            reason: err.to_string(),
-        })?;
+            reason: "empty cursor".to_owned(),
+        });
+    }
 
-    Ok(Some(SeqNum(block)))
+    // v1 compatibility: plain decimal block number.
+    if let Ok(block) = value.parse::<u64>() {
+        return Ok(Some(TaskRewardSignalCursorState {
+            next_source_block: SeqNum(block),
+            last_indexed_block_hash: None,
+        }));
+    }
+
+    // v2/v3+: JSON cursor payload (forward-compatible fields allowed).
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(value) {
+        let block = v
+            .get("next_source_block")
+            .and_then(|x| x.as_u64().or_else(|| x.as_str().and_then(|s| s.parse().ok())));
+        if let Some(block) = block {
+            let last_indexed_block_hash = v
+                .get("last_indexed_block_hash")
+                .and_then(parse_cursor_b256);
+            return Ok(Some(TaskRewardSignalCursorState {
+                next_source_block: SeqNum(block),
+                last_indexed_block_hash,
+            }));
+        }
+    }
+
+    Err(TaskRewardSignalCursorError::InvalidCursor {
+        path: path.display().to_string(),
+        value: value.to_owned(),
+        reason: "expected u64 or JSON with next_source_block".to_owned(),
+    })
 }
 
-pub fn store_task_reward_signal_next_source_block(
+/// Backward-compatible loader returning only `next_source_block`.
+pub fn load_task_reward_signal_next_source_block(
     path: &Path,
-    next_source_block: SeqNum,
+) -> Result<Option<SeqNum>, TaskRewardSignalCursorError> {
+    Ok(load_task_reward_signal_cursor_state(path)?.map(|s| s.next_source_block))
+}
+
+pub fn store_task_reward_signal_cursor_state(
+    path: &Path,
+    state: TaskRewardSignalCursorState,
 ) -> Result<(), TaskRewardSignalCursorError> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -1037,20 +1923,69 @@ pub fn store_task_reward_signal_next_source_block(
     }
 
     let tmp_path = path.with_extension("tmp");
-    fs::write(&tmp_path, format!("{}\n", next_source_block.0)).map_err(|err| {
+    // v3 cursor format (backward-readable by v2/v3 loaders): includes version,
+    // next_source_block, and optional last_indexed_block_hash.
+    let payload = serde_json::json!({
+        "version": 3,
+        "next_source_block": state.next_source_block.0,
+        "last_indexed_block_hash": state.last_indexed_block_hash.map(|h| format!("0x{}", alloy_primitives::hex::encode(h))),
+    });
+    let mut body = serde_json::to_string(&payload).map_err(|err| {
         TaskRewardSignalCursorError::Io {
-            operation: "write",
+            operation: "serialize",
             path: tmp_path.display().to_string(),
             reason: err.to_string(),
         }
     })?;
+    body.push('\n');
+
+    {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp_path).map_err(|err| TaskRewardSignalCursorError::Io {
+            operation: "create",
+            path: tmp_path.display().to_string(),
+            reason: err.to_string(),
+        })?;
+        f.write_all(body.as_bytes()).map_err(|err| TaskRewardSignalCursorError::Io {
+            operation: "write",
+            path: tmp_path.display().to_string(),
+            reason: err.to_string(),
+        })?;
+        f.sync_all().map_err(|err| TaskRewardSignalCursorError::Io {
+            operation: "fsync",
+            path: tmp_path.display().to_string(),
+            reason: err.to_string(),
+        })?;
+    }
+
     fs::rename(&tmp_path, path).map_err(|err| TaskRewardSignalCursorError::Io {
         operation: "rename",
         path: format!("{} -> {}", tmp_path.display(), path.display()),
         reason: err.to_string(),
     })?;
 
+    // Best-effort directory fsync for durability across crashes.
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+
     Ok(())
+}
+
+/// Backward-compatible store writing v3 cursor state without hash continuity.
+pub fn store_task_reward_signal_next_source_block(
+    path: &Path,
+    next_source_block: SeqNum,
+) -> Result<(), TaskRewardSignalCursorError> {
+    store_task_reward_signal_cursor_state(
+        path,
+        TaskRewardSignalCursorState {
+            next_source_block,
+            last_indexed_block_hash: None,
+        },
+    )
 }
 
 fn abi_word_u256(data: &[u8], word_index: usize) -> Result<U256, TaskRewardSignalLogError> {
@@ -1818,9 +2753,9 @@ mod tests {
         let agent_id = B256::repeat_byte(0xF2);
         let provider = StaticTaskRewardSignalLogProvider {
             block: SeqNum(10),
-            logs: vec![TaskRewardSignalOwnedLog {
-                topics: vec![task_reward_signal_topic0(), task_id, agent_id],
-                data: task_reward_signal_data(
+            logs: vec![TaskRewardSignalOwnedLog::new(
+                vec![task_reward_signal_topic0(), task_id, agent_id],
+                task_reward_signal_data(
                     U256::from(1_000_000_000_000_000_000u128),
                     92,
                     5_000,
@@ -1828,7 +2763,7 @@ mod tests {
                     B256::repeat_byte(0xF3),
                     "ipfs://meritium/provider-result",
                 ),
-            }],
+            )],
         };
 
         let report = index_task_reward_signal_logs_for_block(
@@ -1849,8 +2784,10 @@ mod tests {
         assert_eq!(report.source_block, SeqNum(10));
         assert_eq!(report.reward_block, SeqNum(11));
         assert_eq!(report.log_count, 1);
+        assert_eq!(report.deduped_count, 0);
         assert_eq!(report.pending_count, 1);
         assert_eq!(report.pruned_before, Some(SeqNum(10)));
+        assert_eq!(report.source_block_hash, None);
         assert!(source.snapshot_for_block(SeqNum(7)).entries.is_empty());
 
         let oracle = SharedPoawAgentRewardOracle::new(PoAWEngine::new(), source);
@@ -1868,6 +2805,7 @@ mod tests {
         let policy = TaskRewardSignalIndexPolicy {
             reward_delay_blocks: 2,
             prune_depth_blocks: 5,
+                confirmation_depth_blocks: 0,
             context: TaskRewardSignalContext {
                 expected_time_secs: 100,
                 ..TaskRewardSignalContext::default()
@@ -1984,13 +2922,13 @@ mod tests {
             logs: BTreeMap::from([
                 (
                     10,
-                    vec![TaskRewardSignalOwnedLog {
-                        topics: vec![
+                    vec![TaskRewardSignalOwnedLog::new(
+                        vec![
                             task_reward_signal_topic0(),
                             B256::repeat_byte(0x10),
                             B256::repeat_byte(0xA1),
                         ],
-                        data: task_reward_signal_data(
+                        task_reward_signal_data(
                             U256::from(1_000_000_000_000_000_000u128),
                             90,
                             10_000,
@@ -1998,17 +2936,17 @@ mod tests {
                             B256::repeat_byte(0xB1),
                             "ipfs://meritium/indexer-10",
                         ),
-                    }],
+                    )],
                 ),
                 (
                     11,
-                    vec![TaskRewardSignalOwnedLog {
-                        topics: vec![
+                    vec![TaskRewardSignalOwnedLog::new(
+                        vec![
                             task_reward_signal_topic0(),
                             B256::repeat_byte(0x11),
                             B256::repeat_byte(0xA2),
                         ],
-                        data: task_reward_signal_data(
+                        task_reward_signal_data(
                             U256::from(1_000_000_000_000_000_000u128),
                             91,
                             11_000,
@@ -2016,7 +2954,7 @@ mod tests {
                             B256::repeat_byte(0xB2),
                             "ipfs://meritium/indexer-11",
                         ),
-                    }],
+                    )],
                 ),
             ]),
         };
@@ -2026,6 +2964,7 @@ mod tests {
             TaskRewardSignalIndexPolicy {
                 reward_delay_blocks: 2,
                 prune_depth_blocks: 5,
+                confirmation_depth_blocks: 0,
                 context: TaskRewardSignalContext {
                     expected_time_secs: 100,
                     ..TaskRewardSignalContext::default()
@@ -2077,12 +3016,58 @@ mod tests {
             load_task_reward_signal_next_source_block(&path).expect("stored cursor"),
             Some(SeqNum(42))
         );
+        let contents = std::fs::read_to_string(&path).expect("cursor contents");
+        let parsed: serde_json::Value =
+            serde_json::from_str(contents.trim()).expect("v3 cursor json");
+        assert_eq!(parsed.get("version").and_then(|v| v.as_u64()), Some(3));
         assert_eq!(
-            std::fs::read_to_string(&path).expect("cursor contents"),
-            "42\n"
+            parsed.get("next_source_block").and_then(|v| v.as_u64()),
+            Some(42)
+        );
+        assert!(parsed.get("last_indexed_block_hash").is_some());
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn task_reward_signal_cursor_state_round_trips_hash_and_reads_legacy_v2() {
+        let path = std::env::temp_dir().join(format!(
+            "meritium-task-reward-signal-cursor-{}-state-v3",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        let state = TaskRewardSignalCursorState {
+            next_source_block: SeqNum(99),
+            last_indexed_block_hash: Some(B256::repeat_byte(0xAB)),
+        };
+        store_task_reward_signal_cursor_state(&path, state).expect("store v3");
+        assert_eq!(
+            load_task_reward_signal_cursor_state(&path).expect("load v3"),
+            Some(state)
+        );
+
+        // Legacy v2 payload (no hash) remains readable.
+        let v2 = serde_json::json!({"version": 2, "next_source_block": 77});
+        std::fs::write(&path, format!("{}
+", v2)).expect("write v2");
+        assert_eq!(
+            load_task_reward_signal_cursor_state(&path).expect("load v2"),
+            Some(TaskRewardSignalCursorState {
+                next_source_block: SeqNum(77),
+                last_indexed_block_hash: None,
+            })
         );
 
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn safe_latest_source_block_respects_confirmation_depth() {
+        assert_eq!(safe_latest_source_block(SeqNum(10), 0), Some(SeqNum(10)));
+        assert_eq!(safe_latest_source_block(SeqNum(10), 2), Some(SeqNum(8)));
+        assert_eq!(safe_latest_source_block(SeqNum(10), 10), Some(SeqNum(0)));
+        assert_eq!(safe_latest_source_block(SeqNum(10), 11), None);
     }
 
     #[test]
@@ -2099,6 +3084,13 @@ mod tests {
             err,
             TaskRewardSignalCursorError::InvalidCursor { .. }
         ));
+
+        // Backward compatibility: legacy plain cursor still readable.
+        std::fs::write(&path, "77\n").expect("write legacy cursor");
+        assert_eq!(
+            load_task_reward_signal_next_source_block(&path).expect("legacy cursor"),
+            Some(SeqNum(77))
+        );
 
         let _ = std::fs::remove_file(path);
     }
@@ -2711,4 +3703,212 @@ mod tests {
         let out_b = oracle_b.rewards_for_block(SeqNum(1), Epoch(1), Address::ZERO);
         assert_eq!(out_a, out_b);
     }
+
+    #[test]
+    fn task_reward_signal_dedupe_removes_duplicate_logs_in_batch() {
+        let log = TaskRewardSignalOwnedLog::new(
+            vec![task_reward_signal_topic0(), B256::repeat_byte(0x10), B256::repeat_byte(0xA1)],
+            task_reward_signal_data(
+                U256::from(1_000_000_000_000_000_000u128),
+                90,
+                10_000,
+                10_050,
+                B256::repeat_byte(0xB1),
+                "ipfs://meritium/dedupe",
+            ),
+        );
+        let (unique, deduped, hash) = dedupe_task_reward_signal_logs(vec![log.clone(), log]);
+        assert_eq!(unique.len(), 1);
+        assert_eq!(deduped, 1);
+        assert_eq!(hash, None);
+    }
+
+    #[test]
+    fn task_reward_signal_seen_store_dedupes_across_batches() {
+        let log = TaskRewardSignalOwnedLog::new(
+            vec![task_reward_signal_topic0(), B256::repeat_byte(0x20), B256::repeat_byte(0xA2)],
+            task_reward_signal_data(
+                U256::from(1_000_000_000_000_000_000u128),
+                91,
+                11_000,
+                11_040,
+                B256::repeat_byte(0xB2),
+                "ipfs://meritium/dedupe-store",
+            ),
+        );
+        let mut store = InMemoryTaskRewardSignalSeenLogStore::default();
+        let (u1, d1, _) = dedupe_task_reward_signal_logs_with_store(vec![log.clone()], Some(&mut store));
+        assert_eq!(u1.len(), 1);
+        assert_eq!(d1, 0);
+        let (u2, d2, _) = dedupe_task_reward_signal_logs_with_store(vec![log], Some(&mut store));
+        assert_eq!(u2.len(), 0);
+        assert_eq!(d2, 1);
+    }
+
+    #[test]
+    fn file_seen_log_store_v2_persists_and_prunes_by_known_block() {
+        let path = std::env::temp_dir().join(format!(
+            "meritium-seen-log-store-{}-v2",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        let log = TaskRewardSignalOwnedLog::new(
+            vec![task_reward_signal_topic0(), B256::repeat_byte(0x30), B256::repeat_byte(0xA3)],
+            task_reward_signal_data(
+                U256::from(1_000_000_000_000_000_000u128),
+                92,
+                12_000,
+                12_030,
+                B256::repeat_byte(0xB3),
+                "ipfs://meritium/file-store",
+            ),
+        );
+        let key = task_reward_signal_log_dedup_key_for_log(&log);
+
+        {
+            let mut store = FileTaskRewardSignalSeenLogStore::open(&path).expect("open store");
+            assert!(store.insert_if_new_persisted_for_block(key, Some(SeqNum(10))).expect("insert"));
+            assert!(!store.insert_if_new_persisted_for_block(key, Some(SeqNum(10))).expect("dup"));
+            assert_eq!(store.len(), 1);
+        }
+
+        {
+            let mut store = FileTaskRewardSignalSeenLogStore::open(&path).expect("reopen store");
+            assert_eq!(store.len(), 1);
+            store.prune_before_block_persisted(SeqNum(11)).expect("prune");
+            assert_eq!(store.len(), 0);
+        }
+
+        let contents = std::fs::read_to_string(&path).expect("store contents");
+        let parsed: serde_json::Value = serde_json::from_str(contents.trim()).expect("v2 json");
+        assert_eq!(parsed.get("version").and_then(|v| v.as_u64()), Some(2));
+        assert!(parsed.get("entries").is_some());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn task_reward_signal_indexer_with_store_skips_duplicates_across_ticks() {
+        let source = SharedPendingRewardBatch::default();
+        let provider = MultiBlockTaskRewardSignalLogProvider {
+            logs: BTreeMap::from([
+                (
+                    10,
+                    vec![TaskRewardSignalOwnedLog::new(
+                        vec![task_reward_signal_topic0(), B256::repeat_byte(0x40), B256::repeat_byte(0xA4)],
+                        task_reward_signal_data(
+                            U256::from(1_000_000_000_000_000_000u128),
+                            93,
+                            13_000,
+                            13_020,
+                            B256::repeat_byte(0xB4),
+                            "ipfs://meritium/store-tick",
+                        ),
+                    )],
+                ),
+            ]),
+        };
+        let policy = TaskRewardSignalIndexPolicy {
+            reward_delay_blocks: 2,
+            prune_depth_blocks: 5,
+            confirmation_depth_blocks: 0,
+            context: TaskRewardSignalContext {
+                expected_time_secs: 100,
+                ..TaskRewardSignalContext::default()
+            },
+        };
+        let mut store = InMemoryTaskRewardSignalSeenLogStore::default();
+
+        let mut indexer = TaskRewardSignalIndexer::new(provider.clone(), source.clone(), policy, SeqNum(10));
+        let reports = indexer
+            .tick_to_latest_source_block_with_store(SeqNum(10), Some(&mut store))
+            .expect("first tick");
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].pending_count, 1);
+        assert_eq!(reports[0].deduped_count, 0);
+
+        // Simulate restart/replay of same source block with fresh indexer but durable store.
+        let mut indexer2 = TaskRewardSignalIndexer::new(provider, source.clone(), policy, SeqNum(10));
+        let reports2 = indexer2
+            .tick_to_latest_source_block_with_store(SeqNum(10), Some(&mut store))
+            .expect("second tick");
+        assert_eq!(reports2.len(), 1);
+        assert_eq!(reports2[0].pending_count, 0);
+        assert_eq!(reports2[0].deduped_count, 1);
+    }
+
+    #[test]
+    fn task_reward_signal_indexer_rewind_clears_continuity_hash() {
+        let source = SharedPendingRewardBatch::default();
+        let provider = MultiBlockTaskRewardSignalLogProvider { logs: BTreeMap::new() };
+        let policy = TaskRewardSignalIndexPolicy::default();
+        let mut indexer = TaskRewardSignalIndexer::new(provider, source, policy, SeqNum(10));
+        indexer.restore_cursor_state(TaskRewardSignalCursorState::new(SeqNum(12), Some(B256::repeat_byte(0xAB))));
+        assert_eq!(indexer.last_indexed_block_hash(), Some(B256::repeat_byte(0xAB)));
+        indexer.rewind_to(SeqNum(9));
+        assert_eq!(indexer.next_source_block(), SeqNum(9));
+        assert_eq!(indexer.last_indexed_block_hash(), None);
+        let st = TaskRewardSignalCursorState::rewound_to(SeqNum(8));
+        assert_eq!(st.next_source_block, SeqNum(8));
+        assert_eq!(st.last_indexed_block_hash, None);
+    }
+
+    #[test]
+    fn task_reward_signal_policy_safe_head_with_store_uses_policy_depth() {
+        let source = SharedPendingRewardBatch::default();
+        let provider = MultiBlockTaskRewardSignalLogProvider { logs: BTreeMap::new() };
+        let mut policy = TaskRewardSignalIndexPolicy::default();
+        policy.confirmation_depth_blocks = 3;
+        let mut indexer = TaskRewardSignalIndexer::new(provider, source, policy, SeqNum(10));
+        let mut store = InMemoryTaskRewardSignalSeenLogStore::default();
+        let reports = indexer
+            .tick_to_policy_safe_head_with_store(SeqNum(12), Some(&mut store))
+            .expect("not deep enough");
+        assert!(reports.is_empty());
+        assert_eq!(indexer.next_source_block(), SeqNum(10));
+    }
+
+    #[test]
+    fn shared_pending_reward_batch_reorg_helpers_remove_future_blocks() {
+        let batch = SharedPendingRewardBatch::default();
+        let p = PendingRewardBatch { entries: vec![] };
+        batch.set_for_block(SeqNum(10), p.clone());
+        batch.set_for_block(SeqNum(11), p.clone());
+        batch.set_for_block(SeqNum(12), p.clone());
+        batch.prune_at_or_after(SeqNum(11));
+        assert!(batch.snapshot_for_block(SeqNum(10)).entries.is_empty());
+        assert!(batch.snapshot_for_block(SeqNum(11)).entries.is_empty());
+        assert!(batch.snapshot_for_block(SeqNum(12)).entries.is_empty());
+        batch.set_for_block(SeqNum(13), p);
+        let removed = batch.remove_block(SeqNum(13));
+        assert!(removed.is_some());
+        assert!(batch.remove_block(SeqNum(13)).is_none());
+    }
+
+    #[test]
+    fn task_reward_signal_index_metrics_accumulates_reports_and_errors() {
+        let mut m = TaskRewardSignalIndexMetrics::default();
+        m.observe_report(&TaskRewardSignalIndexReport {
+            source_block: SeqNum(5),
+            reward_block: SeqNum(10),
+            log_count: 3,
+            deduped_count: 1,
+            pending_count: 2,
+            pruned_before: None,
+            source_block_hash: None,
+        });
+        assert_eq!(m.blocks_indexed, 1);
+        assert_eq!(m.logs_seen, 3);
+        assert_eq!(m.logs_deduped, 1);
+        assert_eq!(m.entries_pending, 2);
+        assert_eq!(m.last_source_block, Some(5));
+        assert_eq!(m.last_reward_block, Some(10));
+        let err: TaskRewardSignalIndexError<std::io::Error> = TaskRewardSignalIndexError::Continuity(
+            TaskRewardSignalContinuityError::MissingSourceBlockHash,
+        );
+        m.observe_error(&err);
+        assert_eq!(m.continuity_errors, 1);
+    }
+
 }

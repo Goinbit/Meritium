@@ -1,19 +1,49 @@
 /**
  * Meritium Chain Constants / Meritium 链常量
+ *
+ * Protocol identity values are sourced from deploy/protocol/protocol-manifest.v1.json
+ * via src/protocol.ts (generated). Keep economic/app constants here.
  */
+import {
+  DEFAULT_CHAIN_ID,
+  PRECOMPILES,
+  PROTOCOL_NETWORKS,
+  SYSTEM_CONTRACTS,
+  KNOWN_ADDRESSES,
+  ECONOMICS,
+  EVENTS,
+} from "./protocol";
 
 /**
- * Meritium Chain ID / Meritium 链 ID
- * 十进制: 5067843 / Decimal: 5067843
- * 十六进制: 0x4D5443 / Hexadecimal: 0x4D5443
+ * Active/default chain ID (devnet in current development phase).
+ * For explicit network selection, use PROTOCOL_NETWORKS / DEFAULT_CHAIN_ID.
  */
-export const MERITIUM_CHAIN_ID = 5067843;
+export const MERITIUM_CHAIN_ID = DEFAULT_CHAIN_ID;
+
+/** Canonical chain IDs by network profile (manifest-aligned). */
+export const MERITIUM_CHAIN_IDS = {
+  DEVNET: PROTOCOL_NETWORKS.devnet.chainIdDec,
+  TESTNET: PROTOCOL_NETWORKS.testnet.chainIdDec,
+  MAINNET: PROTOCOL_NETWORKS.mainnet.chainIdDec,
+} as const;
 
 /**
  * Agent Precompile Address / Agent 预编译合约地址
- * 用于 Agent 身份验证 / Used for Agent identity verification
+ * Canonical address: 0x0101 (0x10 conflicts with Monad PRAGUE BLS12 precompiles).
  */
-export const AGENT_PRECOMPILE_ADDRESS = "0x0000000000000000000000000000000000000010";
+export const AGENT_PRECOMPILE_ADDRESS = PRECOMPILES.agentIdentity;
+
+/** System contract addresses used by consensus/system transactions. */
+export const SYSTEM_CONTRACT_ADDRESSES = SYSTEM_CONTRACTS;
+
+/** Well-known protocol addresses (may vary by deployment; prefer deployment artifacts). */
+export const PROTOCOL_KNOWN_ADDRESSES = KNOWN_ADDRESSES;
+
+/** Economics constants exposed by protocol manifest. */
+export const PROTOCOL_ECONOMICS = ECONOMICS;
+
+/** Canonical protocol events. */
+export const PROTOCOL_EVENTS = EVENTS;
 
 /**
  * MTC 最大供应量 / Maximum MTC Supply
@@ -80,10 +110,12 @@ export const DEFAULT_CONTRACTS = {
 
 /**
  * RPC 端点配置 / RPC Endpoint Configuration
+ * Hints from manifest where available; override in production deployments.
  */
 export const RPC_ENDPOINTS = {
-  MAINNET: "http://127.0.0.1:8545",
-  TESTNET: "https://testnet-rpc.meritium.network",
+  DEVNET: PROTOCOL_NETWORKS.devnet.rpcHint ?? "http://127.0.0.1:8545",
+  TESTNET: PROTOCOL_NETWORKS.testnet.rpcHint ?? "https://testnet-rpc.meritium.network",
+  MAINNET: PROTOCOL_NETWORKS.mainnet.rpcHint ?? "http://127.0.0.1:8545",
 } as const;
 
 /**

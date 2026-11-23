@@ -56,7 +56,7 @@ export class MeritiumClient {
     // 合并默认配置和用户配置 / Merge default and user config
     this.config = {
       chainId: options.config.chainId || MERITIUM_CHAIN_ID,
-      rpcUrl: options.config.rpcUrl || RPC_ENDPOINTS.MAINNET,
+      rpcUrl: options.config.rpcUrl || RPC_ENDPOINTS.DEVNET || RPC_ENDPOINTS.MAINNET,
       contracts: options.config.contracts,
     };
 
@@ -150,7 +150,7 @@ export class MeritiumClient {
 
   /**
    * 当前链 ID / Current chain ID.
-   * Returns the configured `chainId` (defaults to MERITIUM_CHAIN_ID).
+   * Returns the configured `chainId` (defaults to MERITIUM_CHAIN_ID / manifest default).
    */
   public getChainId(): number {
     return this.config.chainId ?? 0;
@@ -405,7 +405,7 @@ export class MeritiumClient {
    * @example
    * ```typescript
    * const client = await MeritiumClient.connect({
-   *   chainId: 5067843,
+   *   chainId: 20260401,
    *   rpcUrl: "https://testnet-rpc.meritium.io",
    *   contracts: {
    *     agentRegistry: "0x...",

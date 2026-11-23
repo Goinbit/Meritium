@@ -94,6 +94,25 @@ jobs:
         run: cd contracts && forge snapshot
         continue-on-error: true
 
+  protocol-check:
+    name: Protocol Manifest Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate protocol manifest
+        run: ./deploy/scripts/validate-protocol-manifest.sh
+
+      # Release-oriented gate. Honors explicit, reviewable waivers in
+      # deploy/mainnet/waivers/active.md (each entry must name a blocker ID,
+      # rationale, owner, and expiry). Without waivers this fails on any
+      # open blocker (e.g. M-06).
+      - name: Run protocol release check (waivers honored)
+        run: ./deploy/scripts/protocol-check.sh
+
+      - name: Reconcile contract deployment artifacts vs manifest
+        run: ./deploy/scripts/check-contract-artifacts.sh
+
   typescript-check:
     name: TypeScript Checks
     runs-on: ubuntu-latest

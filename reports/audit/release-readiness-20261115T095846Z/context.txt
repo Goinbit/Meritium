@@ -1,0 +1,5 @@
+generated_at_utc=2026-11-15T09:58:50Z
+repo_commit=d3e76f456650a838004db44584f65c33c015326a
+strict_artifacts=0
+monad_fork_monad=613bc91cc1191b14bffc4a163529dff07d226dfe
+monad_fork_monad_bft=70d9d82db045aaecf0c67f09b0f4bb93a007c263

@@ -1,0 +1,89 @@
+# Meritium protocol-semantic alert rules (P0-08 draft).
+#
+# NOTE: Metric names below are PLACEHOLDERS. monad-node/meritium currently exports
+# OTLP metrics; actual Prometheus-visible names depend on collector/export mapping
+# (see deploy/OBSERVABILITY_NOTES.md). Before enabling, confirm/rename metrics and
+# validate with:
+#   promtool check rules deploy/prometheus-rules/meritium-protocol-alerts.yml
+#
+# This file is a planning artifact for P0-08; do not assume firing correctness
+# until metric names, labels, and thresholds are calibrated in the target stack.
+
+groups:
+  - name: meritium-protocol
+    interval: 30s
+    rules:
+      # --- Consensus / liveness (semantic complement) ---
+      - alert: MeritiumBlockProductionStalled
+        expr: time() - max(monad_consensus_last_block_timestamp_seconds) > 30
+        for: 30s
+        labels:
+          severity: critical
+          component: consensus
+        annotations:
+          summary: "Meritium block production stalled (>30s)"
+          description: "No recent finalized block timestamp observed. Confirm metric name after OTLP->Prometheus mapping."
+
+      # --- Reward / system-tx invariants (placeholders) ---
+      - alert: MeritiumRewardInvariantMismatch
+        expr: increase(meritium_reward_invariant_mismatch_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          component: protocol-economics
+        annotations:
+          summary: "Reward/system-tx invariant mismatch detected"
+          description: "Expected conservation or reward composition invariant violated. Placeholder metric; wire from node/indexer checks."
+
+      - alert: MeritiumProtocolFeeAnomaly
+        expr: |
+          (increase(meritium_protocol_fee_mtc_total[30m]) <= 0)
+          and (increase(meritium_agent_reward_mtc_total[30m]) > 0)
+        for: 15m
+        labels:
+          severity: high
+          component: protocol-economics
+        annotations:
+          summary: "Protocol fee accrual anomaly"
+          description: "Agent rewards observed without corresponding protocol fee accrual in window. Placeholder metrics/thresholds."
+
+      # --- Oracle / indexer health (placeholders, aligns with P0-05) ---
+      - alert: MeritiumRewardIndexerLagHigh
+        expr: (meritium_reward_indexer_safe_head_block - meritium_reward_indexer_cursor_block) > 500
+        for: 10m
+        labels:
+          severity: high
+          component: reward-indexer
+        annotations:
+          summary: "Reward signal indexer lag high"
+          description: "Indexer cursor is lagging safe head. Tune threshold per confirmation depth and throughput."
+
+      - alert: MeritiumRewardIndexerStalled
+        expr: time() - max(meritium_reward_indexer_last_success_timestamp_seconds) > 300
+        for: 10m
+        labels:
+          severity: critical
+          component: reward-indexer
+        annotations:
+          summary: "Reward signal indexer stalled"
+          description: "No successful indexing progress recently. Check RPC, cursor persistence, and decode/reorg errors."
+
+      - alert: MeritiumRewardIndexerDecodeErrors
+        expr: increase(meritium_reward_indexer_decode_errors_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: high
+          component: reward-indexer
+        annotations:
+          summary: "Reward signal decode errors detected"
+          description: "Malformed/unexpected TaskRewardSignal logs observed. Investigate event schema drift or data corruption."
+
+      - alert: MeritiumOracleHealthDegraded
+        expr: max(meritium_oracle_health_status) < 1
+        for: 10m
+        labels:
+          severity: high
+          component: oracle
+        annotations:
+          summary: "Oracle health degraded"
+          description: "Oracle reported unhealthy status. Placeholder metric (1=healthy, 0=degraded)."

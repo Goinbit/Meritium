@@ -1,0 +1,6 @@
+diff --git a/third_party/yellowpaper b/third_party/yellowpaper
+--- a/third_party/yellowpaper
++++ b/third_party/yellowpaper
+@@ -1 +1 @@
+-Subproject commit efc5f9a1f356cba376c978eedb63cb0363c2aa85
++Subproject commit efc5f9a1f356cba376c978eedb63cb0363c2aa85-dirty

@@ -116,7 +116,12 @@ export {
 // 常量
 export {
   MERITIUM_CHAIN_ID,
+  MERITIUM_CHAIN_IDS,
   AGENT_PRECOMPILE_ADDRESS,
+  SYSTEM_CONTRACT_ADDRESSES,
+  PROTOCOL_KNOWN_ADDRESSES,
+  PROTOCOL_ECONOMICS,
+  PROTOCOL_EVENTS,
   MAX_MTC_SUPPLY,
   TIER_STAKES,
   TIER_MULTIPLIERS,
@@ -127,3 +132,18 @@ export {
   GAS_LIMITS,
   TIME_CONSTANTS,
 } from "./constants";
+
+// 协议清单（manifest 派生）
+export {
+  PROTOCOL_MANIFEST_VERSION,
+  PROTOCOL_MANIFEST_STATUS,
+  PROTOCOL_NETWORKS,
+  SYSTEM_CONTRACTS,
+  PRECOMPILES,
+  KNOWN_ADDRESSES,
+  ECONOMICS,
+  EVENTS,
+  DEFAULT_CHAIN_ID,
+  getNetworkByChainId,
+} from "./protocol";
+export type { ProtocolNetworkName } from "./protocol";

@@ -160,7 +160,7 @@ export interface Proposal {
  * Meritium SDK 配置接口 / Meritium SDK Configuration Interface
  */
 export interface MeritiumConfig {
-  chainId?: number;                              // 链 ID (默认: 5067843)
+  chainId?: number;                              // 链 ID (默认: manifest devnet 20260401)
   rpcUrl?: string;                               // RPC 端点
   contracts: {                                   // 合约地址映射
     agentRegistry: string;

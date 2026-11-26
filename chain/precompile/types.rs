@@ -131,10 +131,10 @@ impl AgentTier {
     /// 例如 Tier1 返回 100，表示 1.0×；Tier2 返回 150，表示 1.5×
     pub fn multiplier_basis_points(&self) -> u32 {
         match self {
-            AgentTier::Tier1 => 100,   // 1.0×
-            AgentTier::Tier2 => 150,   // 1.5×
-            AgentTier::Tier3 => 220,   // 2.2×
-            AgentTier::Tier4 => 350,   // 3.5×
+            AgentTier::Tier1 => 100, // 1.0×
+            AgentTier::Tier2 => 150, // 1.5×
+            AgentTier::Tier3 => 220, // 2.2×
+            AgentTier::Tier4 => 350, // 3.5×
         }
     }
 
@@ -189,12 +189,7 @@ pub struct AgentRecord {
 
 impl AgentRecord {
     /// 创建新的 Agent 记录
-    pub fn new(
-        agent_id: AgentId,
-        wallet: Address,
-        tier: AgentTier,
-        registered_at: u64,
-    ) -> Self {
+    pub fn new(agent_id: AgentId, wallet: Address, tier: AgentTier, registered_at: u64) -> Self {
         AgentRecord {
             agent_id,
             wallet,
@@ -286,8 +281,12 @@ impl fmt::Display for PrecompileError {
             PrecompileError::OutOfGas => write!(f, "Precompile: Out of gas"),
             PrecompileError::InvalidInputLength => write!(f, "Precompile: Invalid input length"),
             PrecompileError::InvalidSelector => write!(f, "Precompile: Invalid function selector"),
-            PrecompileError::InvalidAgentIdLength => write!(f, "Precompile: Invalid agent ID length"),
-            PrecompileError::InvalidAddressLength => write!(f, "Precompile: Invalid address length"),
+            PrecompileError::InvalidAgentIdLength => {
+                write!(f, "Precompile: Invalid agent ID length")
+            }
+            PrecompileError::InvalidAddressLength => {
+                write!(f, "Precompile: Invalid address length")
+            }
             PrecompileError::AgentNotFound => write!(f, "Precompile: Agent not found"),
             PrecompileError::AddressNotFound => write!(f, "Precompile: Address not found"),
             PrecompileError::InvalidAgentTier => write!(f, "Precompile: Invalid agent tier"),

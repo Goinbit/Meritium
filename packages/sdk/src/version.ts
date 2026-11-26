@@ -22,7 +22,7 @@ import { SUPPORTED_CHAIN_IDS as MANIFEST_SUPPORTED_CHAIN_IDS } from "./protocol"
  * 支持的 Meritium 链 ID / Supported Meritium chain IDs
  * Derived from protocol manifest (devnet/testnet/mainnet).
  */
-export const SUPPORTED_CHAIN_IDS = [...MANIFEST_SUPPORTED_CHAIN_IDS];
+export const SUPPORTED_CHAIN_IDS: number[] = [...MANIFEST_SUPPORTED_CHAIN_IDS];
 
 /**
  * 最小支持的 Solidity 版本 / Minimum supported Solidity version

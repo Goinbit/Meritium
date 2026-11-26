@@ -163,7 +163,10 @@ mod tests {
     #[test]
     fn test_calculate_gas_lookup() {
         assert_eq!(calculate_gas(AgentOperation::LookupById), AGENT_LOOKUP_GAS);
-        assert_eq!(calculate_gas(AgentOperation::LookupWallet), AGENT_LOOKUP_GAS);
+        assert_eq!(
+            calculate_gas(AgentOperation::LookupWallet),
+            AGENT_LOOKUP_GAS
+        );
         assert_eq!(calculate_gas(AgentOperation::LookupById), 2600);
     }
 
@@ -175,13 +178,19 @@ mod tests {
 
     #[test]
     fn test_calculate_gas_reputation() {
-        assert_eq!(calculate_gas(AgentOperation::GetReputation), AGENT_REPUTATION_GAS);
+        assert_eq!(
+            calculate_gas(AgentOperation::GetReputation),
+            AGENT_REPUTATION_GAS
+        );
         assert_eq!(calculate_gas(AgentOperation::GetReputation), 2600);
     }
 
     #[test]
     fn test_calculate_gas_is_registered() {
-        assert_eq!(calculate_gas(AgentOperation::IsRegistered), AGENT_IS_REGISTERED_GAS);
+        assert_eq!(
+            calculate_gas(AgentOperation::IsRegistered),
+            AGENT_IS_REGISTERED_GAS
+        );
         assert_eq!(calculate_gas(AgentOperation::IsRegistered), 2600);
     }
 

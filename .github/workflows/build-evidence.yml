@@ -1,0 +1,237 @@
+name: Build Evidence (Linux x86-64 / AVX2)
+
+# Nothing in ci.yml compiles monad's C++ execution engine, and nothing builds
+# the monad-bft crates that carry the Meritium oracle/system-tx changes. So
+# every "M5 write path works" / "monad-node builds with the Meritium bundle"
+# claim in the docs is unproven. macOS arm64 cannot build or run either side
+# (keccak_impl.S needs AVX2), which is why these jobs live here.
+#
+# Manual trigger: a cold build costs 25-40 min per job. Run it before writing
+# any claim about compiled/verified code into docs or fundraising material.
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: 'CMake test targets to build and run'
+        required: false
+        # test_agent_precompile proves the M-09 selector/address fix. The other
+        # targets guard the fixture split: executable-contract tests use
+        # ADDR_B=0x0201, while load_db()/statesync retain ADDR_B_TRIE_FIXTURE=
+        # 0x0101 so their historical state root stays byte-for-byte unchanged.
+        default: 'test_agent_precompile test_agent_sync test_call_trace test_db monad_executor_test test_statesync'
+      build_type:
+        description: 'CMake build type'
+        required: false
+        default: 'RelWithDebInfo'
+        type: choice
+        options:
+          - RelWithDebInfo
+          - Debug
+          - Release
+      full_node_check:
+        description: 'Build monad-node + monad-rpc against the Meritium C++ fork'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpp-execution-tests:
+    name: C++ execution tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TARGETS: ${{ inputs.targets || 'test_agent_precompile test_agent_sync test_call_trace test_db monad_executor_test test_statesync' }}
+      BUILD_TYPE: ${{ inputs.build_type || 'RelWithDebInfo' }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Init only the C++ fork and its submodules
+        run: |
+          git submodule update --init --recursive --depth 1 monad-fork/monad
+
+      - name: Verify checked-out C++ fork contains M-09 fixes
+        working-directory: monad-fork/monad
+        run: |
+          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'ADDR_B_TRIE_FIXTURE' cmake/test_resource_data.h.in
+          echo 'M-09 C++ fixes present in checked-out submodule revision'
+
+      - name: Show CPU capabilities
+        run: |
+          lscpu | grep -E 'Model name' | head -1
+          grep -c avx2 /proc/cpuinfo || echo "NO AVX2 — -march=haswell build will be invalid here"
+
+      - name: Install toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config git software-properties-common \
+            libboost-all-dev libcap-dev liburing-dev libarchive-dev \
+            libzstd-dev libgmp-dev libbrotli-dev libcrypto++-dev libtbb-dev \
+            libssl-dev zlib1g-dev libgtest-dev libgmock-dev \
+            libcli11-dev libhugetlbfs-dev
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y -f gcc-15 g++-15
+          gcc-15 --version | head -1
+          cmake --version | head -1
+
+      - name: Configure (AVX2 toolchain)
+        working-directory: monad-fork/monad
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+            -DCMAKE_C_COMPILER=gcc-15 \
+            -DCMAKE_CXX_COMPILER=g++-15 \
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+
+      - name: Build requested test targets
+        working-directory: monad-fork/monad
+        run: |
+          # 3 not 4: link steps peak above what a 4-core runner can hold.
+          # shellcheck disable=SC2086
+          cmake --build build --parallel 3 -- $TARGETS
+
+      - name: Run tests
+        working-directory: monad-fork/monad/build
+        run: |
+          set -euo pipefail
+          mkdir -p test-logs
+          for target in $TARGETS; do
+            binary="$(find "$PWD" -type f -executable -name "$target" -print -quit)"
+            if [[ -z "$binary" ]]; then
+              echo "ERROR: built test binary not found: $target" >&2
+              exit 1
+            fi
+            echo "=== $target ==="
+            "$binary" --gtest_color=no 2>&1 | tee "test-logs/$target.log"
+          done
+
+      - name: Upload build/test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpp-execution-logs
+          path: |
+            monad-fork/monad/build/test-logs/
+            monad-fork/monad/build/Testing/
+            monad-fork/monad/build/CMakeFiles/CMakeConfigureLog.yaml
+          if-no-files-found: warn
+
+  rust-consensus-check:
+    name: monad-bft Rust crates + integrated node build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Init monad-bft without the upstream execution submodule
+        run: |
+          git submodule update --init --depth 1 monad-fork/monad-bft
+
+      - name: Init Meritium C++ fork and its submodules
+        run: |
+          git submodule update --init --recursive --depth 1 monad-fork/monad
+
+      - name: Install toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config libboost-all-dev libcap-dev \
+            liburing-dev libarchive-dev libzstd-dev libgmp-dev \
+            libbrotli-dev libcrypto++-dev libtbb-dev libssl-dev zlib1g-dev \
+            clang libclang-dev libhugetlbfs-dev libcli11-dev
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y -f gcc-15 g++-15
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            monad-fork/monad-bft/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-monadbft-${{ hashFiles('monad-fork/monad-bft/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-monadbft-
+
+      # These four crates hold the Meritium changes that need no C++ artifact:
+      # the [meritium] config schema, the oracle/system-call validation split,
+      # the reward contract constants, and the chain config (888 / 20260401).
+      - name: Test Meritium-touched pure-Rust crates
+        working-directory: monad-fork/monad-bft
+        run: |
+          cargo test -p monad-node-config -p monad-system-calls -p monad-chain-config --lib
+
+      - name: Check txpool crates
+        working-directory: monad-fork/monad-bft
+        run: |
+          cargo check -p monad-eth-txpool -p monad-eth-txpool-executor
+
+      - name: Overlay Meritium C++ execution source
+        run: |
+          test -d monad-fork/monad/category
+          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
+          rm -rf monad-fork/monad-bft/monad-execution
+          ln -s ../monad monad-fork/monad-bft/monad-execution
+          readlink -f monad-fork/monad-bft/monad-execution
+
+      # This is the integrated build: TRIEDB_TARGET makes monad-cxx and
+      # monad-triedb run CMake against the Meritium C++ fork, then Rust links
+      # monad-node and monad-rpc against those artifacts.
+      - name: Build monad-node and monad-rpc against Meritium C++
+        if: ${{ inputs.full_node_check != false }}
+        working-directory: monad-fork/monad-bft
+        env:
+          TRIEDB_TARGET: triedb_driver
+          CC: gcc-15
+          CXX: g++-15
+          CFLAGS: -march=haswell
+          CXXFLAGS: -march=haswell
+          ASMFLAGS: -march=haswell
+          RUSTFLAGS: -C linker=gcc-15
+          CARGO_BUILD_JOBS: 2
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: |
+          cargo build -p monad-node -p monad-rpc
+
+  agent-precompile-mirror:
+    name: chain/precompile mirror crate
+    runs-on: ubuntu-24.04
+    needs: []
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Its own workspace (own Cargo.lock), pure Rust: hex + sha2 + tiny-keccak.
+      # Without this job the crate's 67/67 green state is only ever proven on
+      # one developer's laptop, which is exactly how it drifted uncompiled.
+      - name: Test meritium-precompile
+        working-directory: chain/precompile
+        run: |
+          cargo test --all-features

@@ -3,7 +3,7 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-11-13 (M-06 Option B 代码恢复为 50k、waiver 移除、PENDING epoch-boundary 验证；protocol manifest 门禁与部署 evidence 治理持续演进)
+> 最后更新: 2026-11-26 (M-09 选择器/地址修复、ADDR_B 双夹具隔离、Linux C++ + 集成 node CI；P0-05 编译修复与本地回归通过)
 >
 > **项目状态快照(2026-11-11 二次刷新):** 09-15 起的 6 周暂停已于 **11/04 结束**——
 > 11/04-11/05 两日 23 commits:六条 CI workflow 全修复(Rust/Solidity/TS 三线全绿)、
@@ -16,12 +16,37 @@
 > v1 草案落盘(跨层对齐门禁,P0 验证门前 draft)。
 > **硬阻塞未消**:M-08(0x0101 E2E)仍待 Linux x86 服务器,H-05/H-07 同批;
 > monad-fork 子模块保持 dirty。下个里程碑 = 众筹启动(30 天 ≥5 人入局)。
+>
+> **2026-11-25 实况核对(逐条验证,非文档转述)——本文件多处结论已失真:**
+> - **链已不存在**:43.103.2.62 主机密钥变更且为 Ubuntu 24.04(实例被回收/重分配),
+>   47.239.143.161 / 47.107.70.183 拒绝登录,goinmax.com 上 Meritium 目录已删除,
+>   本地无 `.tar.zst` 快照。H-05:231 行"43/47 块高持续增长"、H-07 的快照路径
+>   **均已过期**,不得再作为证据引用。
+> - **新增 M-09**:Agent 预编译六个 ABI 选择器全是编造值,C++ 与 Rust 两侧自证式
+>   测试一起绿,`cast call 0x0101` 必然 revert → M-08 的 "CODE COMPLETE" 不成立。
+> - **H-06 结论被推翻**:C++ 自 2026-05-21 commit `056a021` 起实际用 `0x0201`,
+>   "地址已统一"仅在 Rust/SDK/manifest 侧成立,持续 6 个月且无门可查。
+> - **门禁已补真**:C++/Rust/manifest 地址绑定检查、`rg`/`jq` 缺失即 FAIL(原为
+>   空扫描 → 虚假 PASS)。**"缺 Linux x86 服务器"不再是理由**——GitHub Actions
+>   `ubuntu-24.04` 即 x86-64+AVX2,见 `.github/workflows/build-evidence.yml`。
+> - **公开证据面已实测归零**:2026-11-25 00:33 UTC,`43.103.2.62:8545`、
+>   `goinmax.com:3000/3001/3002` **全部 HTTP 502**,`47.82.156.191` 连接超时。
+>   所有块高/余额/守恒类对外数字自此**不可由第三方复核**。
+> - **M-01 只修了一半**:代码路径已 fail-closed,但测试私钥值仍在**公开**仓库
+>   `Goinbit/monad-bft` 分支 `meritium/chain-id-888-rust` 的 `lib.rs:57` 明文可读
+>   (对应地址 `0x6f49a8F6…DC9e`)。历史清除属 owner 决策,未擅动。
+> - **仓库可见性与对外口径相反**:`Goinbit/Meritium` = **PRIVATE**,而两个 fork
+>   `Goinbit/monad` / `Goinbit/monad-bft` = **PUBLIC** ⇒ 融资材料"代码 100% 开源"
+>   不成立(证据见 `reports/audit/2026-11-25/evidence-baseline.md` §2.6)。
+> - **可复现事实基线已建立**:`reports/audit/2026-11-25/evidence-baseline.md`
+>   (每条附复现命令)+ `reports/audit/2026-11-25/fundraising-claims-audit.md`
+>   (对外材料逐条失实/待修正清单,已逐行核对 file:line)。
 
 ---
 
 ## 🔴 CRITICAL — 主网启动前必须全部解决
 
-### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) ✅ RESOLVED (2026-05-22)
+### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE FIXED / CREDENTIAL EXPOSURE OPEN (2026-11-25 复核)
 - **修复位置**:
   - `monad-fork/monad-bft/monad-system-calls/src/lib.rs:51-95`
   - `monad-fork/monad-bft/monad-system-calls/src/validator.rs:288,334` (测试引用同步)
@@ -77,7 +102,37 @@
   - `monad_executor.cpp:261-263`（eth_call）与 `:1235-1237`（trace 路径）— **每次调用**构造块作用域 table 并按查询块热加载，优于 RFC 推荐的 R1/R2/R3（块精确、永远新鲜、无缓存失效窗口）
   - `main.cpp:355` — daemon 启动 warm 保持不变
 - **单元测试**: `test/test_agent_sync.cpp` 8 个 fixture（含 RoundTrip fingerprint 等价、wallet 反查索引重建）— 需 Linux 构建运行
-- **剩余**: Linux x86 机器重编 C++ → 单测跑绿 → 测试网 E2E（`cast call 0x0101 verifyAgent` 返回 0x01 + 新注册 Agent 无需重启 RPC 即可查到）→ 本条目转 ✅。**阻塞在服务器可用性**，与 H-05/H-07 同批处理。
+- **剩余**: Linux x86 机器重编 C++ → 单测跑绿 → 测试网 E2E（`cast call 0x0101 verifyAgent` 返回 0x01 + 新注册 Agent 无需重启 RPC 即可查到）→ 本条目转 ✅。与 H-05/H-07 同批处理。
+- **2026-11-25 更正（地址 + 阻塞前提）**:
+  - 本条目假设 `0x0101` 就是执行层实际地址，但 C++ 早在 2026-05-21 commit `056a021` 已把 `AGENT_PRECOMPILE_ADDRESS` 移到 **`0x0201`**（理由：`0x0101` 撞上测试 fixture）。manifest / SDK / Rust 一直写 `0x0101`，**跨语言不一致且无任何门检查**——按 `0x0101` 做的 `cast call` 在旧二进制上永远不会命中预编译。
+  - 已按「manifest 为权威」把 C++ 统一回 `0x0101`（`precompiles_agent.hpp:43`、`precompiles.cpp:112-118`），并在 `validate-protocol-manifest.sh` 增加跨语言绑定检查（负向验证过：改回 `0x0201` 即 `[FAIL]`）。
+  - **夹具冲突已消除（工作区，未提交）**: 通用可执行合约夹具 `ADDR_B` 迁到 `0x0201`；新增 `ADDR_B_TRIE_FIXTURE=0x0101` 仅供 `load_db()` 使用。这样 `test_call_trace` / `monad_executor_test` 不再把 Agent 预编译当普通合约，而 `test_db.cpp:772` 的期望 JSON 与 statesync 硬编码状态根保持字节级不变。`test_call_trace` 两处硬编码 topic 改为 `abi_encode_address(ADDR_*)`；`test_resource_data.h.in` 加 `static_assert` 防回流；`validate-protocol-manifest.sh` 加跨层夹具隔离门。
+  - 阻塞前提已变：GitHub Actions `ubuntu-24.04` 自带 x86-64 + AVX2，`.github/workflows/build-evidence.yml` 默认构建并直接运行 6 个 C++ 测试二进制（`test_agent_precompile`、`test_agent_sync`、`test_call_trace`、`test_db`、`monad_executor_test`、`test_statesync`）。**"缺服务器" 不再是理由**，缺的是把改动 push 上去跑一次。
+
+### M-09. Agent 预编译 ABI 选择器是编造值 🔴 OPEN (发现于 2026-11-25)
+- **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。
+- **影响**: 真实 Solidity/ethers 调用会落到 `agent_gas_cost` 的 default 分支（500 gas）→ `agent_execute` default → `PrecompileResult::failure()`（`precompiles_agent.cpp:218-219`），**一律 revert**。M-08 的验收命令 `cast call 0x0101 'verifyAgent(bytes32,address)'` 在旧代码上不可能通过，其 "CODE COMPLETE" 判定不成立。
+- **为何长期未暴露**: C++ 单测 `test_agent_precompile.cpp` 用同一批常量拼 calldata（自证式测试，常量错了测试照样绿）；Rust `abi.rs::test_compute_selector` 只断言"长度=4 / 结果稳定 / 互不相同"，从不断言具体值。
+- **已修（工作区，未提交）**: 两侧常量改为真实 keccak256 值；`test_agent_precompile.cpp` 新增 `SelectorsAreRealKeccak256`（测试内调用 `keccak256()` 现算）与 `RegisteredAtProtocolAddress`（验证 `0x0101` 注册、`0x0201` 不再是预编译）；`abi.rs` 新增已知向量断言与"派生 == 常量表"一致性断言。
+- **附带发现**: `chain/precompile` **此前根本不是可编译 crate**——无 `[lib]` 目标、`[[test]]` 指向不存在的 `tests/integration.rs`、`abi.rs:201` 引用了不存在的 `tiny_keccak::sha3`，`cargo check` 直接 "Finished" 是真空通过。现已可编译。首跑 `cargo test` = **65 passed / 2 failed**（`test_execute_verify_agent`、`test_execute_get_agent_id` 按 wallet 反查/绑定校验返回全 0）。2026-11-25 定位：**缺陷在测试夹具而非生产代码**——三处 `agent_precompile.rs` 测试把地址写成左对齐（`encode_address(...)[12..]` 后补零），而 `abi::decode_address`（`abi.rs:53`）与 C++ `read_address_abi`（`precompiles_agent.cpp:44`）都按标准右对齐读 `offset+12..offset+32`。`bench.rs` 的 `encode_verify_agent_input` 一直是对的，所以走 bench 编码的往返测试从未失败；`test_execute_verify_agent_mismatch` 此前是**真空通过**（编码错所以必然查不到，断言 0 恒真）。已修 3 处夹具 → **67 passed / 0 failed**（另有 4 个 `#[ignore]`）。
+- **另**: `bench.rs` 曾维护**第三份独立漂移的**选择器表（本次改为复用 `agent_precompile::selectors`）；`chain/precompile/Cargo.toml:7` 声明 `Apache-2.0`，与仓库 `GPL-3.0-or-later` 冲突，属许可决策，需所有者裁定，未擅自改动。
+- **剩余**: 决定该镜像 crate 去留（执行层权威是 C++）；2 个反查 bug 已闭合（见上一条，属测试夹具）；C++ 侧改动需 `build-evidence.yml` 在 Linux x86-64 上跑绿才算验证。
+- **🔴 地址迁移的连带代价（2026-11-25 量化，2026-11-26 已修）**: 统一到 `0x0101` 之后，上游 C++ 测试把该地址当作**普通带代码账户**用的夹具全部失去前提。`cmake/test_resource_data.h.in` 原定义 `ADDR_B = 0x…0101` 并给它挂 `B_CODE_HASH`；Meritium 的 Agent 预编译注册是**无条件常开**（`precompiles.cpp:115-118`，对比 0x0100/P256 的 `if constexpr (traits::eip_7951_active())`），于是
+  - `evmc_host.hpp:197` 的 `access_account(ADDR_B)` 会直接返回 `EVMC_ACCESS_WARM`（不再查 state，冷/热 gas 变了）；
+  - `state_tracer.cpp:238` 用 `is_precompile` 判定"是否已部署"，trace 输出随之改变；
+  - 任何 `.to = ADDR_B` 的调用会被预编译接管，不再执行 `B_CODE`。
+  命中面（`grep -o` 实测）：`test_call_trace.cpp` 28 处 / 其中 **11 处是调用目标**、`monad_executor_test.cpp` 8 / **3**、`db/test/test_db.cpp` 6 / 1（该文件是 trie 层不执行，风险最低）。都是 `TYPED_TEST(TraitsTest, …)`，在**每个 traits 配置**下都会跑。
+  - **修复方式（不改变协议地址、不改变历史状态根）**: `ADDR_B=0x0201` 供执行层测试；`ADDR_B_TRIE_FIXTURE=0x0101` 仅供 `load_db()`。`test_db.cpp:772` 的期望 JSON 因此无需重算，statesync 的 `0xb9eda41f…` 状态根也保持不变。两处 trace topic 改用 `abi_encode_address(ADDR_*)`，避免再次硬编码。
+  - **此前文档更正**: `TrieDb::to_json()` 的外层键是**地址的 Keccak-256**，不是 Blake3（`trie_db.cpp:477-516`）。已用 pycryptodome 复算 `0x0100 -> 0x227a7374…`、`0x0101 -> 0x45998286…`，与期望 JSON 完全一致。
+  - **门禁**: `test_resource_data.h.in` 加编译期 `static_assert`；`validate-protocol-manifest.sh` 新增"可执行 ADDR_B 必须不同于 Agent 预编译、load_db 必须使用 trie-only 夹具"检查。
+- **CI 覆盖（2026-11-26 新增）**: `build-evidence.yml` 已加 `agent-precompile-mirror` job（`cargo test --all-features`，纯 Rust 无原生依赖，与 monad-bft workspace 隔离），标准 `ci.yml` 也新增 `precompile-mirror-check`（每次 push/PR 跑 `cargo fmt --check` + 67 个测试）。`validate-protocol-manifest.sh` 新增 C++ ↔ Rust 六个选择器一致性门。C++ job 默认 6 个目标，并**直接运行构建出的测试二进制**——原 `ctest -R <CMake目标名>` 匹配的是 GTest 用例名，可能零匹配却返回成功，已移除。Rust job 现在把 `monad-bft/monad-execution` 覆盖为指向 Meritium C++ fork 的 symlink，带 `TRIEDB_TARGET=triedb_driver` 实际构建 `monad-node + monad-rpc`，不再只做 Rust 侧检查；两个 job 都先断言 checkout 的 C++ revision 含 `0x0101` 与真实选择器，防止 parent gitlink 忘更新时静默验证旧代码。
+- **P0-05 编译阻塞已修复（2026-11-26）**: 修复 `dedupe_task_reward_signal_logs_with_store_for_block` 的可变绑定、测试 provider 的 `Clone`、`TaskRewardSignalOwnedLog::with_block_hash`；并把 checked+store 路径改为**先做连续性校验，再写 seen-store**，避免哈希不匹配的失败重试被误去重。同步修复旧集成测试的 alloy 依赖/API 漂移。本地验证：`cargo test --lib --tests`（meritium-node）**91 passed / 0 failed**（68 lib + 23 integration）、`cargo test -p monad-eth-txpool --tests` **50 passed / 0 failed**、`cargo test -p monad-eth-txpool-executor --lib` **12 passed / 0 failed**、`cargo test -p monad-system-calls --lib` **13 passed / 0 failed**，`cargo check --lib` 通过。标准 `ci.yml` 已新增 `meritium-node-check`，每次 push/PR 都跑生产库检查与 91 个测试。生产接线、持久化重组回滚编排与指标导出仍未完成，P0-05 整体仍为 DOING。
+- **物证（2026-11-25 新增，可复现）**: 仓库唯一存留的发布产物 `build-artifacts/v1.1-phase-a-2026-04-24/monad`
+  （15,792,568 B，MD5 与 MANIFEST 一致）**编译的就是这批假常量**：六个假选择器各命中 2 次，
+  六个真实 keccak256 选择器在大小两种字节序下**各 0 次**；命中点反汇编是
+  `0f c8`（`bswap eax`）+ `3d 3f4c5085`（`cmp eax, 0x85504C3F`）的比较链，即
+  `agent_gas_cost()` / `agent_execute()` 两处。⇒ 本条不是纸面缺陷，**v1.1 发布版一旦有人调用 Agent 预编译就是全 revert**。
+  复现命令与上下文：`reports/audit/2026-11-25/evidence-baseline.md` §2.2。
 
 ### M-05. 1% 协议费在 C++ 执行层未校验 ✅ RESOLVED (2026-05-22)
 - **修复位置**:
@@ -226,9 +281,12 @@
   - 最新复核（2026-05-26 UTC）：43/47 块高持续增长（`h43=0x5d763`, `h47=0x5d771`, `gap=14`），但身份拓扑仍为单 identity HA，H-05 继续阻塞。
 - **方案**: 按 H05 runbook 扩容到至少 3 个独立 validator identities（不同主机 + 不同密钥 + 同步 validator set）
 
-### H-06. `chain/precompile/mod.rs` 历史 0x10 地址常量 ✅ RESOLVED (2026-05-22)
+### H-06. `chain/precompile/mod.rs` 历史 0x10 地址常量 ✅ RESOLVED (2026-05-22) — ⚠️ 结论曾长期失真 (2026-11-25 复核)
 - **现状**: 主地址常量已统一为 `0x0101`，旧 `0x0010` 仅保留为 `#[deprecated]` 兼容说明，不作为默认地址路径。
 - **位置**: `chain/precompile/mod.rs:57-65`
+- **2026-11-25 更正**: 本条只修了 Rust 侧。**C++ 执行层自 2026-05-21 commit `056a021` 起实际使用 `0x0201`**，"已统一" 在 Rust/SDK/manifest 与 C++ 之间并不成立，且当时无任何门能发现（`validate-protocol-manifest.sh` 只扫 `packages/` 的 legacy `0x10`，不比对 C++ 常量）。
+- **已做**: C++ 统一回 `0x0101`；`validate-protocol-manifest.sh` 新增 manifest ↔ C++ ↔ Rust 三方地址绑定检查（`[FAIL]` 级，负向验证有效）。
+- **仍未闭环**: 该改动未经 Linux x86-64 C++ 构建验证，且 `test_call_trace.cpp` / `test_db.cpp` 夹具需调整——见 M-08。
 
 ### H-07. 单节点 ledger/forkpoint 恢复链路不完整 🟡 PARTIAL (portable restore + boot drill passed 2026-06-16)
 - **风险**:

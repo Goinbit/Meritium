@@ -51,7 +51,11 @@ impl std::fmt::Display for InputValidationError {
                 write!(f, "Address must be exactly 20 bytes")
             }
             InputValidationError::InvalidInputLength { expected, actual } => {
-                write!(f, "Input length mismatch: expected {}, got {}", expected, actual)
+                write!(
+                    f,
+                    "Input length mismatch: expected {}, got {}",
+                    expected, actual
+                )
             }
             InputValidationError::EmptyInput => write!(f, "Input cannot be empty"),
             InputValidationError::InputExceedsMaxSize { max_size, actual } => {
@@ -170,14 +174,16 @@ pub fn validate_address_checksum(address_str: &str) -> PrecompileResult<()> {
 
             let should_upper = hash_nibble >= 8;
             if should_upper && c.is_ascii_lowercase() {
-                return Err(PrecompileError::InternalError(
-                    format!("EIP-55 checksum mismatch at position {}", i),
-                ));
+                return Err(PrecompileError::InternalError(format!(
+                    "EIP-55 checksum mismatch at position {}",
+                    i
+                )));
             }
             if !should_upper && c.is_ascii_uppercase() {
-                return Err(PrecompileError::InternalError(
-                    format!("EIP-55 checksum mismatch at position {}", i),
-                ));
+                return Err(PrecompileError::InternalError(format!(
+                    "EIP-55 checksum mismatch at position {}",
+                    i
+                )));
             }
         }
     }

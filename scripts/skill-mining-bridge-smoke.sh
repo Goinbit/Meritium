@@ -8,7 +8,12 @@ OUT_DIR="${OUT_DIR:-/tmp}"
 ANVIL_LOG="${ANVIL_LOG:-${OUT_DIR}/meritium-skill-mining-anvil.log}"
 SMOKE_JSON="${SMOKE_JSON:-${OUT_DIR}/meritium-skill-mining-smoke.json}"
 BRIDGE_JSON="${BRIDGE_JSON:-${OUT_DIR}/meritium-skill-mining-bridge.json}"
-MERITIUM_SYSTEM_SENDER_PRIV_KEY="${MERITIUM_SYSTEM_SENDER_PRIV_KEY:-0x0000000000000000000000000000000000000000000000000000000000000000}"
+if [[ -z "${MERITIUM_SYSTEM_SENDER_PRIV_KEY:-}" ]]; then
+  echo "FATAL: MERITIUM_SYSTEM_SENDER_PRIV_KEY must be set in the environment." >&2
+  echo "       This script targets a local Anvil; export one of Anvil's throwaway" >&2
+  echo "       account keys, e.g.  MERITIUM_SYSTEM_SENDER_PRIV_KEY=0x<key> $0" >&2
+  exit 1
+fi
 
 cd "$ROOT"
 

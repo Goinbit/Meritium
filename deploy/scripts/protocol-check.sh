@@ -12,6 +12,14 @@ pass() { pass_count=$((pass_count + 1)); printf '[PASS] %s\n' "$1"; }
 fail() { fail_count=$((fail_count + 1)); printf '[FAIL] %s\n' "$1"; }
 warn() { warn_count=$((warn_count + 1)); printf '[WARN] %s\n' "$1"; }
 
+# jq/rg absent would let content checks pass by inspecting nothing.
+for _cmd in jq rg; do
+  command -v "$_cmd" >/dev/null 2>&1 || {
+    printf '[FAIL] Missing required command: %s\n' "$_cmd" >&2
+    exit 1
+  }
+done
+
 [[ -f "$MANIFEST" ]] || { fail "manifest missing: $MANIFEST"; printf '\nSummary: PASS=%d FAIL=%d WARN=%d\n' "$pass_count" "$fail_count" "$warn_count"; exit 1; }
 
 # Print useful release metadata

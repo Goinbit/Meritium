@@ -21,30 +21,30 @@ use std::collections::HashMap;
 /// 函数选择器常量
 ///
 /// 由函数签名的 Keccak256 哈希的前 4 字节组成
-mod selectors {
+pub(crate) mod selectors {
     /// verifyAgent(bytes32,address) → bool
     /// Keccak256("verifyAgent(bytes32,address)")[0:4]
-    pub const VERIFY_AGENT: [u8; 4] = [0x85, 0x50, 0x4c, 0x3f];
+    pub const VERIFY_AGENT: [u8; 4] = [0xd7, 0xf6, 0x40, 0x27];
 
     /// getAgentId(address) → bytes32
     /// Keccak256("getAgentId(address)")[0:4]
-    pub const GET_AGENT_ID: [u8; 4] = [0x73, 0x6f, 0x42, 0xf1];
+    pub const GET_AGENT_ID: [u8; 4] = [0x04, 0x23, 0x24, 0xb6];
 
     /// getWallet(bytes32) → address
     /// Keccak256("getWallet(bytes32)")[0:4]
-    pub const GET_WALLET: [u8; 4] = [0x69, 0x7b, 0x79, 0xe5];
+    pub const GET_WALLET: [u8; 4] = [0x78, 0x9d, 0x39, 0x2a];
 
     /// isRegistered(bytes32) → bool
     /// Keccak256("isRegistered(bytes32)")[0:4]
-    pub const IS_REGISTERED: [u8; 4] = [0x3d, 0x3e, 0x19, 0x96];
+    pub const IS_REGISTERED: [u8; 4] = [0x27, 0x25, 0x8b, 0x22];
 
     /// getAgentTier(bytes32) → uint8
     /// Keccak256("getAgentTier(bytes32)")[0:4]
-    pub const GET_AGENT_TIER: [u8; 4] = [0x8c, 0xa7, 0x19, 0xce];
+    pub const GET_AGENT_TIER: [u8; 4] = [0xf3, 0x1e, 0xc6, 0xc1];
 
     /// getReputation(bytes32) → uint16
     /// Keccak256("getReputation(bytes32)")[0:4]
-    pub const GET_REPUTATION: [u8; 4] = [0x5a, 0x1c, 0x25, 0x3b];
+    pub const GET_REPUTATION: [u8; 4] = [0xd1, 0x45, 0x19, 0xd2];
 }
 
 /// Agent 预编译合约
@@ -153,9 +153,10 @@ impl AgentPrecompile {
 
         // 查询存储
         let agent_id_key = hex::encode(agent_id.as_bytes());
-        let result = self.agent_records.get(&agent_id_key).map_or(false, |record| {
-            record.wallet == wallet
-        });
+        let result = self
+            .agent_records
+            .get(&agent_id_key)
+            .map_or(false, |record| record.wallet == wallet);
 
         // 编码输出
         let output = abi::encode_bool(result);
@@ -365,11 +366,11 @@ mod tests {
         let record = create_agent_record(1, 2, AgentTier::Tier1);
         precompile.register_agent(record.clone()).unwrap();
 
-        // 构建输入：选择器 + agentId + wallet
+        // 构建输入：选择器 + agentId + wallet（地址右对齐，与 C++ read_address_abi 一致）
         let mut input = Vec::new();
         input.extend_from_slice(&selectors::VERIFY_AGENT);
         input.extend_from_slice(record.agent_id.as_bytes());
-        input.extend_from_slice(&abi::encode_address(&record.wallet)[12..]);
+        input.extend_from_slice(&abi::encode_address(&record.wallet));
         input.resize(4 + 32 + 32, 0);
 
         let result = precompile.execute(&input, 10000).unwrap();
@@ -394,7 +395,7 @@ mod tests {
         input.extend_from_slice(&selectors::VERIFY_AGENT);
         input.extend_from_slice(record.agent_id.as_bytes());
         let wrong_wallet = Address::new([3u8; 20]);
-        input.extend_from_slice(&abi::encode_address(&wrong_wallet)[12..]);
+        input.extend_from_slice(&abi::encode_address(&wrong_wallet));
         input.resize(4 + 32 + 32, 0);
 
         let result = precompile.execute(&input, 10000).unwrap();
@@ -413,7 +414,7 @@ mod tests {
         // 构建输入：选择器 + wallet
         let mut input = Vec::new();
         input.extend_from_slice(&selectors::GET_AGENT_ID);
-        input.extend_from_slice(&abi::encode_address(&record.wallet)[12..]);
+        input.extend_from_slice(&abi::encode_address(&record.wallet));
         input.resize(4 + 32, 0);
 
         let result = precompile.execute(&input, 10000).unwrap();
@@ -572,8 +573,14 @@ mod tests {
         assert!(precompile.register_agent(record3.clone()).is_ok());
 
         // 验证每个 Agent
-        assert!(precompile.wallet_to_agent.contains_key(&hex::encode(record1.wallet.as_bytes())));
-        assert!(precompile.wallet_to_agent.contains_key(&hex::encode(record2.wallet.as_bytes())));
-        assert!(precompile.wallet_to_agent.contains_key(&hex::encode(record3.wallet.as_bytes())));
+        assert!(precompile
+            .wallet_to_agent
+            .contains_key(&hex::encode(record1.wallet.as_bytes())));
+        assert!(precompile
+            .wallet_to_agent
+            .contains_key(&hex::encode(record2.wallet.as_bytes())));
+        assert!(precompile
+            .wallet_to_agent
+            .contains_key(&hex::encode(record3.wallet.as_bytes())));
     }
 }

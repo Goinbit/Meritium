@@ -264,8 +264,8 @@ impl AgentStore for CachedAgentStore {
         let key = hex::encode(record.agent_id.as_bytes());
 
         // 检查是否为新 Agent
-        let is_new = !self.cache.contains_key(&key)
-            && self.backend.get(&record.agent_id)?.is_none();
+        let is_new =
+            !self.cache.contains_key(&key) && self.backend.get(&record.agent_id)?.is_none();
 
         if is_new {
             self.stats.total_agents += 1;

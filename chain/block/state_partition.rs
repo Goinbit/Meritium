@@ -415,9 +415,8 @@ impl AgentStatePartition {
         let mut path = Vec::new();
         let mut pos = position;
 
-        for level in 0..self.merkle_tree.len() - 1 {
+        for level_hashes in &self.merkle_tree[..self.merkle_tree.len() - 1] {
             let sibling_pos = if pos % 2 == 0 { pos + 1 } else { pos - 1 };
-            let level_hashes = &self.merkle_tree[level];
 
             if sibling_pos < level_hashes.len() {
                 path.push(level_hashes[sibling_pos]);

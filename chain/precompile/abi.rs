@@ -198,7 +198,7 @@ pub fn compute_selector(signature: &str) -> [u8; 4] {
 /// 32 字节的哈希值
 #[cfg(feature = "keccak")]
 fn keccak256(data: &[u8]) -> [u8; 32] {
-    use tiny_keccak::{Keccak, sha3};
+    use tiny_keccak::{Hasher, Keccak};
     let mut keccak = Keccak::v256();
     keccak.update(data);
     let mut result = [0u8; 32];
@@ -212,7 +212,7 @@ fn keccak256(data: &[u8]) -> [u8; 32] {
 #[cfg(not(feature = "keccak"))]
 fn keccak256(data: &[u8]) -> [u8; 32] {
     // 占位符：使用 SHA-256 替代（仅用于测试）
-    use sha2::{Sha256, Digest};
+    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(data);
     let result = hasher.finalize();
@@ -344,6 +344,55 @@ mod tests {
 
         // 不同的签名应该产生不同的选择器
         assert_ne!(selector1, selector2);
+    }
+
+    // Independent Keccak-256 vectors (cross-checked with ethers v6 and
+    // pycryptodome). Without value assertions the selector table can be any
+    // four hex bytes and still "pass".
+    #[test]
+    fn test_compute_selector_known_vectors() {
+        assert_eq!(
+            compute_selector("verifyAgent(bytes32,address)"),
+            [0xd7, 0xf6, 0x40, 0x27]
+        );
+        assert_eq!(
+            compute_selector("getAgentId(address)"),
+            [0x04, 0x23, 0x24, 0xb6]
+        );
+        assert_eq!(
+            compute_selector("getWallet(bytes32)"),
+            [0x78, 0x9d, 0x39, 0x2a]
+        );
+        assert_eq!(
+            compute_selector("isRegistered(bytes32)"),
+            [0x27, 0x25, 0x8b, 0x22]
+        );
+        assert_eq!(
+            compute_selector("getAgentTier(bytes32)"),
+            [0xf3, 0x1e, 0xc6, 0xc1]
+        );
+        assert_eq!(
+            compute_selector("getReputation(bytes32)"),
+            [0xd1, 0x45, 0x19, 0xd2]
+        );
+    }
+
+    // The dispatch table must be the derivation, not a hand-typed copy.
+    #[test]
+    fn test_module_selectors_match_derivation() {
+        use crate::agent_precompile::selectors as s;
+        assert_eq!(
+            s::VERIFY_AGENT,
+            compute_selector("verifyAgent(bytes32,address)")
+        );
+        assert_eq!(s::GET_AGENT_ID, compute_selector("getAgentId(address)"));
+        assert_eq!(s::GET_WALLET, compute_selector("getWallet(bytes32)"));
+        assert_eq!(s::IS_REGISTERED, compute_selector("isRegistered(bytes32)"));
+        assert_eq!(s::GET_AGENT_TIER, compute_selector("getAgentTier(bytes32)"));
+        assert_eq!(
+            s::GET_REPUTATION,
+            compute_selector("getReputation(bytes32)")
+        );
     }
 
     #[test]

@@ -19,6 +19,6 @@ keccak = ["tiny-keccak"]
 [dev-dependencies]
 # Development and testing dependencies
 
-[[test]]
-name = "integration"
-path = "tests/integration.rs"
+[lib]
+name = "meritium_precompile"
+path = "mod.rs"

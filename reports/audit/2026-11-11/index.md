@@ -59,6 +59,9 @@
 | `deploy/scripts/release-readiness-snapshot.sh` | P0-09/P1-08 本地门禁/证据快照聚合脚本（非 E2E/运行闭环证明） |
 | `reports/audit/2026-11-14/fork-diff/` | P1-05 子模块 diff/status/patch 快照产物（2026-11-14 采集） |
 | `reports/audit/audit-package/README.md` | P1-08 审计材料包目录脚手架与打包规则 |
+| `reports/audit/audit-package/04_tests_evidence/EVIDENCE_MATRIX_TEMPLATE.md` | P1-08 测试/证据矩阵模板 |
+| `reports/audit/audit-package/00_scope_and_baseline/SCOPE_FREEZE_TEMPLATE.md` | P1-08 审计范围冻结模板 |
+| `reports/audit/2026-11-11/P1-05-patch-manifest-draft.json` | P1-05 fork patch manifest 草案（待验证/冻结） |
 | `.github/workflows/release-candidate.yml` | RC 门禁 workflow 草案（manifest/blockers/artifacts/metadata，E2E 证据占位） |
 | `deploy/scripts/check-mainnet-blockers.sh` | 主网阻塞门禁（M-01~H-07 等） |
 

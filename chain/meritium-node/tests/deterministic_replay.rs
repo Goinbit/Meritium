@@ -14,7 +14,10 @@ use meritium_node::{
     PendingRewardItem, SharedPendingRewardBatch, StaticAgentRewardOracle, TaskRewardSignal,
     TaskRewardSignalContext,
 };
-use meritium_poaw_engine::{AgentTier, RewardResult, TaskSubmission, TaskType};
+use meritium_poaw_engine::{
+    AgentTier, RewardBreakdown, RewardResult, SpeedTier, TaskSubmission, TaskType,
+    SCORING_PRECISION,
+};
 use monad_system_calls::agent_reward_contract::AgentRewardEntry;
 use monad_types::{Epoch, SeqNum};
 
@@ -120,15 +123,23 @@ fn shared_pending_batch_snapshot_is_block_scoped_and_deterministic() {
 #[test]
 fn reward_entry_mapping_is_pure_and_stable() {
     let result = RewardResult {
-        base_reward: 1_000,
         final_reward: 1_234_567_890_123_456_789u128,
-        quality_factor: 1.0,
-        speed_factor: 1.0,
-        reputation_factor: 1.0,
-        tier_multiplier: 1.0,
-        emission_multiplier: 1.0,
-        task_type_bonus: 1.0,
-        halving_count: 0,
+        quality_factor: SCORING_PRECISION,
+        speed_coefficient: SCORING_PRECISION,
+        reputation_factor: SCORING_PRECISION,
+        tier_multiplier: SCORING_PRECISION,
+        breakdown: RewardBreakdown {
+            base_reward: 1_000,
+            after_quality: 1_000,
+            after_speed: 1_000,
+            after_reputation: 1_000,
+            after_tier: 1_234_567_890_123_456_789u128,
+            quality_factor: SCORING_PRECISION,
+            speed_factor: SCORING_PRECISION,
+            reputation_factor: SCORING_PRECISION,
+            tier_factor: SCORING_PRECISION,
+            speed_tier: SpeedTier::Normal,
+        },
     };
     let agent_id = B256::from([0x42; 32]);
     let a = reward_entry_from_result(agent_id, 95, &result);

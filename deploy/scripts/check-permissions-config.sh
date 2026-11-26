@@ -230,7 +230,35 @@ if [[ $ONCHAIN -eq 1 ]]; then
     check_owner "SlashManager" "${SLASH_MANAGER:-}" "$(aget_exp SlashManager owner 2>/dev/null || echo "")"
     check_owner "AgentDAO" "${AGENT_DAO:-}" "$(aget_exp AgentDAO owner 2>/dev/null || echo "")"
     check_owner "MTCToken" "${MTCTOKEN:-}" "$(aget_exp MTCToken owner 2>/dev/null || echo "")"
-    warn "on-chain permission checks are scaffold-only; extend with slasher/verifier/minter/timelock/pauser assertions and compare against expected config"
+
+    # Optional paused assertions (scaffold)
+    check_bool "AgentRegistry" "${AGENT_REGISTRY:-}" "paused" "$(aget_exp AgentRegistry paused 2>/dev/null || echo "")"
+    check_bool "TaskMarket" "${TASK_MARKET:-}" "paused" "$(aget_exp TaskMarket paused 2>/dev/null || echo "")"
+    check_bool "ReputationOracle" "${REPUTATION_ORACLE:-}" "paused" "$(aget_exp ReputationOracle paused 2>/dev/null || echo "")"
+    check_bool "SlashManager" "${SLASH_MANAGER:-}" "paused" "$(aget_exp SlashManager paused 2>/dev/null || echo "")"
+    check_bool "AgentDAO" "${AGENT_DAO:-}" "paused" "$(aget_exp AgentDAO paused 2>/dev/null || echo "")"
+    check_bool "MTCToken" "${MTCTOKEN:-}" "paused" "$(aget_exp MTCToken paused 2>/dev/null || echo "")"
+
+    # Optional address-role assertions (scaffold, best-effort ABI names)
+    check_role_addr() {
+      local label="$1" addr="$2" method="$3" expected="${4:-}"
+      [[ -z "$addr" || "$addr" == "0x0000000000000000000000000000000000000000" ]] && return
+      [[ -z "$expected" || "$expected" == "0x0000000000000000000000000000000000000000" ]] && return
+      local got
+      got=$(cast call "$addr" "${method}()(address)" --rpc-url "$RPC_URL" 2>/dev/null || echo "")
+      [[ -z "$got" ]] && { warn "on-chain: $label.${method}() unreadable ($addr)"; return; }
+      pass "on-chain: $label.${method}() readable ($addr -> $got)"
+      if [[ "$(norm "$got")" == "$(norm "$expected")" ]]; then
+        pass "on-chain: $label.${method} matches assertions"
+      else
+        fail "on-chain: $label.${method} mismatch (expected $expected, got $got)"
+      fi
+    }
+    check_role_addr "TaskMarket" "${TASK_MARKET:-}" "verifier" "$(aget_exp TaskMarket verifier 2>/dev/null || echo "")"
+    check_role_addr "TaskMarket" "${TASK_MARKET:-}" "reputationOracle" "$(aget_exp TaskMarket reputationOracle 2>/dev/null || echo "")"
+    check_role_addr "SlashManager" "${SLASH_MANAGER:-}" "reputationOracle" "$(aget_exp SlashManager reputationOracle 2>/dev/null || echo "")"
+
+    warn "on-chain permission checks are scaffold-only; extend with slasher/minter/timelock/pauser/authorized-caller assertions and compare against expected config"
   fi
 fi
 

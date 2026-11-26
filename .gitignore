@@ -110,6 +110,7 @@ __pycache__/
 # Per-crate Rust build artifacts (nested, not covered by /chain/target/)
 chain/meritium-node/target/
 chain/poaw-engine/target/
+chain/precompile/target/
 
 # Claude Code local settings + agent worktrees (contain full repo copies)
 .claude/

@@ -62,6 +62,112 @@ jobs:
       - name: Build release
         run: cargo build --manifest-path chain/Cargo.toml --release
 
+  # `chain/Cargo.toml` is a single package (no [workspace]), so the job above
+  # compiles only meritium-chain. meritium-node/poaw-engine have their own
+  # manifests and were never covered by CI.
+  poaw-engine-check:
+    name: PoAW Engine Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Cache cargo build
+        uses: actions/cache@v3
+        with:
+          path: chain/poaw-engine/target
+          key: ${{ runner.os }}-poaw-${{ hashFiles('chain/poaw-engine/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-poaw-
+
+      - name: Check formatting
+        run: cargo fmt --check --manifest-path chain/poaw-engine/Cargo.toml
+
+      - name: Run tests
+        run: cargo test --manifest-path chain/poaw-engine/Cargo.toml --lib
+
+  precompile-mirror-check:
+    name: Agent Precompile Mirror Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Cache cargo build
+        uses: actions/cache@v4
+        with:
+          path: chain/precompile/target
+          key: ${{ runner.os }}-precompile-${{ hashFiles('chain/precompile/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-precompile-
+
+      - name: Check formatting
+        working-directory: chain/precompile
+        run: cargo fmt --check
+
+      - name: Run tests
+        working-directory: chain/precompile
+        run: cargo test --all-features
+
+  meritium-node-check:
+    name: Meritium Node Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Init monad-bft path dependencies
+        run: |
+          git submodule update --init --depth 1 monad-fork/monad-bft
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: ${{ runner.os }}-meritium-node-registry-${{ hashFiles('chain/meritium-node/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-meritium-node-registry-
+
+      - name: Cache cargo git
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/git
+          key: ${{ runner.os }}-meritium-node-git-${{ hashFiles('chain/meritium-node/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-meritium-node-git-
+
+      - name: Cache cargo build
+        uses: actions/cache@v4
+        with:
+          path: chain/meritium-node/target
+          key: ${{ runner.os }}-meritium-node-${{ hashFiles('chain/meritium-node/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-meritium-node-
+
+      - name: Check production library
+        working-directory: chain/meritium-node
+        run: cargo check --lib
+
+      - name: Run unit and integration tests
+        working-directory: chain/meritium-node
+        run: cargo test --lib --tests
+
   solidity-check:
     name: Solidity Checks
     runs-on: ubuntu-latest
@@ -99,6 +205,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Init C++ fork for protocol constant checks
+        run: |
+          git submodule update --init --depth 1 monad-fork/monad
+
+      # The gate scripts scan repo content with ripgrep. Without it they used
+      # to report PASS on drift scans that had inspected nothing.
+      - name: Install ripgrep (required by gate scripts)
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          rg --version | head -1
 
       - name: Validate protocol manifest
         run: ./deploy/scripts/validate-protocol-manifest.sh

@@ -151,7 +151,7 @@ ssh root@43.103.2.62 '/root/meritium-restart.sh status'
                                    ↓ Prometheus exporter :9464
                                   [prometheus] :9090 (内网)
                                    ↓
-                                  [grafana] :3002 (公网, admin/meritium2026)
+                                  [grafana] :3002 (公网; 管理员凭证不入库,见部署时环境变量)
                               dashboard UID: efk61ay5xv85ca
 ```
 

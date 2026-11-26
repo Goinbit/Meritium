@@ -1,0 +1,47 @@
+{
+  "version": "0.1.0-draft",
+  "status": "draft-unverified",
+  "generated_at_utc": "2026-11-26T00:00:00Z",
+  "superproject_commit": "9cfc9e8d7f501a1f78ddfd6e0f57d1f061f46024",
+  "submodules": {
+    "monad-fork/monad": {
+      "head": "7a8a97eab26cc70c821ab686db2efae882d6efa7",
+      "branch": "meritium/main",
+      "dirty": true,
+      "observed_changes": [
+        "committed M-09 fix: 0x0101 address, real Keccak selectors, ADDR_B fixture split",
+        "modified submodule pointer: third_party/yellowpaper (local checkout noise; excluded)",
+        "untracked local noise: .DS_Store, third_party/.DS_Store (excluded)"
+      ],
+      "snapshots": [
+        "reports/audit/2026-11-14/fork-diff/",
+        "reports/audit/2026-11-15/fork-diff/"
+      ]
+    },
+    "monad-fork/monad-bft": {
+      "head": "e0955c3824ecbe012212582278665538cd59402c",
+      "branch": "meritium/chain-id-888-rust",
+      "dirty": true,
+      "observed_changes": [
+        "m monad-execution nested submodule dirty (local checkout noise; excluded)",
+        "untracked local noise: .DS_Store (excluded)"
+      ],
+      "snapshots": [
+        "reports/audit/2026-11-14/fork-diff/",
+        "reports/audit/2026-11-15/fork-diff/"
+      ]
+    }
+  },
+  "meritium_patch_surfaces": [
+    {"area":"chain-config","path":"monad-fork/monad-bft/monad-chain-config/src/lib.rs","risk":"consensus-critical","notes":"D-008 epoch_length restore; M-06 pending validation"},
+    {"area":"system-txs","path":"monad-fork/monad-bft/monad-system-calls/","risk":"consensus-critical","notes":"0x1001-0x1004 generation/validation; verify full diff/provenance"},
+    {"area":"txpool-wiring","path":"monad-fork/monad-bft/monad-eth-txpool*/","risk":"consensus-critical","notes":"oracle bundle wiring; replay/e2e evidence pending"},
+    {"area":"execution","path":"monad-fork/monad/category/execution/monad/","risk":"consensus-critical","notes":"system tx execution/precompile/state; target-env build/tests pending"},
+    {"area":"node-config","path":"monad-fork/monad-bft/monad-node-config/src/meritium.rs","risk":"ops/config","notes":"[meritium] config surface"}
+  ],
+  "release_hygiene": [
+    "Do not tag RC/release from dirty submodules without committed provenance",
+    "Refresh and freeze fork-diff snapshots at release candidate",
+    "Attach deterministic replay/E2E/gate evidence per consensus-critical patch"
+  ]
+}

@@ -17,16 +17,7 @@ use crate::agent_precompile::AgentPrecompile;
 use crate::types::{Address, AgentId, AgentRecord, AgentTier};
 use std::time::Instant;
 
-/// 函数选择器常量（与 agent_precompile.rs 中的 selectors 模块一致）
-/// Function selector constants (matching selectors module in agent_precompile.rs)
-mod selectors {
-    pub const VERIFY_AGENT: [u8; 4] = [0x85, 0x50, 0x4c, 0x3f];
-    pub const GET_AGENT_ID: [u8; 4] = [0x73, 0x6f, 0x42, 0xf1];
-    pub const GET_WALLET: [u8; 4] = [0x69, 0x7b, 0x79, 0xe5];
-    pub const IS_REGISTERED: [u8; 4] = [0x3d, 0x3e, 0x19, 0x96];
-    pub const GET_AGENT_TIER: [u8; 4] = [0x8c, 0xa7, 0x19, 0xce];
-    pub const GET_REPUTATION: [u8; 4] = [0x5a, 0x1c, 0x25, 0x3b];
-}
+use crate::agent_precompile::selectors;
 
 /// ABI 编码辅助函数 / ABI encoding helper functions
 ///
@@ -36,7 +27,7 @@ fn encode_verify_agent_input(agent_id: &AgentId, wallet: &Address) -> Vec<u8> {
     let mut input = Vec::with_capacity(68);
     input.extend_from_slice(&selectors::VERIFY_AGENT);
     input.extend_from_slice(agent_id.as_bytes()); // bytes32 agentId (32 bytes)
-    // address 右对齐在 32 字节中 / address right-padded in 32 bytes
+                                                  // address 右对齐在 32 字节中 / address right-padded in 32 bytes
     input.extend_from_slice(&[0u8; 12]);
     input.extend_from_slice(wallet.as_bytes()); // 20 bytes
     input
@@ -472,15 +463,27 @@ mod tests {
         let wallet = Address::new([2u8; 20]);
 
         let verify_input = encode_verify_agent_input(&agent_id, &wallet);
-        assert_eq!(verify_input.len(), 68, "verifyAgent input should be 68 bytes");
+        assert_eq!(
+            verify_input.len(),
+            68,
+            "verifyAgent input should be 68 bytes"
+        );
         assert_eq!(&verify_input[0..4], &selectors::VERIFY_AGENT);
 
         let get_id_input = encode_get_agent_id_input(&wallet);
-        assert_eq!(get_id_input.len(), 36, "getAgentId input should be 36 bytes");
+        assert_eq!(
+            get_id_input.len(),
+            36,
+            "getAgentId input should be 36 bytes"
+        );
         assert_eq!(&get_id_input[0..4], &selectors::GET_AGENT_ID);
 
         let get_wallet_input = encode_bytes32_input(&selectors::GET_WALLET, &agent_id);
-        assert_eq!(get_wallet_input.len(), 36, "getWallet input should be 36 bytes");
+        assert_eq!(
+            get_wallet_input.len(),
+            36,
+            "getWallet input should be 36 bytes"
+        );
         assert_eq!(&get_wallet_input[0..4], &selectors::GET_WALLET);
     }
 

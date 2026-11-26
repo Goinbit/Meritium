@@ -31,27 +31,24 @@
 //! let (gas_used, output) = precompile.execute(&input, 100000)?;
 //! ```
 
-pub mod agent_precompile;
 pub mod abi;
-pub mod gas;
-pub mod types;
+pub mod agent_precompile;
 pub mod bench;
+pub mod gas;
 pub mod optimized_storage;
+pub mod types;
 pub mod validation;
 
 // 导出主要的公共 API
 pub use agent_precompile::AgentPrecompile;
+pub use bench::{run_all_benchmarks, BenchmarkResult};
+pub use optimized_storage::{AgentStore, CachedAgentStore, InMemoryAgentStore, StorageStats};
 pub use types::{
     Address, AgentId, AgentOperation, AgentRecord, AgentTier, PrecompileError, PrecompileResult,
 };
-pub use bench::{BenchmarkResult, run_all_benchmarks};
-pub use optimized_storage::{
-    AgentStore, CachedAgentStore, InMemoryAgentStore, StorageStats,
-};
 pub use validation::{
-    validate_agent_id, validate_address, validate_address_checksum,
-    validate_input_length, validate_non_empty_input, validate_input_max_size,
-    InputValidationError, function_lengths,
+    function_lengths, validate_address, validate_address_checksum, validate_agent_id,
+    validate_input_length, validate_input_max_size, validate_non_empty_input, InputValidationError,
 };
 
 /// 预编译合约部署地址常量（Meritium 实际部署地址）

@@ -17,6 +17,15 @@ fail() {
   printf '[FAIL] %s\n' "$1"
 }
 
+# rg is used for source-content checks; without it those checks inspect
+# nothing and the gate would report a clean run.
+for _cmd in rg; do
+  command -v "$_cmd" >/dev/null 2>&1 || {
+    printf '[FAIL] Missing required command: %s\n' "$_cmd" >&2
+    exit 1
+  }
+done
+
 check_no_match() {
   local label="$1"
   local pattern="$2"
@@ -97,22 +106,37 @@ check_no_match \
   "meritium-restart\\.sh reset" \
   deploy/scripts deploy/config
 
-# 5) M-01..M-07 status gate (M-06 may remain open while epoch-boundary workaround exists in code).
-if rg -n "^### M-0[1-7]\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md >/tmp/meritium-blocker-check.out 2>/dev/null; then
-  resolved_count="$(wc -l < /tmp/meritium-blocker-check.out | tr -d ' ')"
+# 5) M-01..M-07 status gate — asserted per blocker, not as a bare count.
+#    A count-based gate ("7, or 6 with M-06 open") keeps passing while a ✅ is
+#    simply left stale. On 2026-11-25 M-01 was reclassified: the code no longer
+#    ships the shared system-tx private key, but the credential is still readable
+#    in the PUBLIC Goinbit/monad-bft history, so the exposure is open and M-01
+#    must not be marked RESOLVED. Expectations below are the honest current state;
+#    flip an entry to 1 only when the corresponding evidence exists.
+blocker_expectations='M-01:0 M-02:1 M-03:1 M-04:1 M-05:1 M-06:0 M-07:1'
+blocker_mismatch=""
+for spec in $blocker_expectations; do
+  id="${spec%%:*}"
+  want="${spec##*:}"
+  have=0
+  if rg -q "^### ${id}\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md; then
+    have=1
+  fi
+  if [[ "$have" != "$want" ]]; then
+    blocker_mismatch="${blocker_mismatch}${id}(have=${have} want=${want}) "
+  fi
+done
+if [[ -z "${blocker_mismatch// /}" ]]; then
+  pass "MAINNET_BLOCKERS M-01..M-07 status matches per-blocker expectations"
 else
-  resolved_count="0"
+  fail "MAINNET_BLOCKERS M-01..M-07 status drift: ${blocker_mismatch}"
 fi
-m06_resolved=0
-if rg -n "^### M-06\\..*RESOLVED" deploy/MAINNET_BLOCKERS.md >/dev/null 2>&1; then
-  m06_resolved=1
-fi
-# Accept 7/7, or 6/7 when M-06 is explicitly not marked resolved (tracked blocker).
-if [[ "$resolved_count" == "7" || ( "$resolved_count" == "6" && "$m06_resolved" == "0" ) ]]; then
-  pass "MAINNET_BLOCKERS M-01..M-07 status consistent with gates (resolved=${resolved_count}, M-06 resolved=${m06_resolved})"
-else
-  fail "MAINNET_BLOCKERS M-01..M-07 status consistent with gates (resolved=${resolved_count}, M-06 resolved=${m06_resolved}, expected 7 or 6 with M-06 open)"
-fi
+
+# M-01 must stay visibly open until the credential is rotated/history rewritten.
+check_has_match \
+  "M-01 header states the credential exposure is still open" \
+  "^### M-01\\..*CREDENTIAL EXPOSURE OPEN" \
+  deploy/MAINNET_BLOCKERS.md
 
 # 6) H-01 Monte Carlo guardrails should exist in poaw-engine.
 check_has_match \

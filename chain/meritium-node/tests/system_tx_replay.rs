@@ -34,9 +34,11 @@ fn reward_system_tx_encoding_is_deterministic_and_replayable() {
     let call_a = AgentRewardCall::from_entry(entry);
     let call_b = AgentRewardCall::from_entry(entry);
 
+    let tx_a = call_a.into_signed_transaction(888, 0);
+    let tx_b = call_b.into_signed_transaction(888, 0);
     assert_eq!(
-        call_a.get_transaction_input(),
-        call_b.get_transaction_input(),
+        tx_a.inner().input(),
+        tx_b.inner().input(),
         "same entry must encode identical calldata"
     );
     assert_eq!(
@@ -151,9 +153,15 @@ fn different_reward_inputs_produce_different_encodings() {
     let e1 = sample_reward(0x01, 100, 1);
     let e2 = sample_reward(0x02, 100, 1);
     let e3 = sample_reward(0x01, 101, 1);
-    let c1 = AgentRewardCall::from_entry(e1).get_transaction_input();
-    let c2 = AgentRewardCall::from_entry(e2).get_transaction_input();
-    let c3 = AgentRewardCall::from_entry(e3).get_transaction_input();
-    assert_ne!(c1, c2);
-    assert_ne!(c1, c3);
+    let c1 = AgentRewardCall::from_entry(e1)
+        .into_signed_transaction(888, 0)
+        .into_inner();
+    let c2 = AgentRewardCall::from_entry(e2)
+        .into_signed_transaction(888, 0)
+        .into_inner();
+    let c3 = AgentRewardCall::from_entry(e3)
+        .into_signed_transaction(888, 0)
+        .into_inner();
+    assert_ne!(c1.input(), c2.input());
+    assert_ne!(c1.input(), c3.input());
 }

@@ -20,8 +20,11 @@ need_cmd() {
   return 0
 }
 
-need_cmd jq || true
-need_cmd rg || true
+# Abort instead of continuing: a missing scanner makes every downstream
+# check vacuously PASS (empty grep output reads as "no drift found").
+need_cmd jq || exit 1
+need_cmd rg || exit 1
+need_cmd python3 || exit 1
 
 if [[ ! -f "$MANIFEST" ]]; then
   fail "Manifest not found: $MANIFEST"
@@ -268,6 +271,125 @@ PY
   fi
 else
   warn "packages/sdk/src/protocol.ts missing or python3 unavailable; skipping freshness check"
+fi
+
+# Cross-language binding for the agent precompile address. C++ was moved to
+# 0x0201 on 2026-05-21 to dodge a test-fixture collision and no gate noticed,
+# so manifest/SDK/Rust claimed 0x0101 while execution actually used 0x0201.
+MANIFEST_PC=$(jq -r '.precompiles.agent_identity.address // empty' "$MANIFEST")
+if [[ -z "$MANIFEST_PC" ]]; then
+  warn "Manifest has no .precompiles.agent_identity.address; cross-language binding not checked"
+else
+  pc_expected=$((16#${MANIFEST_PC#0x}))
+  for pc_impl in \
+    "monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:C++" \
+    "chain/precompile/mod.rs:Rust"; do
+    pc_file="${pc_impl%%:*}"
+    pc_lang="${pc_impl##*:}"
+    if [[ ! -f "$ROOT_DIR/$pc_file" ]]; then
+      fail "$pc_lang agent precompile address NOT verified ($pc_file absent: required submodule/crate not checked out)"
+      continue
+    fi
+    pc_raw=$(rg -N 'AGENT_PRECOMPILE_ADDRESS' "$ROOT_DIR/$pc_file" \
+      | rg -o '0x[0-9a-fA-F]+' | head -1)
+    if [[ -z "$pc_raw" ]]; then
+      fail "Could not parse AGENT_PRECOMPILE_ADDRESS from $pc_file"
+    elif [[ $((16#${pc_raw#0x})) -eq "$pc_expected" ]]; then
+      pass "$pc_lang agent precompile address $pc_raw matches manifest"
+    else
+      fail "$pc_lang agent precompile address $pc_raw does not match manifest $MANIFEST_PC ($pc_file)"
+    fi
+  done
+fi
+
+# Cross-language selector binding. The Rust tests derive these values from
+# Keccak-256; this gate ensures the C++ dispatch table cannot drift from them.
+CPP_SELECTORS="$ROOT_DIR/monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp"
+RUST_SELECTORS="$ROOT_DIR/chain/precompile/agent_precompile.rs"
+if [[ ! -f "$CPP_SELECTORS" || ! -f "$RUST_SELECTORS" ]]; then
+  fail "Agent precompile selector binding NOT verified (C++ header or Rust mirror absent)"
+elif python3 - "$CPP_SELECTORS" "$RUST_SELECTORS" <<'PY'
+import re
+import sys
+
+cpp = open(sys.argv[1]).read()
+rust = open(sys.argv[2]).read()
+pairs = [
+    ("VERIFY_AGENT", "VERIFY_AGENT"),
+    ("GET_AGENT_ID", "GET_AGENT_ID"),
+    ("GET_WALLET", "GET_WALLET"),
+    ("IS_REGISTERED", "IS_REGISTERED"),
+    ("GET_AGENT_TIER", "GET_AGENT_TIER"),
+    ("GET_REPUTATION", "GET_REPUTATION"),
+]
+errors = []
+for cpp_name, rust_name in pairs:
+    cpp_match = re.search(
+        rf"SELECTOR_{cpp_name}\s*=\s*0x([0-9a-fA-F]{{8}})", cpp
+    )
+    rust_match = re.search(
+        rf"pub const {rust_name}:\s*\[u8;\s*4\]\s*=\s*\[([^\]]+)\]", rust
+    )
+    if not cpp_match or not rust_match:
+        errors.append(f"{cpp_name}: missing constant")
+        continue
+    cpp_value = int(cpp_match.group(1), 16)
+    rust_bytes = [int(x.strip(), 16) for x in rust_match.group(1).split(",")]
+    rust_value = int.from_bytes(bytes(rust_bytes), "big")
+    if cpp_value != rust_value:
+        errors.append(
+            f"{cpp_name}: C++=0x{cpp_value:08x} Rust=0x{rust_value:08x}"
+        )
+if errors:
+    print("\n".join(errors), file=sys.stderr)
+    sys.exit(1)
+PY
+then
+  pass "C++ and Rust Agent precompile selectors match (6/6)"
+else
+  fail "C++ and Rust Agent precompile selector drift detected"
+fi
+
+# The Agent precompile is always active at the manifest address. Generic
+# executable-contract fixtures must not use that address, while load_db() keeps
+# a separate trie-only fixture so historical state-root vectors remain stable.
+FIXTURE_HEADER="$ROOT_DIR/monad-fork/monad/cmake/test_resource_data.h.in"
+if [[ ! -f "$FIXTURE_HEADER" ]]; then
+  fail "C++ test fixture header absent; ADDR_B collision guard not checked"
+elif [[ -z "$MANIFEST_PC" ]]; then
+  fail "Manifest Agent precompile address absent; fixture collision guard not checked"
+elif python3 - "$FIXTURE_HEADER" "$MANIFEST_PC" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1]).read()
+pc = int(sys.argv[2], 16)
+
+def constant(name):
+    match = re.search(
+        rf"inline constexpr auto {name}\s*=\s*(0x[0-9a-fA-F]+)_address;",
+        text,
+    )
+    return int(match.group(1), 16) if match else None
+
+addr_b = constant("ADDR_B")
+trie_b = constant("ADDR_B_TRIE_FIXTURE")
+load_db = re.search(r"inline void load_db\(.*?\n\}", text, re.S)
+ok = (
+    addr_b is not None
+    and trie_b is not None
+    and addr_b != pc
+    and trie_b == pc
+    and load_db is not None
+    and "{ADDR_B_TRIE_FIXTURE," in load_db.group(0)
+    and "{ADDR_B," not in load_db.group(0)
+)
+sys.exit(0 if ok else 1)
+PY
+then
+  pass "C++ fixtures separate executable ADDR_B from trie-only 0x0101 account"
+else
+  fail "C++ fixture collision guard failed: ADDR_B must differ from the Agent precompile and load_db must use ADDR_B_TRIE_FIXTURE"
 fi
 
 printf '\nSummary: PASS=%d FAIL=%d WARN=%d\n' "$pass_count" "$fail_count" "$warn_count"

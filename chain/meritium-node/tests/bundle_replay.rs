@@ -71,7 +71,7 @@ fn bundle_founder_vesting_cutover_is_deterministic_at_boundary() {
     inputs.founder_vesting_activation_seq = Some(ACTIVATION);
 
     // Build twice to prove instance-independence
-    let a = build_oracle_bundle(inputs);
+    let a = build_oracle_bundle(inputs.clone());
     let b = build_oracle_bundle(inputs);
 
     for seq in [SeqNum(ACTIVATION - 1), SeqNum(ACTIVATION), SeqNum(ACTIVATION + 1)] {
@@ -87,7 +87,7 @@ fn bundle_audit_and_verification_oracles_are_deterministic_when_enabled() {
     let mut inputs = base_inputs();
     inputs.audits_enabled = true;
     inputs.verifications_enabled = true;
-    let a = build_oracle_bundle(inputs);
+    let a = build_oracle_bundle(inputs.clone());
     let b = build_oracle_bundle(inputs);
     for seq in [SeqNum(0), SeqNum(1), SeqNum(50_000)] {
         assert_eq!(

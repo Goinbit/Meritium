@@ -62,6 +62,7 @@ use meritium_poaw_engine::{
 };
 
 pub mod node_bundle;
+pub mod indexer_runner;
 pub mod validator_registry;
 pub use node_bundle::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle};
 

@@ -4,15 +4,16 @@
 
 /**
  * SDK 版本号 / SDK version number
+ * See CHANGELOG.md for version history.
  */
-export const SDK_VERSION = "1.0.0";
+export const SDK_VERSION = "0.1.0";
 
 /**
  * SDK 语义版本对象 / SDK semantic version object
  */
 export const SDK_VERSION_PARTS = {
-  major: 1,
-  minor: 0,
+  major: 0,
+  minor: 1,
   patch: 0,
 };
 

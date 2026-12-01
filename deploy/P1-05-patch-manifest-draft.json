@@ -1,0 +1,110 @@
+{
+  "version": "1.0.0-draft",
+  "description": "P1-05 monad-fork patch manifest — commit-level provenance for Meritium patches",
+  "generated": "2026-12-01",
+  "submodules": {
+    "monad": {
+      "path": "monad-fork/monad",
+      "upstream": "category-labs/monad",
+      "meritium_branch": "meritium/main",
+      "current_commit": "7a8a97e",
+      "patches": [
+        {
+          "id": "M-03",
+          "files": ["category/execution/ethereum/agent_state.cpp", "category/execution/ethereum/precompiles_agent.cpp"],
+          "purpose": "Agent state table scoped context (no global singleton fallback)",
+          "status": "merged"
+        },
+        {
+          "id": "M-04",
+          "files": ["category/execution/monad/execute_system_transaction.cpp", "category/execution/ethereum/execute_transaction.cpp"],
+          "purpose": "M5 write path persistence hooks",
+          "status": "merged"
+        },
+        {
+          "id": "M-05",
+          "files": ["category/execution/monad/validate_monad_block.cpp", "category/execution/monad/validate_system_transaction.cpp"],
+          "purpose": "1% protocol fee validation in C++ execution layer",
+          "status": "merged"
+        },
+        {
+          "id": "PHASE-A",
+          "files": ["category/execution/monad/validate_monad_block.cpp"],
+          "purpose": "Multi-reward cumulative cap (allow arbitrary reward txs per block)",
+          "status": "merged"
+        },
+        {
+          "id": "COMPAT",
+          "files": ["category/core/strlcpy_compat.h", "category/core/mem/align.h", "category/core/event/event_ring.c"],
+          "purpose": "GCC 15 / Ubuntu 22.04 build compatibility",
+          "status": "merged"
+        },
+        {
+          "id": "CHAIN-ID",
+          "files": ["category/execution/monad/chain/monad_chain.hpp"],
+          "purpose": "Meritium devnet/mainnet chain IDs",
+          "status": "merged"
+        }
+      ]
+    },
+    "monad-bft": {
+      "path": "monad-fork/monad-bft",
+      "upstream": "category-labs/monad-bft",
+      "meritium_branch": "meritium/chain-id-888-rust",
+      "current_commit": "e0955c3",
+      "patches": [
+        {
+          "id": "M-01",
+          "files": ["monad-system-calls/src/lib.rs"],
+          "purpose": "System sender key from env var (not hardcoded)",
+          "status": "merged"
+        },
+        {
+          "id": "M7",
+          "files": ["monad-node-config/src/meritium.rs", "monad-eth-txpool/src/pool/mod.rs", "monad-eth-txpool-executor/src/lib.rs", "monad-node/src/state.rs", "monad-node/src/main.rs"],
+          "purpose": "Oracle bundle wiring (rewards/audits/verifications)",
+          "status": "merged"
+        },
+        {
+          "id": "B1",
+          "files": ["monad-system-calls/src/agent_reward_contract.rs", "monad-system-calls/src/agent_audit_contract.rs", "monad-system-calls/src/agent_verification_contract.rs", "monad-node-config/src/meritium.rs"],
+          "purpose": "Meritium system-call contract modules + config",
+          "status": "merged"
+        },
+        {
+          "id": "B5",
+          "files": ["monad-chain-config/src/lib.rs"],
+          "purpose": "Emission halving integration",
+          "status": "merged"
+        },
+        {
+          "id": "C4",
+          "files": ["monad-updaters/src/triedb_val_set.rs", "monad-updaters/src/config_file.rs"],
+          "purpose": "Validator registry read path at epoch boundaries",
+          "status": "merged"
+        },
+        {
+          "id": "D-008",
+          "files": ["monad-chain-config/src/lib.rs"],
+          "purpose": "Restore epoch_length to 50,000 for mainnet/testnet",
+          "status": "merged"
+        },
+        {
+          "id": "TEST-KEY",
+          "files": ["monad-system-calls/Cargo.toml", "monad-system-calls/src/lib.rs"],
+          "purpose": "test-system-sender-key feature for downstream test builds",
+          "status": "merged"
+        }
+      ]
+    }
+  },
+  "regression_tests": {
+    "meritium-node": {"command": "cargo test --lib --tests", "expected": "101/101"},
+    "poaw-engine": {"command": "cargo test --lib", "expected": "127/127"},
+    "chain": {"command": "cargo test --manifest-path chain/Cargo.toml", "expected": "70/70"},
+    "forge": {"command": "cd contracts && forge test", "expected": "365/365"},
+    "sdk": {"command": "cd packages/sdk && npm test", "expected": "33/33"},
+    "protocol-check": {"command": "./deploy/scripts/protocol-check.sh", "expected": "PASS"},
+    "anvil-smoke": {"command": "bash deploy/scripts/anvil-deploy-smoke.sh", "expected": "7/7"}
+  }
+}

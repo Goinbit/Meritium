@@ -27,7 +27,7 @@ jobs:
           toolchain: stable
 
       - name: Cache cargo registry
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cargo/registry
           key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
@@ -35,7 +35,7 @@ jobs:
             ${{ runner.os }}-cargo-registry-
 
       - name: Cache cargo index
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: ~/.cargo/git
           key: ${{ runner.os }}-cargo-index-${{ hashFiles('**/Cargo.lock') }}
@@ -43,7 +43,7 @@ jobs:
             ${{ runner.os }}-cargo-index-
 
       - name: Cache cargo build
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: chain/target
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
@@ -54,10 +54,10 @@ jobs:
         run: cargo fmt --check --manifest-path chain/Cargo.toml
 
       - name: Run clippy
-        run: cargo clippy --manifest-path chain/Cargo.toml --workspace -- -D warnings
+        run: cargo clippy --manifest-path chain/Cargo.toml -- -D warnings
 
       - name: Run tests
-        run: cargo test --manifest-path chain/Cargo.toml --workspace --verbose
+        run: cargo test --manifest-path chain/Cargo.toml --verbose
 
       - name: Build release
         run: cargo build --manifest-path chain/Cargo.toml --release
@@ -78,7 +78,7 @@ jobs:
           components: rustfmt
 
       - name: Cache cargo build
-        uses: actions/cache@v3
+        uses: actions/cache@v4
         with:
           path: chain/poaw-engine/target
           key: ${{ runner.os }}-poaw-${{ hashFiles('chain/poaw-engine/Cargo.lock') }}

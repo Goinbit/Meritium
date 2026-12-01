@@ -625,11 +625,64 @@ pub trait TaskRewardSignalLogProvider {
     ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error>;
 }
 
+
+/// Retry configuration for RPC calls (P0-05: resilient indexing).
+#[derive(Debug, Clone)]
+pub struct RetryConfig {
+    /// Maximum number of retry attempts (0 = no retry).
+    pub max_retries: u32,
+    /// Initial backoff duration in milliseconds.
+    pub initial_backoff_ms: u64,
+    /// Maximum backoff duration in milliseconds (exponential cap).
+    pub max_backoff_ms: u64,
+    /// Multiplier for exponential backoff.
+    pub backoff_multiplier: f64,
+}
+
+impl Default for RetryConfig {
+    fn default() -> Self {
+        Self {
+            max_retries: 3,
+            initial_backoff_ms: 100,
+            max_backoff_ms: 5_000,
+            backoff_multiplier: 2.0,
+        }
+    }
+}
+
+/// Retry a fallible operation with exponential backoff (P0-05).
+///
+/// Retries on any error up to `max_retries` times. Sleeps between attempts
+/// with exponential backoff capped at `max_backoff_ms`.
+pub fn retry_with_backoff<T, E, F>(config: &RetryConfig, mut op: F) -> Result<T, E>
+where
+    F: FnMut() -> Result<T, E>,
+{
+    let mut backoff_ms = config.initial_backoff_ms;
+    let mut attempt = 0;
+
+    loop {
+        match op() {
+            Ok(val) => return Ok(val),
+            Err(err) => {
+                if attempt >= config.max_retries {
+                    return Err(err);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                backoff_ms = ((backoff_ms as f64) * config.backoff_multiplier) as u64;
+                backoff_ms = backoff_ms.min(config.max_backoff_ms);
+                attempt += 1;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct TaskRewardSignalRpcLogProvider {
     rpc_url: String,
     task_market_address: Address,
     client: reqwest::blocking::Client,
+    retry_config: RetryConfig,
 }
 
 impl TaskRewardSignalRpcLogProvider {
@@ -638,6 +691,21 @@ impl TaskRewardSignalRpcLogProvider {
             rpc_url: rpc_url.into(),
             task_market_address,
             client: reqwest::blocking::Client::new(),
+            retry_config: RetryConfig::default(),
+        }
+    }
+
+    /// Create with custom retry configuration.
+    pub fn with_retry_config(
+        rpc_url: impl Into<String>,
+        task_market_address: Address,
+        retry_config: RetryConfig,
+    ) -> Self {
+        Self {
+            rpc_url: rpc_url.into(),
+            task_market_address,
+            client: reqwest::blocking::Client::new(),
+            retry_config,
         }
     }
 
@@ -650,18 +718,20 @@ impl TaskRewardSignalRpcLogProvider {
     }
 
     pub fn latest_block_number(&self) -> Result<SeqNum, TaskRewardSignalRpcLogProviderError> {
-        let response = self
-            .client
-            .post(&self.rpc_url)
-            .json(&build_eth_block_number_request())
-            .send()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
-            .error_for_status()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
-            .json::<serde_json::Value>()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
+        retry_with_backoff(&self.retry_config, || {
+            let response = self
+                .client
+                .post(&self.rpc_url)
+                .json(&build_eth_block_number_request())
+                .send()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+                .error_for_status()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+                .json::<serde_json::Value>()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
 
-        decode_eth_block_number_response(&response)
+            decode_eth_block_number_response(&response)
+        })
     }
 }
 
@@ -689,20 +759,22 @@ impl TaskRewardSignalLogProvider for TaskRewardSignalRpcLogProvider {
         &self,
         source_block: SeqNum,
     ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
-        let request =
-            build_task_reward_signal_get_logs_request(self.task_market_address, source_block);
-        let response = self
-            .client
-            .post(&self.rpc_url)
-            .json(&request)
-            .send()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
-            .error_for_status()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
-            .json::<serde_json::Value>()
-            .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
+        retry_with_backoff(&self.retry_config, || {
+            let request =
+                build_task_reward_signal_get_logs_request(self.task_market_address, source_block);
+            let response = self
+                .client
+                .post(&self.rpc_url)
+                .json(&request)
+                .send()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+                .error_for_status()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?
+                .json::<serde_json::Value>()
+                .map_err(|err| TaskRewardSignalRpcLogProviderError::Http(err.to_string()))?;
 
-        decode_task_reward_signal_get_logs_response(&response)
+            decode_task_reward_signal_get_logs_response(&response)
+        })
     }
 }
 
@@ -1061,6 +1133,136 @@ impl TaskRewardSignalIndexMetrics {
             Ok(reports) => self.observe_reports(reports),
             Err(err) => self.observe_error(err),
         }
+    }
+
+    /// Serialize metrics in Prometheus text exposition format (P0-08).
+    ///
+    /// Suitable for direct scraping or OTLP collector `prometheus` receiver.
+    pub fn to_prometheus(&self) -> String {
+        let mut out = String::with_capacity(1024);
+        out.push_str("# HELP meritium_indexer_blocks_indexed Total source blocks indexed.\n");
+        out.push_str("# TYPE meritium_indexer_blocks_indexed counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_blocks_indexed {}\n",
+            self.blocks_indexed
+        ));
+        out.push_str("# HELP meritium_indexer_logs_seen Raw log entries fetched from provider.\n");
+        out.push_str("# TYPE meritium_indexer_logs_seen counter\n");
+        out.push_str(&format!("meritium_indexer_logs_seen {}\n", self.logs_seen));
+        out.push_str("# HELP meritium_indexer_logs_deduped Duplicate log entries suppressed.\n");
+        out.push_str("# TYPE meritium_indexer_logs_deduped counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_logs_deduped {}\n",
+            self.logs_deduped
+        ));
+        out.push_str("# HELP meritium_indexer_entries_pending Reward entries pending batch.\n");
+        out.push_str("# TYPE meritium_indexer_entries_pending gauge\n");
+        out.push_str(&format!(
+            "meritium_indexer_entries_pending {}\n",
+            self.entries_pending
+        ));
+        out.push_str("# HELP meritium_indexer_continuity_errors Continuity/reorg errors.\n");
+        out.push_str("# TYPE meritium_indexer_continuity_errors counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_continuity_errors {}\n",
+            self.continuity_errors
+        ));
+        out.push_str("# HELP meritium_indexer_provider_errors Provider/RPC errors.\n");
+        out.push_str("# TYPE meritium_indexer_provider_errors counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_provider_errors {}\n",
+            self.provider_errors
+        ));
+        out.push_str("# HELP meritium_indexer_ingest_errors Log ingest/decode errors.\n");
+        out.push_str("# TYPE meritium_indexer_ingest_errors counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_ingest_errors {}\n",
+            self.ingest_errors
+        ));
+        out.push_str("# HELP meritium_indexer_policy_errors Policy/validation errors.\n");
+        out.push_str("# TYPE meritium_indexer_policy_errors counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_policy_errors {}\n",
+            self.policy_errors
+        ));
+        if let Some(block) = self.last_source_block {
+            out.push_str("# HELP meritium_indexer_last_source_block Last indexed source block.\n");
+            out.push_str("# TYPE meritium_indexer_last_source_block gauge\n");
+            out.push_str(&format!(
+                "meritium_indexer_last_source_block {}\n",
+                block
+            ));
+        }
+        if let Some(block) = self.last_reward_block {
+            out.push_str("# HELP meritium_indexer_last_reward_block Last reward block produced.\n");
+            out.push_str("# TYPE meritium_indexer_last_reward_block gauge\n");
+            out.push_str(&format!(
+                "meritium_indexer_last_reward_block {}\n",
+                block
+            ));
+        }
+        out
+    }
+
+    /// Serialize metrics as OTLP JSON gauge/counter data points (P0-08).
+    ///
+    /// Returns a minimal OTLP/JSON `resourceMetrics` payload compatible with
+    /// the OTLP HTTP protobuf/JSON endpoint.
+    pub fn to_otlp_json(&self) -> serde_json::Value {
+        let gauges = [
+            ("meritium_indexer_blocks_indexed", self.blocks_indexed as i64),
+            ("meritium_indexer_logs_seen", self.logs_seen as i64),
+            ("meritium_indexer_logs_deduped", self.logs_deduped as i64),
+            ("meritium_indexer_entries_pending", self.entries_pending as i64),
+            ("meritium_indexer_continuity_errors", self.continuity_errors as i64),
+            ("meritium_indexer_provider_errors", self.provider_errors as i64),
+            ("meritium_indexer_ingest_errors", self.ingest_errors as i64),
+            ("meritium_indexer_policy_errors", self.policy_errors as i64),
+        ];
+
+        let mut data_points = Vec::with_capacity(gauges.len() + 2);
+        for (name, value) in &gauges {
+            data_points.push(serde_json::json!({
+                "name": name,
+                "gauge": {
+                    "dataPoints": [{
+                        "asInt": value.to_string(),
+                        "timeUnixNano": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos().to_string())
+                            .unwrap_or_else(|_| "0".to_string()),
+                    }]
+                }
+            }));
+        }
+        if let Some(block) = self.last_source_block {
+            data_points.push(serde_json::json!({
+                "name": "meritium_indexer_last_source_block",
+                "gauge": {
+                    "dataPoints": [{
+                        "asInt": block.to_string(),
+                        "timeUnixNano": std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos().to_string())
+                            .unwrap_or_else(|_| "0".to_string()),
+                    }]
+                }
+            }));
+        }
+
+        serde_json::json!({
+            "resourceMetrics": [{
+                "resource": {
+                    "attributes": [
+                        { "key": "service.name", "value": { "stringValue": "meritium-indexer" } }
+                    ]
+                },
+                "scopeMetrics": [{
+                    "scope": { "name": "meritium.task_reward_signal.indexer" },
+                    "metrics": data_points,
+                }]
+            }]
+        })
     }
 }
 
@@ -4096,6 +4298,97 @@ mod tests {
         assert!(parsed.get("entries").is_some());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+
+    #[test]
+    fn retry_with_backoff_succeeds_on_first_try() {
+        let config = RetryConfig::default();
+        let result = retry_with_backoff(&config, || Ok::<_, String>(42));
+        assert_eq!(result, Ok(42));
+    }
+
+    #[test]
+    fn retry_with_backoff_retries_then_succeeds() {
+        let config = RetryConfig {
+            max_retries: 3,
+            initial_backoff_ms: 1,
+            max_backoff_ms: 10,
+            backoff_multiplier: 2.0,
+        };
+        let attempts = std::cell::Cell::new(0);
+        let result = retry_with_backoff(&config, || {
+            let n = attempts.get();
+            attempts.set(n + 1);
+            if n < 2 {
+                Err("transient")
+            } else {
+                Ok(42)
+            }
+        });
+        assert_eq!(result, Ok(42));
+        assert_eq!(attempts.get(), 3);
+    }
+
+    #[test]
+    fn retry_with_backoff_exhausts_retries() {
+        let config = RetryConfig {
+            max_retries: 2,
+            initial_backoff_ms: 1,
+            max_backoff_ms: 10,
+            backoff_multiplier: 2.0,
+        };
+        let attempts = std::cell::Cell::new(0);
+        let result: Result<i32, &str> = retry_with_backoff(&config, || {
+            attempts.set(attempts.get() + 1);
+            Err("permanent")
+        });
+        assert_eq!(result, Err("permanent"));
+        assert_eq!(attempts.get(), 3); // 1 initial + 2 retries
+    }
+
+    #[test]
+    fn metrics_to_prometheus_contains_all_series() {
+        let mut m = TaskRewardSignalIndexMetrics::default();
+        m.blocks_indexed = 10;
+        m.logs_seen = 50;
+        m.logs_deduped = 5;
+        m.entries_pending = 100;
+        m.continuity_errors = 1;
+        m.provider_errors = 2;
+        m.ingest_errors = 3;
+        m.policy_errors = 4;
+        m.last_source_block = Some(42);
+
+        let prom = m.to_prometheus();
+        assert!(prom.contains("meritium_indexer_blocks_indexed 10"));
+        assert!(prom.contains("meritium_indexer_logs_seen 50"));
+        assert!(prom.contains("meritium_indexer_logs_deduped 5"));
+        assert!(prom.contains("meritium_indexer_entries_pending 100"));
+        assert!(prom.contains("meritium_indexer_continuity_errors 1"));
+        assert!(prom.contains("meritium_indexer_provider_errors 2"));
+        assert!(prom.contains("meritium_indexer_ingest_errors 3"));
+        assert!(prom.contains("meritium_indexer_policy_errors 4"));
+        assert!(prom.contains("meritium_indexer_last_source_block 42"));
+        assert!(prom.contains("# TYPE meritium_indexer_blocks_indexed counter"));
+        assert!(prom.contains("# TYPE meritium_indexer_entries_pending gauge"));
+    }
+
+    #[test]
+    fn metrics_to_otlp_json_valid_structure() {
+        let mut m = TaskRewardSignalIndexMetrics::default();
+        m.blocks_indexed = 10;
+        m.last_source_block = Some(42);
+
+        let json = m.to_otlp_json();
+        assert!(json.get("resourceMetrics").is_some());
+        let metrics = &json["resourceMetrics"][0]["scopeMetrics"][0]["metrics"];
+        assert!(metrics.as_array().unwrap().len() >= 8); // 8 gauges + optional last_source_block
+
+        // Check service.name attribute
+        let attrs = &json["resourceMetrics"][0]["resource"]["attributes"];
+        assert_eq!(attrs[0]["key"], "service.name");
+        assert_eq!(attrs[0]["value"]["stringValue"], "meritium-indexer");
     }
 
     #[test]

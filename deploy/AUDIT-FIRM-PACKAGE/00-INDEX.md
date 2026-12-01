@@ -15,6 +15,7 @@
 | 02 | `02-RFP-TEMPLATE-CN.md` | 询价书模板(中) | 招标用 — 创始人填写发送 |
 | 02 | `02-RFP-TEMPLATE-EN.md` | RFP template (EN) | International firms |
 | 03 | `03-STATIC-ANALYSIS-COVERAGE.md` | 静态分析 + 覆盖率证据(2026-09-15) | Lead auditor |
+| 04 | `P1-08-audit-prep-checklist.md` | 审计准备清单:scope 冻结 + 威胁模型 + 已知风险 + 证据矩阵 | Lead auditor + security team |
 
 > 配套: `contracts/SLITHER-TRIAGE-2026-09-15.md` — Slither 全量分诊（High 逐条核实记录）。
 

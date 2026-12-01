@@ -8,7 +8,9 @@
       "address": "0x0000000000000000000000000000000000000000",
       "expect": {
         "owner": "0x0000000000000000000000000000000000000000",
-        "paused": false
+        "paused": false,
+        "slasher": "0x0000000000000000000000000000000000000000",
+        "totalAgents": 0
       }
     },
     "TaskMarket": {
@@ -24,7 +26,9 @@
       "expect": {
         "owner": "0x0000000000000000000000000000000000000000",
         "paused": false,
-        "authorizedCallers": ["0x0000000000000000000000000000000000000000"]
+        "authorizedCallers": [
+          "0x0000000000000000000000000000000000000000"
+        ]
       }
     },
     "SlashManager": {
@@ -32,7 +36,9 @@
       "expect": {
         "owner": "0x0000000000000000000000000000000000000000",
         "paused": false,
-        "slashers": ["0x0000000000000000000000000000000000000000"]
+        "slashers": [
+          "0x0000000000000000000000000000000000000000"
+        ]
       }
     },
     "AgentDAO": {
@@ -46,24 +52,49 @@
       "address": "0x0000000000000000000000000000000000000000",
       "expect": {
         "owner": "0x0000000000000000000000000000000000000000",
-        "paused": false,
-        "minters": ["0x0000000000000000000000000000000000000000"]
+        "minters": [
+          "0x0000000000000000000000000000000000000000",
+          "0x0000000000000000000000000000000000000000"
+        ],
+        "totalSupplyCap": "1000000000000000000000000000000"
       }
     },
     "ProtocolFund": {
-      "address": "0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC",
+      "address": "0x0000000000000000000000000000000000000000",
       "expect": {
-        "multisig_threshold": 2,
-        "members": [
-          "0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA",
-          "0x22030462F67e318E812358C1B7EE1a46f737B856",
-          "0xEA752cC8D3680604B0e43D394c855b758A6CdEc7"
-        ]
+        "member1": "0x0000000000000000000000000000000000000000",
+        "member2": "0x0000000000000000000000000000000000000000",
+        "member3": "0x0000000000000000000000000000000000000000",
+        "threshold": 2
+      }
+    },
+    "FounderVesting": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "beneficiary": "0x0000000000000000000000000000000000000000",
+        "owner": "0x0000000000000000000000000000000000000000"
+      }
+    },
+    "ValidatorRegistry": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "expect": {
+        "slashManager": "0x0000000000000000000000000000000000000000",
+        "epochLength": 50000
       }
     }
   },
   "notes": [
     "Use only with verified deployment evidence and correct RPC.",
     "Extend check-permissions-config.sh or dedicated verifier to assert each field via ABI calls."
+  ],
+  "global_assertions": [
+    "All contract owners must equal the Timelock address after TransferOwnershipToTimelock",
+    "ProtocolFund threshold must be 2 (2-of-3 multisig)",
+    "MTCToken minters must include TaskMarket and ReputationOracle",
+    "SlashManager slashers must include AgentRegistry",
+    "ReputationOracle authorizedCallers must include TaskMarket and SlashManager",
+    "TaskMarket verifier must be set (non-zero)",
+    "ValidatorRegistry slashManager must equal SlashManager contract address",
+    "All contracts must not be paused at launch"
   ]
 }

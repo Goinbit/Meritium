@@ -272,3 +272,22 @@ jobs:
 
       - name: Lint
         run: npm run lint --workspaces --if-present
+
+  anvil-deploy-smoke:
+    name: Anvil Deploy Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Init forge submodules (contracts/lib only)
+        run: |
+          git submodule update --init --depth 1 \
+            contracts/lib/forge-std contracts/lib/openzeppelin-contracts
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+
+      - name: Run anvil deploy smoke
+        run: bash deploy/scripts/anvil-deploy-smoke.sh

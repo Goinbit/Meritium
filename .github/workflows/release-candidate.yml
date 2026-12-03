@@ -49,6 +49,9 @@ jobs:
             exit 1
           fi
 
+      - name: System sender consistency (M-01)
+        run: ./deploy/scripts/check-system-sender-consistency.sh
+
       - name: Protocol release check
         env:
           STRICT_ARTIFACTS: ${{ (inputs.strict_artifacts == false) && '0' || '1' }}

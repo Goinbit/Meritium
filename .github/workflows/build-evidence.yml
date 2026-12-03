@@ -235,3 +235,120 @@ jobs:
         working-directory: chain/precompile
         run: |
           cargo test --all-features
+
+  # The only place that produces a shippable `monad` binary, and the only place
+  # that can prove M-09 is fixed in the *artifact*. Source-level tests cannot:
+  # the v1.1 binary passed every self-referential test while shipping six
+  # fabricated selectors, so every real call to 0x0101 reverted.
+  release-artifact-gate:
+    name: monad release artifact + M-09 selector gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      BUILD_TYPE: RelWithDebInfo
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Init only the C++ fork and its submodules
+        run: |
+          git submodule update --init --recursive --depth 1 monad-fork/monad
+
+      - name: Verify checked-out fork carries the M-09 and M-01 fixes
+        working-directory: monad-fork/monad
+        run: |
+          set -euo pipefail
+          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' category/execution/ethereum/precompiles_agent.hpp
+          if grep -q '0x6f49a8F621353f12378d0046E7d7e4b9B249DC9e' category/execution/monad/system_sender.hpp; then
+            echo "ERROR: C++ fork still carries the revoked M-01 system sender address" >&2
+            exit 1
+          fi
+          echo 'M-09 selectors and rotated system sender present in checked-out fork'
+
+      - name: Show CPU capabilities
+        run: |
+          lscpu | grep -E 'Model name' | head -1
+          grep -c avx2 /proc/cpuinfo || echo "NO AVX2 — -march=haswell build will be invalid here"
+
+      - name: Install toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config git software-properties-common \
+            libboost-all-dev libcap-dev liburing-dev libarchive-dev \
+            libzstd-dev libgmp-dev libbrotli-dev libcrypto++-dev libtbb-dev \
+            libssl-dev zlib1g-dev libgtest-dev libgmock-dev \
+            libcli11-dev libhugetlbfs-dev
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
+          sudo apt-get update
+          sudo apt-get install -y -f gcc-15 g++-15
+          gcc-15 --version | head -1
+
+      - name: Install Foundry (for `cast sig` in the selector gate)
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+
+      - name: Configure (AVX2 toolchain)
+        working-directory: monad-fork/monad
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+            -DCMAKE_C_COMPILER=gcc-15 \
+            -DCMAKE_CXX_COMPILER=g++-15 \
+            -DCMAKE_BUILD_TYPE="$BUILD_TYPE"
+
+      - name: Build monad + monad-mpt
+        working-directory: monad-fork/monad
+        run: |
+          cmake --build build --parallel 3 -- monad monad-mpt
+
+      - name: Locate built binaries
+        working-directory: monad-fork/monad
+        run: |
+          set -euo pipefail
+          mkdir -p release-artifacts
+          for name in monad monad-mpt; do
+            bin="$(find "$PWD/build" -type f -executable -name "$name" -print -quit)"
+            if [[ -z "$bin" ]]; then echo "ERROR: $name not built" >&2; exit 1; fi
+            echo "found $name -> $bin"
+            cp "$bin" "release-artifacts/$name"
+          done
+
+      - name: M-09 selector gate (fails on fabricated selectors)
+        run: |
+          set -euo pipefail
+          ./deploy/scripts/verify-release-artifact.sh \
+            monad-fork/monad/release-artifacts/monad
+
+      - name: Write manifest (sha256 only, never a self-hash)
+        run: |
+          set -euo pipefail
+          cd monad-fork/monad/release-artifacts
+          sha256sum monad monad-mpt > SHA256SUMS.txt
+          cat > MANIFEST.json <<JSON
+          {
+            "artifact": "meritium-monad",
+            "commit": "$GITHUB_SHA",
+            "ref": "$GITHUB_REF",
+            "built_at_utc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "build_type": "$BUILD_TYPE",
+            "toolchain": "gcc-15 / -march=haswell",
+            "target": "linux/amd64 (x86-64-v3, AVX2 required)",
+            "source": "monad-fork/monad (Goinbit/monad)",
+            "gates": ["M-09 selectors verified in binary", "M-01 system sender rotated"],
+            "notes": "No self-hash: SHA256SUMS.txt covers the binaries only. Ship SHA256SUMS.txt + MANIFEST.json unmodified."
+          }
+          JSON
+          cat SHA256SUMS.txt MANIFEST.json
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meritium-monad-release
+          path: monad-fork/monad/release-artifacts/
+          if-no-files-found: error

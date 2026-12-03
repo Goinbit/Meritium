@@ -35,6 +35,7 @@
 > - **M-01 只修了一半**:代码路径已 fail-closed,但测试私钥值仍在**公开**仓库
 >   `Goinbit/monad-bft` 分支 `meritium/chain-id-888-rust` 的 `lib.rs:57` 明文可读
 >   (对应地址 `0x6f49a8F6…DC9e`)。历史清除属 owner 决策,未擅动。
+>   → **2026-12-04 更新:密钥/地址已轮换,旧密钥变为启动即拒绝的绊线;仅剩 git 历史清除与重新出包,见下方 M-01。**
 > - **仓库可见性与对外口径相反**:`Goinbit/Meritium` = **PRIVATE**,而两个 fork
 >   `Goinbit/monad` / `Goinbit/monad-bft` = **PUBLIC** ⇒ 融资材料"代码 100% 开源"
 >   不成立(证据见 `reports/audit/2026-11-25/evidence-baseline.md` §2.6)。
@@ -46,18 +47,40 @@
 
 ## 🔴 CRITICAL — 主网启动前必须全部解决
 
-### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE FIXED / CREDENTIAL EXPOSURE OPEN (2026-11-25 复核)
+### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE ROTATED / HISTORY PURGE + REBUILD PENDING (2026-12-04)
 - **修复位置**:
-  - `monad-fork/monad-bft/monad-system-calls/src/lib.rs:51-95`
-  - `monad-fork/monad-bft/monad-system-calls/src/validator.rs:288,334` (测试引用同步)
-- **现状**:
-  - 生产路径不再使用仓库内硬编码系统私钥。
-  - system sender 私钥改为运行时读取 `MERITIUM_SYSTEM_SENDER_PRIV_KEY`（支持 `0x` 前缀或纯 64 hex）。
-  - 非测试构建缺失 env 会直接 panic fast-fail：`MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds`。
-  - 固定私钥仅保留在 `#[cfg(test)]` 常量 `TEST_SYSTEM_SENDER_PRIV_KEY`，用于单测可重复性。
-- **验证**:
-  - `cargo check -p monad-system-calls` 通过。
-  - `cargo test -p monad-system-calls --lib` 通过（10/10）。
+  - `monad-fork/monad-bft/monad-system-calls/src/lib.rs`（密钥校验 + 吊销名单 + 地址轮换）
+  - `monad-fork/monad/category/execution/monad/system_sender.hpp`（C++ 权威常量）
+  - `monad-fork/monad/category/execution/monad/execute_system_transaction_test.cpp`（夹具）
+  - `deploy/mainnet/system-sender-history.txt`（地址历史，唯一事实源）
+  - `deploy/scripts/rotate-system-sender.sh`（生成/应用/校验）
+  - `deploy/scripts/check-system-sender-consistency.sh`（CI 门禁）
+- **2026-12-04 已完成（本地可复现）**:
+  - **地址已轮换**：旧 `0x6f49a8F6…DC9e` → 新 `0xc2D01287263cCC540858DbFc5B517fd35833D915`。
+    新私钥只存在于操作者环境文件（`~/.meritium/system-sender.env`，mode 600，已在 `.gitignore`），
+    从未打印、从未入库。
+  - **旧密钥变成绊线**：`REVOKED_SYSTEM_SENDER_PRIV_KEY` 在签名系统交易前被显式拒绝（`validate_system_sender_key`，
+    fail-closed），报错写明「已吊销，请轮换」而不是含混的签名不匹配。
+  - **修掉一个真实共识地雷**：此前 `Recovered::new_unchecked(..., SYSTEM_SENDER_ETH_ADDRESS)` 直接把常量当签名者
+    盖章，**从不校验私钥派生地址是否等于该常量**。若操作者换了 env 密钥但忘改常量，本地生成的系统交易会带着
+    「别人的地址」通过本地校验，只在跨节点恢复签名时才炸。现在启动即 fail-closed，且盖章地址取自 signer 派生值。
+  - **测试与生产地址分离**：`cfg(test)` / `test-system-sender-key` 下 `SYSTEM_SENDER_ETH_ADDRESS` 指向公开测试对，
+    release 构建指向轮换后的网络地址；两者被门禁强制不相等（`check-system-sender-consistency.sh`）。
+  - **门禁**：CI `ci.yml` 新增 `system-sender-consistency` job，`release-candidate.yml` release 门同步接入。
+    检查 C++↔Rust 一致、nested `monad-execution` 一致、吊销密钥/地址不得回流、tracked 文件不得出现明文私钥。
+  - **失效镜像清理**：`deploy/B1-monad-bft-patches/monad-system-calls/src/lib.rs` 是 B1 时期旧副本，仍含旧私钥，
+    已替换为 SUPERSEDED 说明，避免 rsync 回主机时把泄漏密钥带回去。
+- **验证（2026-12-04 本地）**:
+  - `cargo test -p monad-system-calls --lib` → **16 passed / 0 failed**（含新增 3 个密钥校验测试）。
+  - `cargo test -p monad-eth-txpool --tests` → **44 passed**；`monad-eth-block-validator --lib` → **15 passed**。
+  - `chain/meritium-node`：**113 passed / 0 failed**（86 lib + 4 + 7 + 8 + 4 + 4 integration）。
+  - `./deploy/scripts/check-system-sender-consistency.sh` → **PASS=7 FAIL=0**。
+- **仍未关闭（阻塞主网，不阻塞测试网）**:
+  1. **git 历史清除**：旧私钥仍在 `Goinbit/monad-bft` 公开分支历史里。轮换后它已无任何协议价值，
+     但历史重写属 owner 决策（`git filter-repo` + force-push），未擅动。
+  2. **重新出 release**：v1.1 二进制同时带旧地址与假选择器，必须重建。
+     入口：`.github/workflows/build-evidence.yml` → job `release-artifact-gate`（build `monad` + M-09 选择器门禁 + sha256 manifest）。
+  3. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，见 `deploy/mainnet/H02-key-isolation-runbook.md`。
 
 ### M-02. VRF 是 placeholder,非真正可验证随机函数 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

@@ -291,3 +291,21 @@ jobs:
 
       - name: Run anvil deploy smoke
         run: bash deploy/scripts/anvil-deploy-smoke.sh
+
+  # M-01 gate. Cheap and pure-static: it parses the C++ and Rust system-sender
+  # constants and fails on drift, on the revoked key/address reappearing, or on
+  # a plaintext key literal in tracked config. Runs on every push/PR because a
+  # split pair silently breaks consensus rather than failing loudly.
+  system-sender-consistency:
+    name: System Sender Consistency (M-01)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The gate reads the C++ fork and the Rust consensus fork, so both
+          # submodules must be present. Nested submodules are optional: the gate
+          # downgrades a missing monad-execution copy to a warning.
+          submodules: true
+
+      - name: Check C++/Rust system sender agreement and revoked-key absence
+        run: ./deploy/scripts/check-system-sender-consistency.sh

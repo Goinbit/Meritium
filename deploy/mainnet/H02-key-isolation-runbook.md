@@ -16,6 +16,45 @@ Goal: one host compromise must not grant full protocol control.
 
 ## Execution Plan
 
+### Step 0: Rotate the system sender pair (M-01 close-out)
+
+The address is a public network parameter compiled into both layers; the private
+key must exist only on the operator side. The pre-2026-12-04 pair was committed
+to this repository and is revoked, so **every** deployment must rotate.
+
+```bash
+# 1. Generate a fresh pair. The key is written to a 0600 file outside the repo
+#    and is never printed.
+./deploy/scripts/rotate-system-sender.sh generate
+
+# 2. Apply the printed address to Rust + C++ + fixtures in one atomic rewrite.
+./deploy/scripts/rotate-system-sender.sh apply 0x<printed_address>
+
+# 3. Prove C++ and Rust agree and that the revoked pair cannot come back.
+./deploy/scripts/rotate-system-sender.sh verify
+```
+
+Record the new address in `deploy/mainnet/system-sender-history.txt` (append a
+`live` line, keep the old one as `revoked`).
+
+Then **rebuild both layers**. A Rust node built with the new address talking to
+a C++ engine built with the old one is a consensus split, not a recoverable
+config error.
+
+The first system-transaction signing fails closed on a bad key, with one of
+(block-producing nodes hit this in their first block; a plain validator, which
+never signs system transactions, can run without the key at all):
+
+| Message | Meaning |
+|---|---|
+| `... is the revoked test key published in this repository's git history (M-01)` | You are running with the leaked pair. Generate a new one. |
+| `... derives 0x…, but this build's system sender address is 0x…` | Key and compiled address disagree. Rebuild after rotating, or fix the env file. |
+| `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds` | Release build with no key. Expected for validators that only validate (they still need the *address*, which is compiled in). |
+
+> Validators that never propose blocks still accept blocks signed by this
+> address, so they only need the compiled address — not the key. Only the
+> block-producing operator needs `/etc/meritium/system-sender.env`.
+
 ### Step 1: Host-local system sender env files
 On each validator host:
 

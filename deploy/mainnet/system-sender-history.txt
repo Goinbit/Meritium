@@ -1,0 +1,11 @@
+# System-sender address history
+#
+# One entry per address, oldest first. The last line is the live network
+# parameter; earlier lines are revoked and must never reappear in code, configs
+# or fixtures. `deploy/scripts/check-system-sender-consistency.sh` parses this
+# file; `deploy/scripts/rotate-system-sender.sh` uses it to migrate fixtures.
+#
+# Format: <status> <0x address> <iso date> <reason>
+#
+# revoked 0x6f49a8f621353f12378d0046e7d7e4b9b249dc9e 2026-12-04 M-01: private key was committed to this repository and published in git history
+live    0xc2d01287263ccc540858dbfc5b517fd35833d915 2026-12-04 rotated after M-01; key exists only in /etc/meritium/system-sender.env

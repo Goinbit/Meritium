@@ -51,6 +51,17 @@ inventory with commit hashes and file lists.
 | monad | `613bc91` | `meritium/main` | M-03/04/05, Phase A, compat fixes |
 | monad-bft | `70d9d82` | `meritium/chain-id-888-rust` | M-01, M7, B1, B5, C4, test-key feature |
 
+### 2026-12-04 — M-01 system sender rotation
+
+| Submodule | Commit | Branch | Key Changes |
+|-----------|--------|--------|-------------|
+| monad | `d82ac11` | `meritium/main` | Rotated `SYSTEM_SENDER` + execution fixtures |
+| monad-bft | `706879c` | `meritium/chain-id-888-rust` | Key↔address fail-closed validation, revoked-key denylist, test/release address split |
+
+Address history: `deploy/mainnet/system-sender-history.txt`.
+Cross-layer gate: `deploy/scripts/check-system-sender-consistency.sh` (CI job
+`system-sender-consistency`). Rotation tool: `deploy/scripts/rotate-system-sender.sh`.
+
 ### How to verify
 
 ```bash

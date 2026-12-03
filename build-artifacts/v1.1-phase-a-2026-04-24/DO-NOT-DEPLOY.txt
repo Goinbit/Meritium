@@ -1,0 +1,15 @@
+DO NOT DEPLOY THIS ARTIFACT
+===========================
+
+Built 2026-04-24, before two blocking fixes. Both are confirmed in ./monad:
+
+1. M-09 — the six Agent precompile ABI selectors are fabricated values, not
+   keccak256 of any signature. Every real call to 0x0101 reverts.
+   Reproduce: ./deploy/scripts/verify-release-artifact.sh ./monad   (exits 1)
+
+2. M-01 — the binary hardcodes the system-sender address
+   0x6f49a8F621353f12378d0046E7d7e4b9B249DC9e, whose private key was published
+   in this repository's git history. Rotated on 2026-12-04.
+
+Kept only as audit evidence that the release gate catches a real regression.
+Produce a replacement with deploy/RELEASE.md.

@@ -219,7 +219,8 @@
   - `main.rs` 补 `confirmation_depth_blocks: 0`，并在注释里写明"没有 `[meritium]` 配置项，改成别的值会静默改变奖励索引延迟"。
   - 镜像与已应用文件保持字节一致（`cp` 回去）。
 - **验证**: submodule commit `2a4cefd`；以 `Build Evidence` 的 rust job 变绿为准（`cargo check` 在 macOS arm64 上无法跑这几个 crate）。
-- **遗留（不阻塞编译）**: `main.rs` 无条件把 `validators.toml` 作为兜底传给 `try_new_with_fallback`，而补丁注释写明"主网应使用 `try_new`、完全依赖链上 ValidatorRegistry"。主网切换前需要按网络类型决定是否传兜底，否则链上验证者集为空时会被本地文件静默顶替。
+- **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网走 `TriedbReader::try_new`，链上验证者集为空就是空（启动日志打印 `mainnet: no triedb validator-set fallback; relying on on-chain ValidatorRegistry only`）。这样本地文件不可能在主网静默顶替链上验证者集。
+- **仍未完成（C4）**: `try_new_with_meritium` + ValidatorRegistry 存储读取的 valset_fn 仍未接线（补丁里已有函数、从未被调用）。主网目前是"严格但无链上数据源"——C4 落地前主网无法从链上得到验证者集，因此该项仍是主网阻塞。
 
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 

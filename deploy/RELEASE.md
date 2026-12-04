@@ -61,3 +61,37 @@ The v1.1 `MANIFEST.txt` listed its own md5, which cannot be correct
 `SHA256SUMS.txt` covering **binaries only** plus a separate `MANIFEST.json`
 holding commit/ref/timestamp. Never re-edit a manifest after hashing; regenerate
 it instead.
+
+## Verified artifacts
+
+Record every artifact that passed the gates, with the evidence needed to
+re-check it independently. Never list an artifact that was only built.
+
+### 2026-12-04 — `meritium-monad-release`, run 47239569690
+
+| Field | Value |
+|---|---|
+| Workflow run | [47239569690](https://github.com/Goinbit/Meritium/actions/runs/47239569690) (`a7d9bd0`, `monad` submodule `d82ac11`) |
+| `monad` sha256 | `84e1542bee16983a761da002a521e95fdf6f2da200a401a66c0be90b7de5430a` |
+| `monad` size | 207,610,936 bytes, ELF x86-64, `RelWithDebInfo`, gcc-15 `-march=haswell` |
+| `monad-mpt` sha256 | `1f435eaefaf4bef2abb78c0ab2851d94687ad31bd1919916205b7aec25828c92` |
+| M-09 selector gate | six real selectors present, six fabricated absent — `all artifacts passed` |
+| M-01 address check | revoked `0x6f49…DC9e` raw-byte hits = **0**, rotated `0xc2D0…D915` hits = 6 |
+| Consistency gate | `PASS=7 FAIL=0` |
+| `sha256sum -c SHA256SUMS.txt` | both files `OK` |
+
+Reproduce:
+
+```bash
+gh run download 47239569690 -n meritium-monad-release -D /tmp/meritium-monad
+cd /tmp/meritium-monad && sha256sum -c SHA256SUMS.txt
+./deploy/scripts/verify-release-artifact.sh /tmp/meritium-monad/monad
+python3 -c "import sys;b=open('/tmp/meritium-monad/monad','rb').read();print(b.count(bytes.fromhex('6f49a8F621353f12378d0046E7d7e4b9B249DC9e')))"   # must print 0
+```
+
+Caveats that still apply to this artifact: it was built before the
+`cpp-execution-tests` and `rust-consensus-check` jobs went green (both failed on
+runner environment, not code — see the run log), and it carries the placeholder
+VRF (M-02) and the `epoch_length=1_000_000` workaround (M-06). It is suitable
+for a devnet/seed-validator trial, **not** for mainnet value.
+

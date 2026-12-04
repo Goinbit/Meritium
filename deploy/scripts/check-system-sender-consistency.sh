@@ -17,7 +17,6 @@ CPP_HPP="monad-fork/monad/category/execution/monad/system_sender.hpp"
 CPP_HPP_NESTED="monad-fork/monad-bft/monad-execution/category/execution/monad/system_sender.hpp"
 CPP_TEST="monad-fork/monad/category/execution/monad/execute_system_transaction_test.cpp"
 
-REVOKED_KEY="0000000000000000000000000000000000000000000000000000000000000000"
 REVOKED_ADDR="6f49a8f621353f12378d0046e7d7e4b9b249dc9e"
 
 pass_count=0
@@ -113,11 +112,14 @@ if [[ "$rust_prod" != "MISSING" && "$rust_test" != "MISSING" ]]; then
   fi
 fi
 
-# --- 6. The revoked address/key must not come back --------------------------
-# Allowed locations: the Rust denylist constant and audit/history documentation.
+# --- 6. The revoked address must not come back ------------------------------
+# The revoked pair's private key is deliberately not stored anywhere in this
+# repository (it was published in git history and purged on 2026-12-04), so the
+# gate can only look for the public address. Allowed locations: the Rust
+# denylist constant and audit/history documentation.
 revoked_hits="$(
   grep -rIn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target \
-    -e "$REVOKED_KEY" -e "$REVOKED_ADDR" . 2>/dev/null \
+    -e "$REVOKED_ADDR" . 2>/dev/null \
     | grep -v "^./$RUST_LIB:" \
     | grep -v "^./deploy/MAINNET_BLOCKERS.md:" \
     | grep -v "^./deploy/scripts/check-system-sender-consistency.sh:" \
@@ -126,10 +128,46 @@ revoked_hits="$(
     | grep -v "^./build-artifacts/" || true
 )"
 if [[ -z "$revoked_hits" ]]; then
-  pass "revoked M-01 key/address only appears in the denylist and audit records"
+  pass "revoked M-01 address only appears in the denylist and audit records"
 else
-  fail "revoked M-01 key/address reappeared outside the denylist:"
+  fail "revoked M-01 address reappeared outside the denylist:"
   printf '%s\n' "$revoked_hits" | sed -n '1,20p'
+fi
+
+# --- 6b. Denylist must be address-based, and match the history file ---------
+# A `REVOKED_*_PRIV_KEY` constant would mean the secret is stored in the tree
+# again; after the 2026-12-04 purge the denylist compares derived addresses.
+if grep -rIn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target \
+     -E "const[[:space:]]+REVOKED_SYSTEM_SENDER_PRIV_KEY" . >/dev/null 2>&1; then
+  fail "a REVOKED_SYSTEM_SENDER_PRIV_KEY constant exists again: the revoked key must never be stored in this tree"
+else
+  pass "system-sender denylist stores no private key (address-based only)"
+fi
+
+rust_revoked="$(
+  python3 - "$RUST_LIB" <<'PY'
+import re, sys
+src = open(sys.argv[1]).read()
+m = re.search(
+    r'pub const REVOKED_SYSTEM_SENDER_ADDRESS: Address =\s*'
+    r'Address::new\(hex!\("0x([0-9a-fA-F]{40})"\)\);', src)
+print(m.group(1).lower() if m else "")
+PY
+)"
+if [[ "$rust_revoked" == "$REVOKED_ADDR" ]]; then
+  pass "Rust revoked-address denylist matches the recorded M-01 address"
+else
+  fail "Rust revoked-address denylist is 0x${rust_revoked:-MISSING}, expected 0x$REVOKED_ADDR"
+fi
+
+history_revoked="$(
+  awk '$1 == "revoked" { print tolower(substr($2, 3)); exit }' \
+    deploy/mainnet/system-sender-history.txt 2>/dev/null || true
+)"
+if [[ "$history_revoked" == "$REVOKED_ADDR" ]]; then
+  pass "address history records the same revoked M-01 address"
+else
+  fail "address history records 0x${history_revoked:-MISSING}, gate expects 0x$REVOKED_ADDR"
 fi
 
 # --- 7. No plaintext system sender key in tracked config --------------------

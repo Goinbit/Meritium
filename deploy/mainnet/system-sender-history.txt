@@ -7,5 +7,5 @@
 #
 # Format: <status> <0x address> <iso date> <reason>
 #
-# revoked 0x6f49a8f621353f12378d0046e7d7e4b9b249dc9e 2026-12-04 M-01: private key was committed to this repository and published in git history
+revoked 0x6f49a8f621353f12378d0046e7d7e4b9b249dc9e 2026-12-04 M-01: private key was published in git history and purged from it on 2026-12-04
 live    0xc2d01287263ccc540858dbfc5b517fd35833d915 2026-12-04 rotated after M-01; key exists only in /etc/meritium/system-sender.env

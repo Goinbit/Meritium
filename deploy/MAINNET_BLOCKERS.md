@@ -59,8 +59,9 @@
   - **地址已轮换**：旧 `0x6f49a8F6…DC9e` → 新 `0xc2D01287263cCC540858DbFc5B517fd35833D915`。
     新私钥只存在于操作者环境文件（`~/.meritium/system-sender.env`，mode 600，已在 `.gitignore`），
     从未打印、从未入库。
-  - **旧密钥变成绊线**：`REVOKED_SYSTEM_SENDER_PRIV_KEY` 在签名系统交易前被显式拒绝（`validate_system_sender_key`，
-    fail-closed），报错写明「已吊销，请轮换」而不是含混的签名不匹配。
+  - **旧密钥变成绊线**：现在只保存已吊销的**地址**（`REVOKED_SYSTEM_SENDER_ADDRESS`，公开信息），
+    `validate_system_sender_key` 先派生地址再拒绝（fail-closed），报错写明「已吊销，请轮换」而不是含混的签名不匹配。
+    私钥本身不再存在于本仓库任何位置（2026-12-04 已从 git 历史清除）。
   - **修掉一个真实共识地雷**：此前 `Recovered::new_unchecked(..., SYSTEM_SENDER_ETH_ADDRESS)` 直接把常量当签名者
     盖章，**从不校验私钥派生地址是否等于该常量**。若操作者换了 env 密钥但忘改常量，本地生成的系统交易会带着
     「别人的地址」通过本地校验，只在跨节点恢复签名时才炸。现在启动即 fail-closed，且盖章地址取自 signer 派生值。

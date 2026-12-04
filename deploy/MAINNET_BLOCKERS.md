@@ -132,7 +132,7 @@
   - **夹具冲突已消除（工作区，未提交）**: 通用可执行合约夹具 `ADDR_B` 迁到 `0x0201`；新增 `ADDR_B_TRIE_FIXTURE=0x0101` 仅供 `load_db()` 使用。这样 `test_call_trace` / `monad_executor_test` 不再把 Agent 预编译当普通合约，而 `test_db.cpp:772` 的期望 JSON 与 statesync 硬编码状态根保持字节级不变。`test_call_trace` 两处硬编码 topic 改为 `abi_encode_address(ADDR_*)`；`test_resource_data.h.in` 加 `static_assert` 防回流；`validate-protocol-manifest.sh` 加跨层夹具隔离门。
   - 阻塞前提已变：GitHub Actions `ubuntu-24.04` 自带 x86-64 + AVX2，`.github/workflows/build-evidence.yml` 默认构建并直接运行 6 个 C++ 测试二进制（`test_agent_precompile`、`test_agent_sync`、`test_call_trace`、`test_db`、`monad_executor_test`、`test_statesync`）。**"缺服务器" 不再是理由**，缺的是把改动 push 上去跑一次。
 
-### M-09. Agent 预编译 ABI 选择器是编造值 🔴 OPEN (发现于 2026-11-25)
+### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。
 - **影响**: 真实 Solidity/ethers 调用会落到 `agent_gas_cost` 的 default 分支（500 gas）→ `agent_execute` default → `PrecompileResult::failure()`（`precompiles_agent.cpp:218-219`），**一律 revert**。M-08 的验收命令 `cast call 0x0101 'verifyAgent(bytes32,address)'` 在旧代码上不可能通过，其 "CODE COMPLETE" 判定不成立。
 - **为何长期未暴露**: C++ 单测 `test_agent_precompile.cpp` 用同一批常量拼 calldata（自证式测试，常量错了测试照样绿）；Rust `abi.rs::test_compute_selector` 只断言"长度=4 / 结果稳定 / 互不相同"，从不断言具体值。
@@ -156,6 +156,13 @@
   `0f c8`（`bswap eax`）+ `3d 3f4c5085`（`cmp eax, 0x85504C3F`）的比较链，即
   `agent_gas_cost()` / `agent_execute()` 两处。⇒ 本条不是纸面缺陷，**v1.1 发布版一旦有人调用 Agent 预编译就是全 revert**。
   复现命令与上下文：`reports/audit/2026-11-25/evidence-baseline.md` §2.2。
+- **结案证据（2026-12-04，全部可复现）**:
+  - **源码**: C++ `precompiles_agent.hpp` 六个选择器为真实 keccak256；Rust `agent_precompile::selectors` 同值，`validate-protocol-manifest.sh` 强制两侧一致。
+  - **C++ 测试在 Linux x86-64 实跑**: `Build Evidence` run `47249584006` 的 `C++ execution tests` job **success**（`test_agent_precompile` / `test_agent_sync` / `test_call_trace` / `test_db` / `monad_executor_test` / `test_statesync` 全部执行，不再因 huge page 缺失而 abort）。
+  - **Rust 镜像 crate 测试**: 同 run 的 `chain/precompile mirror crate` job **success**（67 passed）。
+  - **产物级门禁**: `deploy/scripts/verify-release-artifact.sh` 扫二进制而非源码——六个真选择器全部命中、六个假选择器命中数为 0。首个通过该门禁的产物记录在 `deploy/RELEASE.md` "Verified artifacts"（`monad` sha256 `84e1542b…`，run `47239569690`）。旧的 `build-artifacts/v1.1-phase-a-2026-04-24/monad` 仍被该门禁判为失败（`DO-NOT-DEPLOY.txt` 已在同目录）。
+  - **门禁接入**: `.github/workflows/ci.yml`（每次 push/PR）、`release-candidate.yml`、`build-evidence.yml` 的 `release-artifact-gate` job 三处都会跑，产物不通过就不上传。
+- **仍未决（与缺陷本身无关，属所有权/许可决策）**: `chain/precompile` 镜像 crate 是否保留、其 `Cargo.toml` 声明的 `Apache-2.0` 与仓库 `GPL-3.0-or-later` 的冲突——需仓库所有者裁定，未擅自改动。
 
 ### M-05. 1% 协议费在 C++ 执行层未校验 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

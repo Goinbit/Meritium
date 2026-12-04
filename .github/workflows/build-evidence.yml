@@ -290,6 +290,19 @@ jobs:
       # This is the integrated build: TRIEDB_TARGET makes monad-cxx and
       # monad-triedb run CMake against the Meritium C++ fork, then Rust links
       # monad-node and monad-rpc against those artifacts.
+      - name: Free disk space
+        if: ${{ inputs.full_node_check != false }}
+        run: |
+          # This job compiles the whole C++ execution engine twice (monad-cxx's
+          # build script, then monad-execution) and overflows the runner's ~14 GB
+          # root volume mid-link: "can't write N bytes to section .debug_info …
+          # No space left on device". Drop preinstalled toolchains this job never
+          # uses; keep ~/.cargo, ~/.rustup and the hosted tool cache.
+          sudo rm -rf /usr/share/dotnet /usr/lib/android-sdk /usr/local/lib/android \
+                      /opt/ghc 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
       - name: Build monad-node and monad-rpc against Meritium C++
         if: ${{ inputs.full_node_check != false }}
         working-directory: monad-fork/monad-bft
@@ -297,10 +310,14 @@ jobs:
           TRIEDB_TARGET: triedb_driver
           CC: gcc-15
           CXX: g++-15
-          CFLAGS: -march=haswell
-          CXXFLAGS: -march=haswell
+          # -g0: this job answers "does it compile", it never ships a binary. The
+          # cmake default (RelWithDebInfo) writes gigabytes of .debug_info for
+          # the C++ engine, which is what exhausted the disk.
+          CFLAGS: -march=haswell -g0
+          CXXFLAGS: -march=haswell -g0
           ASMFLAGS: -march=haswell
           RUSTFLAGS: -C linker=gcc-15
+          CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_BUILD_JOBS: 2
           CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: |

@@ -206,6 +206,21 @@
 
 ---
 
+### M-10. `monad-node` 二进制无法编译（B1 补丁从未落地）🟡 CODE FIXED / CI 验证中 (2026-12-04)
+- **发现方式**: `Build Evidence` 的 `monad-bft Rust crates + integrated node build` job（唯一会真正构建 `monad-node` / `monad-rpc` 的地方）报出两个硬错误：
+  - `monad-node/src/main.rs:425`: `no function or associated item named 'try_new_with_fallback' found for struct 'TriedbReader'`
+  - `monad-node/src/main.rs:187`: `missing field 'confirmation_depth_blocks' in initializer of 'TaskRewardSignalIndexPolicy'`
+- **根因（都是漂移，不是新写的 bug）**:
+  - `try_new_with_fallback` 只存在于 `deploy/B1-monad-bft-patches/monad-triedb-utils/src/lib.rs`（B1 Phase 5 的镜像副本），**从未复制进 submodule**；而 `main.rs` 自 C4 fallback 改动起就在调用它。
+  - `TaskRewardSignalIndexPolicy` 后来在 `meritium-node` 增加了 `confirmation_depth_blocks`（`0` = 既有"head 即可安全"语义，其 `Default` 也是 0），`main.rs` 的初始化没跟上。
+- **为什么长期没暴露**: C++ 的 `monad` / `monad-mpt` 一直能编译，而没有任何流水线构建 Rust 节点二进制——"节点能跑"的说法此前只依赖 2026-04 在 43 机器上的手工构建产物。
+- **修复**:
+  - 把镜像补丁按原样应用到 `monad-fork/monad-bft/monad-triedb-utils/src/lib.rs`（diff 除 `validator_set_at_block` 外全为新增；该函数改为 C4 valset oracle → FFI → `validators.toml` 兜底的三级读取）。
+  - `main.rs` 补 `confirmation_depth_blocks: 0`，并在注释里写明"没有 `[meritium]` 配置项，改成别的值会静默改变奖励索引延迟"。
+  - 镜像与已应用文件保持字节一致（`cp` 回去）。
+- **验证**: submodule commit `2a4cefd`；以 `Build Evidence` 的 rust job 变绿为准（`cargo check` 在 macOS arm64 上无法跑这几个 crate）。
+- **遗留（不阻塞编译）**: `main.rs` 无条件把 `validators.toml` 作为兜底传给 `try_new_with_fallback`，而补丁注释写明"主网应使用 `try_new`、完全依赖链上 ValidatorRegistry"。主网切换前需要按网络类型决定是否传兜底，否则链上验证者集为空时会被本地文件静默顶替。
+
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 
 ### H-01. PoAW 排放模型参数未做博弈仿真校准 ✅ RESOLVED (2026-05-23)

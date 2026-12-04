@@ -187,6 +187,11 @@ jobs:
     name: monad-bft Rust crates + integrated node build
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      # bindgen loads libclang at build-script runtime. Noble's libclang-18
+      # rejects the C23 `constexpr` in monad-event-ring's headers, so point it
+      # at the llvm-19 install instead of whatever it would pick by default.
+      LIBCLANG_PATH: /usr/lib/llvm-19/lib
 
     steps:
       - uses: actions/checkout@v4
@@ -209,24 +214,32 @@ jobs:
             cmake ninja-build pkg-config libboost-all-dev libcap-dev \
             liburing-dev libarchive-dev libzstd-dev libgmp-dev \
             libbrotli-dev libcrypto++-dev libtbb-dev libssl-dev zlib1g-dev \
-            clang libclang-dev libhugetlbfs-dev libcli11-dev \
+            libhugetlbfs-dev libcli11-dev \
             libgtest-dev libgmock-dev
-          # Launchpad's PPA is a single point of failure for gcc-15 and has
-          # returned 503 mid-run, failing whole jobs on infrastructure rather
-          # than on code. Retry the index and the install with backoff.
+          # bindgen parses monad-event-ring's headers with `-x c -std=c23`, and
+          # those headers use C23 `constexpr`. Clang 18 (noble's default) does
+          # not know it — "unknown type name 'constexpr'" — so pull clang 19
+          # from apt.llvm.org exactly like deploy/install-meritium.sh does.
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/llvm.asc > /dev/null
+          echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list > /dev/null
+          # Both mirrors are single points of failure: Launchpad has returned
+          # 503 mid-run, and apt.llvm.org is a separate host. Retry the index
+          # and the installs with backoff instead of failing on infrastructure.
           sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test || true
           installed=0
           for attempt in 1 2 3 4 5 6; do
-            if sudo apt-get update && sudo apt-get install -y -f gcc-15 g++-15; then
+            if sudo apt-get update && sudo apt-get install -y -f gcc-15 g++-15 clang-19 libclang-19-dev; then
               installed=1
               break
             fi
             wait_s=$((attempt * 15))
-            echo "::warning::gcc-15 install attempt ${attempt} failed (Launchpad PPA); retrying in ${wait_s}s"
+            echo "::warning::toolchain install attempt ${attempt} failed (Launchpad/apt.llvm.org); retrying in ${wait_s}s"
             sleep "$wait_s"
           done
           if [ "$installed" != 1 ]; then
-            echo "::error::Could not install gcc-15/g++-15 from ppa:ubuntu-toolchain-r/test after 6 attempts. This is an upstream Launchpad outage, not a code failure — re-run the job later."
+            echo "::error::Could not install gcc-15/g++-15 (ppa:ubuntu-toolchain-r/test) or clang-19/libclang-19-dev (apt.llvm.org) after 6 attempts. This is an upstream package-mirror outage, not a code failure — re-run the job later."
             exit 1
           fi
 

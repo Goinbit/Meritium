@@ -62,7 +62,10 @@ jobs:
         id: forge-test
         run: |
           cd contracts
-          forge test -vvv --fuzz-runs 256 --coverage --coverage-out lcov 2>&1 | tee forge-test.log
+          # `forge test --coverage` was removed in Foundry v1.x; coverage is its
+          # own subcommand now. Run the fuzz suite, then collect coverage.
+          forge test -vvv --fuzz-runs 256 2>&1 | tee forge-test.log
+          forge coverage --report lcov --report-file coverage.lcov 2>&1 | tee -a forge-test.log
           echo "::notice::Forge tests completed"
         continue-on-error: true
 
@@ -83,7 +86,10 @@ jobs:
 
           # Extract high/critical issues
           python3 << 'EOF'
-          import json
+          import json, os, sys
+          if not os.path.exists('slither-report.json'):
+              print("::warning::Slither produced no JSON report; see slither-output.txt for the analyzer error")
+              sys.exit(0)
           with open('slither-report.json', 'r') as f:
               report = json.load(f)
           high_critical = [
@@ -94,11 +100,27 @@ jobs:
           EOF
         continue-on-error: true
 
-      - name: Install Mythril
-        run: pip install mythril
+      # Mythril's dependency chain still resolves to a cffi sdist on
+      # ubuntu-24.04/py3.12, and building that sdist with modern setuptools dies
+      # with "Expected exactly one LICENSE file in cffi distribution, got 0".
+      # That is an upstream packaging bug, not a finding about our contracts, so
+      # it must not fail the job: install what we can, and let the analysis step
+      # skip loudly if `myth` never appeared.
+      - name: Install Mythril (best effort)
+        id: mythril-install
+        run: |
+          pip install "cffi>=1.17.1" || true
+          if pip install mythril; then
+            myth version || true
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Mythril could not be installed (upstream cffi sdist build failure on py3.12). Symbolic execution skipped for this run; Slither and forge coverage still ran."
+            echo "installed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Run Mythril on critical contracts
         id: mythril
+        if: steps.mythril-install.outputs.installed == 'true'
         run: |
           cd contracts/src
 

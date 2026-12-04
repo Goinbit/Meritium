@@ -206,9 +206,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Init C++ fork for protocol constant checks
+      # check-mainnet-blockers.sh greps the C++ fork (system sender, precompiles)
+      # *and* the Rust crates (M-06 epoch_length, H-04 founder vesting, reward
+      # routing). With only the C++ fork checked out it reported PASS=7 FAIL=1
+      # on three checks whose files simply were not on disk.
+      - name: Init forks for protocol constant checks
         run: |
           git submodule update --init --depth 1 monad-fork/monad
+          git submodule update --init --depth 1 monad-fork/monad-bft
 
       # The gate scripts scan repo content with ripgrep. Without it they used
       # to report PASS on drift scans that had inspected nothing.

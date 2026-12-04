@@ -120,10 +120,32 @@ jobs:
           # shellcheck disable=SC2086
           cmake --build build --parallel 3 -- $TARGETS
 
+      - name: Reserve 2 MiB huge pages (HugeMem hard-asserts without them)
+        run: |
+          set -euo pipefail
+          # HugeMem calls mmap(MAP_HUGETLB | MAP_HUGE_2MB) and asserts on
+          # failure, so test_db aborts in HugeMem::HugeMem before running a
+          # single test. GitHub runners boot with zero reserved huge pages.
+          # test_statesync asks for 8192 x 32 KiB read buffers (256 MiB), the
+          # largest of the targets, so 1024 pages (2 GiB) leaves headroom.
+          sudo sysctl -w vm.nr_hugepages=1024
+          grep -E 'HugePages_(Total|Free)' /proc/meminfo
+          pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
+          if [[ "${pages:-0}" -lt 256 ]]; then
+            echo "::error::Only ${pages:-0} huge pages reserved (need >=256). The runner could not allocate contiguous 2 MiB pages; re-run on a less loaded runner."
+            exit 1
+          fi
+
       - name: Run tests
         working-directory: monad-fork/monad/build
         run: |
           set -euo pipefail
+          # mlock() of the same huge pages is charged against RLIMIT_MEMLOCK,
+          # which is 64 MiB for the runner user — below the 256 MiB the
+          # statesync/db buffers mlock. Raise it for this shell; children
+          # inherit the limit.
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
           mkdir -p test-logs
           for target in $TARGETS; do
             binary="$(find "$PWD" -type f -executable -name "$target" -print -quit)"
@@ -197,6 +219,22 @@ jobs:
         with:
           toolchain: stable
 
+      # monad-bft/Cargo.toml resolves `monad-triedb` through
+      # ./monad-execution/rust/crates/monad-triedb. The submodule is left
+      # uninitialised on purpose (we do not want upstream's C++ copy), so the
+      # symlink has to exist before *any* cargo command: without it even
+      # `cargo test -p monad-node-config` dies in workspace resolution with
+      # "failed to load source for dependency `monad-triedb`".
+      - name: Overlay Meritium C++ execution source
+        run: |
+          test -d monad-fork/monad/category
+          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
+          rm -rf monad-fork/monad-bft/monad-execution
+          ln -s ../monad monad-fork/monad-bft/monad-execution
+          readlink -f monad-fork/monad-bft/monad-execution
+          test -d monad-fork/monad-bft/monad-execution/rust/crates/monad-triedb
+
       - name: Cache cargo build
         uses: actions/cache@v4
         with:
@@ -219,15 +257,6 @@ jobs:
         working-directory: monad-fork/monad-bft
         run: |
           cargo check -p monad-eth-txpool -p monad-eth-txpool-executor
-
-      - name: Overlay Meritium C++ execution source
-        run: |
-          test -d monad-fork/monad/category
-          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
-          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
-          rm -rf monad-fork/monad-bft/monad-execution
-          ln -s ../monad monad-fork/monad-bft/monad-execution
-          readlink -f monad-fork/monad-bft/monad-execution
 
       # This is the integrated build: TRIEDB_TARGET makes monad-cxx and
       # monad-triedb run CMake against the Meritium C++ fork, then Rust links

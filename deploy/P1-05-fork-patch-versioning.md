@@ -56,9 +56,13 @@ inventory with commit hashes and file lists.
 | Submodule | Commit | Branch | Key Changes |
 |-----------|--------|--------|-------------|
 | monad | `d82ac11` | `meritium/main` | Rotated `SYSTEM_SENDER` + execution fixtures |
-| monad-bft | `706879c` | `meritium/chain-id-888-rust` | Key↔address fail-closed validation, revoked-key denylist, test/release address split |
+| monad-bft | `cd3ca1a` | `meritium/chain-id-888-rust` | Key↔address fail-closed validation, address-based revoked denylist, test/release address split |
 
 Address history: `deploy/mainnet/system-sender-history.txt`.
+History note: `meritium/chain-id-888-rust` was rewritten on 2026-12-04 to drop
+the leaked key literal (`706879c` -> `2df6fb6`, tip `c0d2806` -> `cd3ca1a`);
+parent-repo gitlinks were remapped in the same rewrite. Pre-rewrite SHAs in older
+documents no longer resolve on the remote.
 Cross-layer gate: `deploy/scripts/check-system-sender-consistency.sh` (CI job
 `system-sender-consistency`). Rotation tool: `deploy/scripts/rotate-system-sender.sh`.
 

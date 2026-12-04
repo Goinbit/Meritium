@@ -84,6 +84,11 @@ truncate -s 512G /data/meritium/triedb/test.db
 
 上游 devnet fixtures 位于 `monad-fork/monad-bft/docker/devnet/monad/config/`。
 
+> **不要复用仓库里的 `deploy/config/meritium/id-bls` / `id-secp`。**
+> 那两个文件是已下线测试网验证者的 keystore，且用空口令加密（`--password ""`），
+> 等效于明文——任何能读到这个仓库的人都能冒充该验证者。新节点必须按
+> `deploy/RUNBOOK-NEW-VALIDATOR.md` 用 `monad-keystore create` 生成自己的密钥。
+
 ### 5. 启动节点
 
 ```bash

@@ -237,6 +237,17 @@
 
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 
+### H-08. 仓库内提交了验证者 keystore，且用空口令加密 🟡 OPEN (发现于 2026-12-04)
+- **事实**: `deploy/config/meritium/id-secp`、`id-bls` 是 `monad-keystore` 生成的加密 keystore（AES-128-CTR + scrypt），
+  但 `deploy/README.md` 与 `deploy/RUNBOOK-NEW-VALIDATOR.md` 都以 `--password ""` 解锁，**空口令等于明文**。
+  这两个文件从 2026-04 起就在仓库里（含历史）。
+- **影响**: 任何能读仓库的人都能以该验证者身份签名共识消息、接 P2P 会话。对已下线的测试网无实际影响；
+  但若有人"省事"把它们复制到新节点，那个节点从第一天起就是可冒充的。
+- **已做（2026-12-04）**: `deploy/README.md` 增加显著警告，明确要求新节点用 `monad-keystore create` 自建密钥。
+- **未做**: 文件本身仍在仓库里（测试网复现需要）；主网前应改为完全不含任何 keystore 的分发包，
+  或至少换成带非空口令的示例。属于发布流程决策，未擅自删除。
+
+
 ### H-01. PoAW 排放模型参数未做博弈仿真校准 ✅ RESOLVED (2026-05-23)
 - **修复位置**:
   - `chain/poaw-engine/src/simulation.rs`（新增 H-01 仿真模块）

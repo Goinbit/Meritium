@@ -104,6 +104,37 @@ jobs:
           gcc-15 --version | head -1
           cmake --version | head -1
 
+      - name: Reserve 2 MiB huge pages (HugeMem hard-asserts without them)
+        run: |
+          set -euo pipefail
+          # HugeMem calls mmap(MAP_HUGETLB | MAP_HUGE_2MB) and asserts on
+          # failure, so test_db aborts in HugeMem::HugeMem before running a
+          # single test. GitHub runners boot with zero reserved huge pages.
+          #
+          # Reserve *before* the build: gcc/ld fragment physical memory, and
+          # after a 25-minute build the runner could only hand back 123 of the
+          # 1024 pages asked for. test_statesync needs 8192 x 32 KiB read
+          # buffers (256 MiB = 128 pages) plus write buffers, so 1024 pages
+          # (2 GiB) is the target and 256 the floor.
+          pages=0
+          for attempt in 1 2 3; do
+            sudo sync
+            echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
+            echo 1 | sudo tee /proc/sys/vm/compact_memory >/dev/null 2>&1 || true
+            sudo sysctl -w vm.nr_hugepages=1024 >/dev/null
+            pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
+            echo "attempt ${attempt}: HugePages_Total=${pages}"
+            if [ "${pages:-0}" -ge 256 ]; then
+              break
+            fi
+            sleep 5
+          done
+          grep -E 'HugePages_(Total|Free)' /proc/meminfo
+          if [ "${pages:-0}" -lt 256 ]; then
+            echo "::error::Only ${pages:-0} huge pages reserved (need >=256 for test_statesync's 256 MiB of mlocked 2 MiB buffers). This is runner memory fragmentation, not a code failure — re-run the job."
+            exit 1
+          fi
+
       - name: Configure (AVX2 toolchain)
         working-directory: monad-fork/monad
         run: |
@@ -119,22 +150,6 @@ jobs:
           # 3 not 4: link steps peak above what a 4-core runner can hold.
           # shellcheck disable=SC2086
           cmake --build build --parallel 3 -- $TARGETS
-
-      - name: Reserve 2 MiB huge pages (HugeMem hard-asserts without them)
-        run: |
-          set -euo pipefail
-          # HugeMem calls mmap(MAP_HUGETLB | MAP_HUGE_2MB) and asserts on
-          # failure, so test_db aborts in HugeMem::HugeMem before running a
-          # single test. GitHub runners boot with zero reserved huge pages.
-          # test_statesync asks for 8192 x 32 KiB read buffers (256 MiB), the
-          # largest of the targets, so 1024 pages (2 GiB) leaves headroom.
-          sudo sysctl -w vm.nr_hugepages=1024
-          grep -E 'HugePages_(Total|Free)' /proc/meminfo
-          pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
-          if [[ "${pages:-0}" -lt 256 ]]; then
-            echo "::error::Only ${pages:-0} huge pages reserved (need >=256). The runner could not allocate contiguous 2 MiB pages; re-run on a less loaded runner."
-            exit 1
-          fi
 
       - name: Run tests
         working-directory: monad-fork/monad/build
@@ -194,7 +209,8 @@ jobs:
             cmake ninja-build pkg-config libboost-all-dev libcap-dev \
             liburing-dev libarchive-dev libzstd-dev libgmp-dev \
             libbrotli-dev libcrypto++-dev libtbb-dev libssl-dev zlib1g-dev \
-            clang libclang-dev libhugetlbfs-dev libcli11-dev
+            clang libclang-dev libhugetlbfs-dev libcli11-dev \
+            libgtest-dev libgmock-dev
           # Launchpad's PPA is a single point of failure for gcc-15 and has
           # returned 503 mid-run, failing whole jobs on infrastructure rather
           # than on code. Retry the index and the install with backoff.

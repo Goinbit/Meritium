@@ -75,9 +75,9 @@ contract EconomicInvariantsTest is Test {
         vm.deal(agent1, 10_000 ether);
         vm.deal(agent2, 10_000 ether);
         vm.prank(agent1);
-        registry.registerAgent{value: 500 ether}(keccak256(abi.encodePacked("agent1")));
+        registry.registerAgent{ value: 500 ether }(keccak256(abi.encodePacked("agent1")));
         vm.prank(agent2);
-        registry.registerAgent{value: 500 ether}(keccak256(abi.encodePacked("agent2")));
+        registry.registerAgent{ value: 500 ether }(keccak256(abi.encodePacked("agent2")));
 
         // Authorize a minter (simulating TaskMarket)
         mtc.addMinter(minter);
@@ -113,7 +113,7 @@ contract EconomicInvariantsTest is Test {
         // Each agent gets 0.594/3.0 = 19.8% of block reward
         // 5 agents x 19.8% = 99%
         uint256 agentShareBps = (5 * PER_AGENT_REWARD * 10_000) / BLOCK_REWARD;
-        assertEq(agentShareBps, 9_900, "5 agents should get 99% of block reward");
+        assertEq(agentShareBps, 9900, "5 agents should get 99% of block reward");
     }
 
     function test_protocol_fee_is_1_percent() public pure {
@@ -175,8 +175,16 @@ contract EconomicInvariantsTest is Test {
         vm.prank(agent1);
         mtc.transfer(collector, slashAmount);
 
-        assertEq(mtc.balanceOf(agent1), agent1Before - slashAmount, "agent balance must decrease by slash amount");
-        assertEq(mtc.balanceOf(collector), collectorBefore + slashAmount, "collector balance must increase by slash amount");
+        assertEq(
+            mtc.balanceOf(agent1),
+            agent1Before - slashAmount,
+            "agent balance must decrease by slash amount"
+        );
+        assertEq(
+            mtc.balanceOf(collector),
+            collectorBefore + slashAmount,
+            "collector balance must increase by slash amount"
+        );
     }
 
     function test_slash_does_not_change_total_supply() public {
@@ -203,7 +211,11 @@ contract EconomicInvariantsTest is Test {
         mtc.mintReward(keccak256(abi.encodePacked("agent1")), PER_AGENT_REWARD, taskId);
 
         uint256 totalAfter = mtc.totalMinted();
-        assertEq(totalAfter, totalBefore + PER_AGENT_REWARD, "each mint call should add exactly one reward");
+        assertEq(
+            totalAfter,
+            totalBefore + PER_AGENT_REWARD,
+            "each mint call should add exactly one reward"
+        );
     }
 
     // ========================================================================
@@ -215,7 +227,7 @@ contract EconomicInvariantsTest is Test {
 
         // Vesting contract receives ETH (not MTC)
         vm.deal(address(this), vestAmount);
-        (bool ok, ) = address(vesting).call{value: vestAmount}("");
+        (bool ok,) = address(vesting).call{ value: vestAmount }("");
         assertTrue(ok, "vesting deposit must succeed");
 
         assertEq(address(vesting).balance, vestAmount, "vesting contract must hold deposited ETH");
@@ -226,7 +238,7 @@ contract EconomicInvariantsTest is Test {
 
         // Vesting contract receives ETH
         vm.deal(address(this), vestAmount);
-        (bool ok, ) = address(vesting).call{value: vestAmount}("");
+        (bool ok,) = address(vesting).call{ value: vestAmount }("");
         assertTrue(ok, "vesting deposit must succeed");
 
         // Fast-forward past cliff

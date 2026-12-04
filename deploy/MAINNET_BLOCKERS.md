@@ -47,7 +47,7 @@
 
 ## 🔴 CRITICAL — 主网启动前必须全部解决
 
-### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE ROTATED / HISTORY PURGE + REBUILD PENDING (2026-12-04)
+### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE ROTATED / CREDENTIAL EXPOSURE OPEN IN GIT HISTORY / REBUILD PENDING (2026-12-04)
 - **修复位置**:
   - `monad-fork/monad-bft/monad-system-calls/src/lib.rs`（密钥校验 + 吊销名单 + 地址轮换）
   - `monad-fork/monad/category/execution/monad/system_sender.hpp`（C++ 权威常量）

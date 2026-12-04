@@ -69,8 +69,11 @@ const RODB_NODE_LRU_MAX_MEM: u64 = 50 << 20; // 50 MB
 /// adding a `meritium-node` dependency to `monad-triedb-utils` and
 /// dodges the otherwise-circular Cargo graph.
 pub type ValsetFn = Arc<
-    dyn Fn(&dyn ValsetTriedbAccess, SeqNum, Epoch)
-            -> Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>>
+    dyn Fn(
+            &dyn ValsetTriedbAccess,
+            SeqNum,
+            Epoch,
+        ) -> Option<Vec<(monad_secp::PubKey, BlsPubKey, Stake)>>
         + Send
         + Sync,
 >;
@@ -350,10 +353,8 @@ impl ValsetTriedbAccess for TriedbReader {
         address: &[u8; 20],
         slot: &[u8; 32],
     ) -> Option<[u8; 32]> {
-        let (key, key_len_nibbles) = create_triedb_key(
-            Version::Finalized,
-            KeyInput::Storage(address, slot),
-        );
+        let (key, key_len_nibbles) =
+            create_triedb_key(Version::Finalized, KeyInput::Storage(address, slot));
         let raw = self.handle.read(&key, key_len_nibbles, block_num.0)?;
         // Storage values are RLP-encoded `[storage_key, storage_value]`.
         rlp_decode_storage_slot(raw)

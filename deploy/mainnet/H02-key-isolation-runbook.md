@@ -47,7 +47,7 @@ never signs system transactions, can run without the key at all):
 
 | Message | Meaning |
 |---|---|
-| `... is the revoked test key published in this repository's git history (M-01)` | You are running with the leaked pair. Generate a new one. |
+| `... derives the revoked system-sender address published in this repository's git history (M-01)` | You are running with the revoked upstream devnet pair. Generate a new one. |
 | `... derives 0x…, but this build's system sender address is 0x…` | Key and compiled address disagree. Rebuild after rotating, or fix the env file. |
 | `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds` | Release build with no key. Expected for validators that only validate (they still need the *address*, which is compiled in). |
 

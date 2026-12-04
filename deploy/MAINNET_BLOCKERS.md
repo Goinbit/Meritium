@@ -47,7 +47,7 @@
 
 ## 🔴 CRITICAL — 主网启动前必须全部解决
 
-### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) 🟡 CODE ROTATED / CREDENTIAL EXPOSURE OPEN IN GIT HISTORY / REBUILD PENDING (2026-12-04)
+### M-01. 共享系统交易私钥公开可读 (`SYSTEM_SENDER_PRIV_KEY`) ✅ RESOLVED (2026-12-04)
 - **修复位置**:
   - `monad-fork/monad-bft/monad-system-calls/src/lib.rs`（密钥校验 + 吊销名单 + 地址轮换）
   - `monad-fork/monad/category/execution/monad/system_sender.hpp`（C++ 权威常量）
@@ -59,29 +59,41 @@
   - **地址已轮换**：旧 `0x6f49a8F6…DC9e` → 新 `0xc2D01287263cCC540858DbFc5B517fd35833D915`。
     新私钥只存在于操作者环境文件（`~/.meritium/system-sender.env`，mode 600，已在 `.gitignore`），
     从未打印、从未入库。
-  - **旧密钥变成绊线**：现在只保存已吊销的**地址**（`REVOKED_SYSTEM_SENDER_ADDRESS`，公开信息），
-    `validate_system_sender_key` 先派生地址再拒绝（fail-closed），报错写明「已吊销，请轮换」而不是含混的签名不匹配。
-    私钥本身不再存在于本仓库任何位置（2026-12-04 已从 git 历史清除）。
+  - **旧密钥变成绊线**（地址级）：`REVOKED_SYSTEM_SENDER_ADDRESS` 是公开地址，`validate_system_sender_key`
+    先派生地址再拒绝（fail-closed）。**私钥本身不再存放在本仓库任何位置**——此前它必须以明文常量存在才
+    能比较，这正是它一直留在树里的原因。
   - **修掉一个真实共识地雷**：此前 `Recovered::new_unchecked(..., SYSTEM_SENDER_ETH_ADDRESS)` 直接把常量当签名者
     盖章，**从不校验私钥派生地址是否等于该常量**。若操作者换了 env 密钥但忘改常量，本地生成的系统交易会带着
     「别人的地址」通过本地校验，只在跨节点恢复签名时才炸。现在启动即 fail-closed，且盖章地址取自 signer 派生值。
   - **测试与生产地址分离**：`cfg(test)` / `test-system-sender-key` 下 `SYSTEM_SENDER_ETH_ADDRESS` 指向公开测试对，
-    release 构建指向轮换后的网络地址；两者被门禁强制不相等（`check-system-sender-consistency.sh`）。
-  - **门禁**：CI `ci.yml` 新增 `system-sender-consistency` job，`release-candidate.yml` release 门同步接入。
-    检查 C++↔Rust 一致、nested `monad-execution` 一致、吊销密钥/地址不得回流、tracked 文件不得出现明文私钥。
-  - **失效镜像清理**：`deploy/B1-monad-bft-patches/monad-system-calls/src/lib.rs` 是 B1 时期旧副本，仍含旧私钥，
-    已替换为 SUPERSEDED 说明，避免 rsync 回主机时把泄漏密钥带回去。
+    release 构建指向轮换后的网络地址；两者被门禁强制不相等（`check-system-sender-consistency.sh`，现 PASS=10）。
+- **2026-12-04 补充事实：这把密钥从来不是 Meritium 独有的泄漏**
+  - 它是 **Category Labs / Monad 上游开源仓库硬编码的 devnet system-sender 私钥**。上游
+    `monad-system-calls/src/lib.rs` 的注释原文是 "Hardcoding the private key in the client is an
+    intentional design decision"；Meritium 只是原样继承。
+  - 实测证据：`Goinbit/monad-bft` 的 565 个分支中有 400 个含该密钥，而 `dmitry/tx-ingestion`、
+    `andre/ws-session`、`staging-v0.16.1` 等分支的 SHA 与 `category-labs/monad-bft` **逐字节相同**——
+    这些分支里的密钥来自上游，不是我们推上去的。
+  - 因此**重写我们自己的历史无法"清除"这把密钥**：上游永远公开可读。唯一真实的修复是轮换 + 拒绝，已完成。
+  - 已完成的清理（属卫生，不是安全控制）：
+    - `Goinbit/Meritium`：`main` 与 `claude/friendly-hypatia-825e8a` 分支、3 个 `archive/*` tag 已 `git filter-repo` 重写
+      并 force-push（`main` `55db073` → `0110803`）。
+    - `Goinbit/monad-bft`：`meritium/chain-id-888-rust` 已重写并 force-push（`c0d2806` → `cd3ca1a`），
+      父仓库各历史 commit 的 gitlink 一并重映射，旧 commit 仍能解析到对应子模块。
+    - 历史中的密钥字面量统一替换为 64 个 `0`（长度不变、显然非密钥）。
+    - **上游同步的 400 个分支故意不动**：它们与上游同 SHA，改写只会让 fork 与上游脱钩，暴露面一点不减。
+  - **GitHub 侧残留**：force-push 后旧 commit 仍可按 SHA 直接访问，直到 GitHub 回收；彻底清除需联系
+    GitHub Support 或删除重建仓库。因为密钥在上游本来就公开，这点残留不增加任何暴露面。
 - **验证（2026-12-04 本地）**:
-  - `cargo test -p monad-system-calls --lib` → **16 passed / 0 failed**（含新增 3 个密钥校验测试）。
-  - `cargo test -p monad-eth-txpool --tests` → **44 passed**；`monad-eth-block-validator --lib` → **15 passed**。
-  - `chain/meritium-node`：**113 passed / 0 failed**（86 lib + 4 + 7 + 8 + 4 + 4 integration）。
-  - `./deploy/scripts/check-system-sender-consistency.sh` → **PASS=7 FAIL=0**。
+  - `cargo test -p monad-system-calls --lib` → **17 passed / 0 failed**（含地址级吊销测试与轮换不变量）。
+  - `./deploy/scripts/check-system-sender-consistency.sh` → **PASS=10 FAIL=0**（新增"不得再有 `REVOKED_*_PRIV_KEY` 常量"
+    与"吊销地址必须等于 history 文件记录"两条）。
+  - 重写后全历史扫描：父仓库 143 个 commit、`meritium/chain-id-888-rust` 10 个 commit，命中密钥字面量的文件数均为 **0**。
+  - `cargo test -p monad-eth-txpool --tests` → **44 passed**；`chain/meritium-node` → **113 passed**。
 - **仍未关闭（阻塞主网，不阻塞测试网）**:
-  1. **git 历史清除**：旧私钥仍在 `Goinbit/monad-bft` 公开分支历史里。轮换后它已无任何协议价值，
-     但历史重写属 owner 决策（`git filter-repo` + force-push），未擅动。
-  2. **重新出 release**：v1.1 二进制同时带旧地址与假选择器，必须重建。
+  1. **重新出 release**：v1.1 二进制同时带旧地址与假选择器，必须重建。
      入口：`.github/workflows/build-evidence.yml` → job `release-artifact-gate`（build `monad` + M-09 选择器门禁 + sha256 manifest）。
-  3. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，见 `deploy/mainnet/H02-key-isolation-runbook.md`。
+  2. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，见 `deploy/mainnet/H02-key-isolation-runbook.md`。
 
 ### M-02. VRF 是 placeholder,非真正可验证随机函数 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

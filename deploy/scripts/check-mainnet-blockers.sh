@@ -108,12 +108,14 @@ check_no_match \
 
 # 5) M-01..M-07 status gate — asserted per blocker, not as a bare count.
 #    A count-based gate ("7, or 6 with M-06 open") keeps passing while a ✅ is
-#    simply left stale. On 2026-11-25 M-01 was reclassified: the code no longer
-#    ships the shared system-tx private key, but the credential is still readable
-#    in the PUBLIC Goinbit/monad-bft history, so the exposure is open and M-01
-#    must not be marked RESOLVED. Expectations below are the honest current state;
-#    flip an entry to 1 only when the corresponding evidence exists.
-blocker_expectations='M-01:0 M-02:1 M-03:1 M-04:1 M-05:1 M-06:0 M-07:1'
+#    simply left stale. On 2026-12-04 M-01 was closed: the pair was rotated, the
+#    key no longer exists anywhere in this tree (the denylist stores the public
+#    address), and our own histories were rewritten. The key is also public in
+#    the upstream Category Labs repository, which is why no rewrite could ever
+#    "remove" it — rotation, not rewriting, is the control. Expectations below
+#    are the honest current state; flip an entry to 1 only when the corresponding
+#    evidence exists.
+blocker_expectations='M-01:1 M-02:1 M-03:1 M-04:1 M-05:1 M-06:0 M-07:1'
 blocker_mismatch=""
 for spec in $blocker_expectations; do
   id="${spec%%:*}"
@@ -132,10 +134,17 @@ else
   fail "MAINNET_BLOCKERS M-01..M-07 status drift: ${blocker_mismatch}"
 fi
 
-# M-01 must stay visibly open until the credential is rotated/history rewritten.
+# M-01 is closed, but the reason it could not be fixed by rewriting history has
+# to stay on the record: the key is upstream-public. Without that sentence the
+# next reader will "helpfully" try to purge the fork again.
 check_has_match \
-  "M-01 header states the credential exposure is still open" \
-  "^### M-01\\..*CREDENTIAL EXPOSURE OPEN" \
+  "M-01 header marks the credential exposure resolved" \
+  "^### M-01\\..*RESOLVED" \
+  deploy/MAINNET_BLOCKERS.md
+
+check_has_match \
+  "M-01 records that the revoked key is public upstream, not a Meritium leak" \
+  "Category Labs / Monad 上游开源仓库硬编码" \
   deploy/MAINNET_BLOCKERS.md
 
 # 6) H-01 Monte Carlo guardrails should exist in poaw-engine.

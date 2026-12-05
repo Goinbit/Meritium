@@ -265,6 +265,24 @@ check_has_match \
 
 check_has_match   "Protocol manifest validator exists"   "validate-protocol-manifest\.sh|protocol-manifest\.v1\.json"   deploy/scripts/validate-protocol-manifest.sh
 
+# M-11: the reward-signal indexer cannot reach consensus, and the guard that
+# refuses to start with it enabled must not be deleted quietly. If the design
+# lands, remove both this tripwire and the guard together.
+check_has_match \
+  "M-11 records the indexer/validator reward-source divergence" \
+  "^### M-11\\..*reward-signal" \
+  deploy/MAINNET_BLOCKERS.md
+
+check_has_match \
+  "M-11 startup guard is still in MeritiumConfig::validate" \
+  "refused until M-11 is resolved" \
+  monad-fork/monad-bft/monad-node-config/src/meritium.rs
+
+check_has_match \
+  "M-11 divergence is pinned by a regression test" \
+  "fn pending_reward_source_cannot_reproduce_the_validator_list" \
+  chain/meritium-node/src/node_bundle.rs
+
 # The monad-bft B1 mirror drifted for eight months and ended up containing the
 # pre-M-01 rotation and the pre-M-10 mainnet fallback, while its README still
 # told a builder to copy it over a fresh checkout. Byte-identity is the fix.

@@ -241,6 +241,36 @@
 - **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网走 `TriedbReader::try_new`，链上验证者集为空就是空（启动日志打印 `mainnet: no triedb validator-set fallback; relying on on-chain ValidatorRegistry only`）。这样本地文件不可能在主网静默顶替链上验证者集。
 - **仍未完成（C4）**: `try_new_with_meritium` + ValidatorRegistry 存储读取的 valset_fn 仍未接线（补丁里已有函数、从未被调用）。主网目前是"严格但无链上数据源"——C4 落地前主网无法从链上得到验证者集，因此该项仍是主网阻塞。
 
+### M-11. 打开 reward-signal 索引器会让链在第一个块停住 🟡 GUARDED (发现于 2026-12-05)
+- **触发条件**: `[meritium]` 里同时设置 `task_market_address` + `reward_signal_rpc_url`
+  （`reward_signal_indexing_enabled()` 为真）。这两个字段出现在
+  `deploy/config/node-config.meritium.example.toml` 的示例段落里，看起来是一个"可选项"。
+- **机制（proposer 与 validator 用了两套不同的代码）**:
+  - **Proposer**：`monad-node/src/state.rs` 检测到索引器就构造 `SharedPendingRewardBatch::default()`，
+    `build_oracle_bundle` 因此使用 `SharedPoawAgentRewardOracle` → `rewards_from_pending_batch()`，
+    奖励来自本机索引器攒下的 TaskRewardSignal 批次。
+  - **Validator**：`monad-system-calls/src/lib.rs::append_meritium_system_calls_for_validation`
+    始终用 `build_meritium_reward_entries_for_seq()` 重建期望列表（5 个 Agent + 协议基金 = 6 笔）。
+  - 新链上索引器批次是空的 → proposer 发 **0 笔** reward，validator 期望 **6 笔** →
+    `validate_system_transactions_input` 的 `expected_sys_calls.len() != sys_txns.len()`
+    立刻不匹配 → 每个 validator 拒绝每个块 → 无 quorum，链停在第一个块。
+- **与 2026-04 devnet 的同型事故**: 当时是 `validator.rs` 缺少 Meritium/G5 分区，导致 proposer 多出的
+  oracle 交易被 validator 拒绝。那次靠"分区 + 只做结构校验"解决；本分支改成了"精确重建"，
+  于是同样的分歧以相反的形状回来了——现在容不下"proposer 有动态来源"。
+- **已做（2026-12-05）**: `MeritiumConfig::validate()` 在检测到索引器时**直接报错拒绝启动**，
+  错误信息指向 M-11 并说明如何退回系统调用对齐模式。这样从"配置被接受、几秒后链停"变成
+  "启动即失败"，且不删除任何已有代码路径。
+- **回归钉子**: `chain/meritium-node/src/node_bundle.rs::pending_reward_source_cannot_reproduce_the_validator_list`
+  断言 proposer 0 笔 / validator 6 笔。若有人把两套路径改成一致，这个测试先红，再去拆守卫。
+- **未做（需要设计决策，故未擅自改）**: 两条路二选一——
+  1. **精确重建 + 确定性来源**：把 pending batch 变成区块数据（或从链上状态重建），
+     validator 用同一批数据算；奖励来源必须全网可见。适合"PoAW 结果先上链"。
+  2. **分区 + 边界校验**：恢复 2026-04 master 分支的做法（validator 只做结构校验 +
+     `MAX_REWARD_PER_BLOCK` 价值上限 + calldata ≥36 字节），代价是 proposer 能塞入任意
+     上限内的分账，需要额外的不变量证明。
+  当前 release 走的是 (1) 的静态特例（`build_meritium_reward_entries_for_seq` 确定性），
+  所以两条路都还没真正落地 PoAW 动态奖励 —— 这与 M-05（PoAW 真实评分未上链）是同一件事的两面。
+
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 
 ### H-08. 仓库内提交了验证者 keystore，且用空口令加密 🟡 OPEN (发现于 2026-12-04)

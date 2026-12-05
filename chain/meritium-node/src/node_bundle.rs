@@ -265,6 +265,59 @@ mod tests {
             .is_empty());
     }
 
+    /// M-11: enabling the reward-signal indexer (`task_market_address` +
+    /// `reward_signal_rpc_url`) swaps the proposer's reward source to a local
+    /// pending batch, while every validator still reconstructs the block's
+    /// expected rewards from `build_meritium_reward_entries_for_seq`. The two
+    /// lists are produced by different code, so they cannot agree — and on a
+    /// fresh chain the batch is empty, which means the proposer emits zero
+    /// reward transactions where validators expect six. That is a length
+    /// mismatch on block 1, i.e. immediate loss of quorum.
+    ///
+    /// This test pins the divergence so nobody "fixes" the config guard by
+    /// deleting it: if the two paths ever start agreeing, this assertion is
+    /// what has to change first.
+    #[test]
+    fn pending_reward_source_cannot_reproduce_the_validator_list() {
+        let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            rewards_enabled: true,
+            audits_enabled: false,
+            verifications_enabled: false,
+            vrf_seed: None,
+            founder_vesting_address: None,
+            founder_vesting_activation_seq: None,
+            pending_reward_source: Some(SharedPendingRewardBatch::default()),
+            threshold_m: 2,
+            threshold_n: 3,
+            poaw_endpoint: None,
+        });
+
+        let proposer = bundle
+            .rewards
+            .rewards_for_block(SeqNum(1), Epoch(0), Address::ZERO);
+        let validator = monad_system_calls::build_meritium_reward_entries_for_seq(
+            SeqNum(1),
+            None,
+            None,
+        );
+
+        assert!(
+            proposer.is_empty(),
+            "empty pending batch must yield no proposer rewards, got {}",
+            proposer.len()
+        );
+        assert_eq!(
+            validator.len(),
+            6,
+            "validator baseline is 5 agent rewards + 1 protocol fund"
+        );
+        assert_ne!(
+            proposer.len(),
+            validator.len(),
+            "if these ever match, the M-11 guard can go — but verify the values, not just the count"
+        );
+    }
+
     #[test]
     fn factory_with_all_flags_on_returns_static_entries() {
         // G5: flags enabled → Static oracles return hardcoded entries

@@ -6,7 +6,7 @@
     "monad-chain-config/src/lib.rs": "c39390476d59354ab42346e1c5564bc907be681ac69925ff8f35d8de0ef5739b",
     "monad-chain-config/src/staking_config.rs": "9fda2b3470428b82cb19e1d66ce045484cde60f26073113edf0caee5bf3091ac",
     "monad-eth-txpool/src/pool/mod.rs": "f0eb2fc54319d32e79e930dbc9e821a8c5e87d75afdbe9263dac723db6b73fae",
-    "monad-node-config/src/meritium.rs": "f756fe98cf07293b9e9541f2b31cfa5d4c033c917fb2400647ca0a9edd44c459",
+    "monad-node-config/src/meritium.rs": "93fb36dd9c468ef70c91fa03ad5b89455ebbf896276a485fd42559f1eb231279",
     "monad-node/src/main.rs": "ca1cb3874043703ce85444a3a0248fb3e4555d4cb5914152472ce1756d56bc0c",
     "monad-node/src/state.rs": "759852da7ddcb2aa41988233b5413def65488856a6f4ceef1dd5855e75b6f823",
     "monad-system-calls/src/lib.rs": "8aee2a2098b75794b5267b584c1d4090d36d01a7d7d98816f48deda9ff6bbb99",

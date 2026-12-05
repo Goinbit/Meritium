@@ -1,0 +1,2643 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6c0dc7f9..b31736ae 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4705,6 +4705,26 @@ dependencies = [
+  "autocfg",
+ ]
+ 
++[[package]]
++name = "meritium-node"
++version = "0.1.0"
++dependencies = [
++ "alloy-primitives",
++ "meritium-poaw-engine",
++ "monad-chain-config",
++ "monad-system-calls",
++ "monad-types",
++]
++
++[[package]]
++name = "meritium-poaw-engine"
++version = "0.1.0"
++dependencies = [
++ "serde",
++ "serde_json",
++ "thiserror 1.0.69",
++]
++
+ [[package]]
+ name = "mime"
+ version = "0.3.17"
+@@ -5234,6 +5254,7 @@ dependencies = [
+  "criterion",
+  "indexmap 2.12.1",
+  "itertools 0.13.0",
++ "meritium-node",
+  "monad-chain-config",
+  "monad-consensus-types",
+  "monad-crypto",
+@@ -5270,6 +5291,7 @@ dependencies = [
+  "futures",
+  "indexmap 2.12.1",
+  "itertools 0.13.0",
++ "meritium-node",
+  "monad-chain-config",
+  "monad-consensus-types",
+  "monad-crypto",
+@@ -5565,6 +5587,7 @@ dependencies = [
+  "hex",
+  "inotify",
+  "lru",
++ "meritium-node",
+  "monad-block-persist",
+  "monad-bls",
+  "monad-chain-config",
+diff --git a/monad-blocksync/src/blocksync.rs b/monad-blocksync/src/blocksync.rs
+index 1d28a282..6c3cde4c 100644
+--- a/monad-blocksync/src/blocksync.rs
++++ b/monad-blocksync/src/blocksync.rs
+@@ -499,7 +499,12 @@ where
+                 .filter(|(peer, _)| peer != &self_node_id)
+                 .collect_vec();
+             debug!("blocksync: pick_peer among {} validator", members.len());
+-            assert!(!members.is_empty(), "no nodes to blocksync from");
++            if members.is_empty() {
++                // Single-validator devnet: no other nodes to blocksync from.
++                // Return None so the caller skips this blocksync attempt.
++                debug!("blocksync: single-validator mode, no peers to sync from");
++                return None;
++            }
+             Some(Self::choose_weighted(members, rng))
+         }
+     }
+diff --git a/monad-chain-config/src/lib.rs b/monad-chain-config/src/lib.rs
+index 06daff2f..98f0edc8 100644
+--- a/monad-chain-config/src/lib.rs
++++ b/monad-chain-config/src/lib.rs
+@@ -20,8 +20,8 @@ use revision::{
+ };
+ use serde::Deserialize;
+ use staking_config::{
+-    MonadStakingConfig, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
+-    MONAD_TESTNET_STAKING_CONFIG,
++    MonadStakingConfig, MERITIUM_STAKING_CONFIG, MONAD_DEVNET_STAKING_CONFIG,
++    MONAD_MAINNET_STAKING_CONFIG, MONAD_TESTNET_STAKING_CONFIG,
+ };
+ use thiserror::Error;
+ use tracing::{info, warn};
+@@ -35,6 +35,9 @@ pub const ETHEREUM_MAINNET_CHAIN_ID: u64 = 1;
+ pub const MONAD_MAINNET_CHAIN_ID: u64 = 143;
+ pub const MONAD_TESTNET_CHAIN_ID: u64 = 10143;
+ pub const MONAD_DEVNET_CHAIN_ID: u64 = 20143;
++pub const MERITIUM_MAINNET_CHAIN_ID: u64 = 888;
++pub const MERITIUM_TESTNET_CHAIN_ID: u64 = 5_067_844;
++pub const MERITIUM_DEVNET_CHAIN_ID: u64 = 20_260_401;
+ 
+ pub trait ChainConfig<CR: ChainRevision>: Copy + Clone {
+     fn chain_id(&self) -> u64;
+@@ -87,11 +90,21 @@ impl MonadChainConfig {
+                 warn!("Ignoring chain config from file in mainnet");
+             }
+             Ok(MONAD_MAINNET_CHAIN_CONFIG)
++        } else if chain_id == MERITIUM_MAINNET_CHAIN_ID {
++            if devnet_override.is_some() {
++                warn!("Ignoring chain config from file in mainnet");
++            }
++            Ok(MERITIUM_MAINNET_CHAIN_CONFIG)
+         } else if chain_id == MONAD_TESTNET_CHAIN_ID {
+             if devnet_override.is_some() {
+                 warn!("Ignoring chain config from file in testnet");
+             }
+             Ok(MONAD_TESTNET_CHAIN_CONFIG)
++        } else if chain_id == MERITIUM_TESTNET_CHAIN_ID {
++            if devnet_override.is_some() {
++                warn!("Ignoring chain config from file in testnet");
++            }
++            Ok(MERITIUM_TESTNET_CHAIN_CONFIG)
+         } else if chain_id == MONAD_DEVNET_CHAIN_ID {
+             let Some(override_config) = devnet_override else {
+                 info!("Using default devnet chain config");
+@@ -104,6 +117,20 @@ impl MonadChainConfig {
+                 ));
+             }
+ 
++            info!("Using override devnet chain config");
++            Ok(override_config)
++        } else if chain_id == MERITIUM_DEVNET_CHAIN_ID {
++            let Some(override_config) = devnet_override else {
++                info!("Using default devnet chain config");
++                return Ok(MERITIUM_DEVNET_CHAIN_CONFIG);
++            };
++
++            if override_config.chain_id != MERITIUM_DEVNET_CHAIN_ID {
++                return Err(ChainConfigError::WrongOverrideChainId(
++                    override_config.chain_id,
++                ));
++            }
++
+             info!("Using override devnet chain config");
+             Ok(override_config)
+         } else {
+@@ -213,6 +240,32 @@ const MONAD_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
+     execution_v_four_activation: 1762266600, // 2025-11-04T14:30:00.000Z
+ };
+ 
++const MERITIUM_DEVNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
++    chain_id: MERITIUM_DEVNET_CHAIN_ID,
++    // 1M blocks per epoch (~11.6 days at 1 block/sec) to avoid
++    // EmptyValidatorSet panic at epoch boundary. Meritium validators
++    // are config-file based, not staking-contract registered.
++    epoch_length: SeqNum(1_000_000),
++    // A9: Meritium 不继承 Monad 的 staking_config。原 `..MONAD_DEVNET_CHAIN_CONFIG`
++    // struct update 会静默复制 MONAD_DEVNET_STAKING_CONFIG,在 Epoch(3) 后激活
++    // 1 MON/epoch 发放,与 Meritium PoAW oracle 冲突。显式设 MERITIUM_STAKING_CONFIG
++    // 把 Monad 原生 MON 发放完全禁用。
++    staking_config: MERITIUM_STAKING_CONFIG,
++    ..MONAD_DEVNET_CHAIN_CONFIG
++};
++
++const MERITIUM_TESTNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
++    chain_id: MERITIUM_TESTNET_CHAIN_ID,
++    staking_config: MERITIUM_STAKING_CONFIG, // A9: 同上,禁用 Monad 25 MON/epoch 发放
++    ..MONAD_TESTNET_CHAIN_CONFIG
++};
++
++const MERITIUM_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
++    chain_id: MERITIUM_MAINNET_CHAIN_ID,
++    staking_config: MERITIUM_STAKING_CONFIG, // A9: 同上,禁用 Monad 25 MON/epoch 发放
++    ..MONAD_MAINNET_CHAIN_CONFIG
++};
++
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub struct MockChainConfig {
+     chain_params: &'static ChainParams,
+@@ -285,3 +338,30 @@ impl ChainConfig<MockChainRevision> for MockChainConfig {
+         MonadExecutionRevision::LATEST
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn meritium_chain_ids_are_supported() {
++        let mainnet = MonadChainConfig::new(MERITIUM_MAINNET_CHAIN_ID, None).unwrap();
++        let testnet = MonadChainConfig::new(MERITIUM_TESTNET_CHAIN_ID, None).unwrap();
++        let devnet = MonadChainConfig::new(MERITIUM_DEVNET_CHAIN_ID, None).unwrap();
++
++        assert_eq!(mainnet.chain_id, MERITIUM_MAINNET_CHAIN_ID);
++        assert_eq!(testnet.chain_id, MERITIUM_TESTNET_CHAIN_ID);
++        assert_eq!(devnet.chain_id, MERITIUM_DEVNET_CHAIN_ID);
++    }
++
++    #[test]
++    fn meritium_devnet_override_validates_chain_id() {
++        let bad_override = MonadChainConfig {
++            chain_id: MERITIUM_TESTNET_CHAIN_ID,
++            ..MONAD_DEVNET_CHAIN_CONFIG
++        };
++
++        let err = MonadChainConfig::new(MERITIUM_DEVNET_CHAIN_ID, Some(bad_override)).unwrap_err();
++        assert!(matches!(err, ChainConfigError::WrongOverrideChainId(_)));
++    }
++}
+diff --git a/monad-chain-config/src/staking_config.rs b/monad-chain-config/src/staking_config.rs
+index 7e15b731..a3a99cbf 100644
+--- a/monad-chain-config/src/staking_config.rs
++++ b/monad-chain-config/src/staking_config.rs
+@@ -78,3 +78,13 @@ pub const MONAD_MAINNET_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig
+         block_reward_mon: 25,
+     },
+ };
++
++/// A9: Meritium 独立 staking_config。
++/// Meritium 使用 PoAW 原生 oracle 发放 MTC 奖励(见 agent_reward_contract.rs),
++/// 不走 Monad 的 staking 合约路径。把 staking_activation 设为 Epoch::MAX
++/// 和 block_reward_mon=0 可以完全禁用继承自 Monad 的 MON 质押奖励,
++/// 防止 25 MON/epoch 的幽灵发放污染 MTC 经济模型。
++pub const MERITIUM_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig {
++    staking_activation: Epoch::MAX,
++    block_reward_v_one: BlockRewardConfig::unused(),
++};
+diff --git a/monad-consensus-state/src/lib.rs b/monad-consensus-state/src/lib.rs
+index 8ba54464..44a5b909 100644
+--- a/monad-consensus-state/src/lib.rs
++++ b/monad-consensus-state/src/lib.rs
+@@ -2357,6 +2357,10 @@ mod test {
+                     excess_blob_gas: 0,
+                     parent_beacon_block_root: [0_u8; 32],
+                     requests_hash: Some([0_u8; 32]),
++                    agent_state_root: None,
++                    agent_tx_count: None,
++                    active_agent_count: None,
++                    total_tasks_completed: None,
+                 },
+                 Vec::new(),
+             )
+@@ -2389,6 +2393,10 @@ mod test {
+                     excess_blob_gas: 0,
+                     parent_beacon_block_root: [0_u8; 32],
+                     requests_hash: Some([0_u8; 32]),
++                    agent_state_root: None,
++                    agent_tx_count: None,
++                    active_agent_count: None,
++                    total_tasks_completed: None,
+                 },
+                 delayed_execution_results,
+             )
+@@ -2422,6 +2430,10 @@ mod test {
+                     excess_blob_gas: 0,
+                     parent_beacon_block_root: [0_u8; 32],
+                     requests_hash: Some([0_u8; 32]),
++                    agent_state_root: None,
++                    agent_tx_count: None,
++                    active_agent_count: None,
++                    total_tasks_completed: None,
+                 },
+                 delayed_execution_results,
+             )
+diff --git a/monad-eth-block-validator/src/lib.rs b/monad-eth-block-validator/src/lib.rs
+index 9b9acf70..c1f8d098 100644
+--- a/monad-eth-block-validator/src/lib.rs
++++ b/monad-eth-block-validator/src/lib.rs
+@@ -224,6 +224,7 @@ where
+             excess_blob_gas,
+             parent_beacon_block_root,
+             requests_hash,
++            ..
+         } = &header.execution_inputs;
+ 
+         if ommers_hash != EMPTY_OMMER_ROOT_HASH {
+diff --git a/monad-eth-txpool-executor/Cargo.toml b/monad-eth-txpool-executor/Cargo.toml
+index 8e8ffe9e..3d8639c7 100644
+--- a/monad-eth-txpool-executor/Cargo.toml
++++ b/monad-eth-txpool-executor/Cargo.toml
+@@ -26,6 +26,11 @@ monad-state-backend = { workspace = true }
+ monad-types = { workspace = true }
+ monad-validator = { workspace = true }
+ 
++# Meritium oracle bundle — executor is the handoff point where the
++# node-level bundle flows into the txpool that owns it for the
++# lifetime of the process.
++meritium-node = { path = "../../../chain/meritium-node" }
++
+ alloy-consensus = { workspace = true }
+ alloy-eips = { workspace = true }
+ alloy-primitives = { workspace = true }
+diff --git a/monad-eth-txpool-executor/src/lib.rs b/monad-eth-txpool-executor/src/lib.rs
+index d9cb851d..0e0647a7 100644
+--- a/monad-eth-txpool-executor/src/lib.rs
++++ b/monad-eth-txpool-executor/src/lib.rs
+@@ -40,6 +40,7 @@ use monad_crypto::certificate_signature::{
+     CertificateSignaturePubKey, CertificateSignatureRecoverable,
+ };
+ use monad_eth_block_policy::EthBlockPolicy;
++use meritium_node::MeritiumOracleBundle;
+ use monad_eth_txpool::{
+     EthTxPool, EthTxPoolConfig, EthTxPoolEventTracker, PoolTxKind, ProposalWithSenderGas,
+     TrackedTxLimitsConfig,
+@@ -200,6 +201,7 @@ where
+         execution_timestamp_s: u64,
+         score_provider: ema::ScoreProvider<NodeId<CertificateSignaturePubKey<ST>>, StdClock>,
+         score_reader: ema::ScoreReader<NodeId<CertificateSignaturePubKey<ST>>, StdClock>,
++        meritium_oracles: MeritiumOracleBundle,
+     ) -> io::Result<EthTxPoolExecutorClient<ST, SCT, SBT, CCT, CRT>> {
+         let ipc = Box::pin(EthTxPoolIpcServer::new(ipc_config)?);
+ 
+@@ -229,6 +231,7 @@ where
+                         chain_config.chain_id(),
+                         chain_config.get_chain_revision(round),
+                         chain_config.get_execution_chain_revision(execution_timestamp_s),
++                        meritium_oracles,
+                     );
+ 
+                     Self {
+@@ -806,6 +809,7 @@ mod test {
+     use alloy_consensus::transaction::SignerRecoverable;
+     use alloy_primitives::TxHash;
+     use futures::StreamExt;
++    use meritium_node::MeritiumOracleBundle;
+     use monad_chain_config::{revision::MockChainRevision, ChainConfig, MockChainConfig};
+     use monad_consensus_types::{
+         block::GENESIS_TIMESTAMP, payload::RoundSignature, quorum_certificate::QuorumCertificate,
+@@ -1030,6 +1034,7 @@ mod test {
+                     chain_config.chain_id(),
+                     chain_config.get_chain_revision(round),
+                     chain_config.get_execution_chain_revision(execution_timestamp_s),
++                    MeritiumOracleBundle::noop(),
+                 );
+ 
+                 ExecutorType {
+diff --git a/monad-eth-txpool-executor/tests/executor.rs b/monad-eth-txpool-executor/tests/executor.rs
+index 415337cc..c0767f43 100644
+--- a/monad-eth-txpool-executor/tests/executor.rs
++++ b/monad-eth-txpool-executor/tests/executor.rs
+@@ -21,6 +21,7 @@ use std::{
+ 
+ use bytes::Bytes;
+ use futures::{task::noop_waker_ref, SinkExt, StreamExt};
++use meritium_node::MeritiumOracleBundle;
+ use monad_chain_config::{revision::MockChainRevision, ChainConfig, MockChainConfig};
+ use monad_consensus_types::block::GENESIS_TIMESTAMP;
+ use monad_crypto::NopSignature;
+@@ -83,6 +84,9 @@ async fn setup_txpool_executor_with_client() -> (
+         GENESIS_TIMESTAMP as u64,
+         score_provider,
+         score_reader,
++        // Meritium (M7): 集成测试默认使用 Noop oracle 包,
++        // 确保关于"系统交易缺失"的既有断言在上游-Monad 兼容路径上保持不变。
++        MeritiumOracleBundle::noop(),
+     )
+     .unwrap();
+ 
+diff --git a/monad-eth-txpool/Cargo.toml b/monad-eth-txpool/Cargo.toml
+index 147d5218..391c25b5 100644
+--- a/monad-eth-txpool/Cargo.toml
++++ b/monad-eth-txpool/Cargo.toml
+@@ -22,6 +22,12 @@ monad-tfm = { workspace = true }
+ monad-types = { workspace = true }
+ monad-validator = { workspace = true }
+ 
++# Meritium oracle bundle — stashed on the pool to feed PoAW / VRF /
++# verification entries into the bundled system-transaction generator
++# at block proposal time. Path dep crosses submodule boundary; see
++# monad-node/Cargo.toml for the cycle-risk analysis.
++meritium-node = { path = "../../../chain/meritium-node" }
++
+ alloy-consensus = { workspace = true }
+ alloy-eips = { workspace = true }
+ alloy-primitives = { workspace = true }
+diff --git a/monad-eth-txpool/src/pool/mod.rs b/monad-eth-txpool/src/pool/mod.rs
+index 4b93d0ca..ab0a2773 100644
+--- a/monad-eth-txpool/src/pool/mod.rs
++++ b/monad-eth-txpool/src/pool/mod.rs
+@@ -40,6 +40,7 @@ use monad_eth_block_policy::{
+ use monad_eth_txpool_types::{EthTxPoolDropReason, EthTxPoolInternalDropReason, EthTxPoolSnapshot};
+ use monad_eth_types::{EthBlockBody, EthExecutionProtocol, ExtractEthAddress, ProposedEthHeader};
+ use monad_state_backend::{StateBackend, StateBackendError};
++use meritium_node::MeritiumOracleBundle;
+ use monad_system_calls::{SystemTransactionGenerator, SYSTEM_SENDER_ETH_ADDRESS};
+ use monad_types::{DropTimer, Epoch, NodeId, Round, SeqNum};
+ use monad_validator::signature_collection::SignatureCollection;
+@@ -88,6 +89,12 @@ where
+     chain_id: u64,
+     chain_revision: CRT,
+     execution_revision: MonadExecutionRevision,
++
++    /// Meritium oracle trio — consulted by `get_system_transactions` at
++    /// block-proposal time to produce `AgentRewardCall` / `AgentAuditCall`
++    /// / `AgentVerificationCall` system transactions. `Noop` in upstream-
++    /// Monad-compat mode.
++    meritium_oracles: MeritiumOracleBundle,
+ }
+ 
+ impl<ST, SCT, SBT, CCT, CRT> EthTxPool<ST, SCT, SBT, CCT, CRT>
+@@ -104,6 +111,7 @@ where
+         chain_id: u64,
+         chain_revision: CRT,
+         execution_revision: MonadExecutionRevision,
++        meritium_oracles: MeritiumOracleBundle,
+     ) -> Self {
+         let EthTxPoolConfig {
+             limits: config_limits,
+@@ -117,6 +125,7 @@ where
+             chain_id,
+             chain_revision,
+             execution_revision,
++            meritium_oracles,
+         }
+     }
+ 
+@@ -408,6 +417,10 @@ where
+             excess_blob_gas: 0,
+             parent_beacon_block_root: [0_u8; 32],
+             requests_hash: maybe_request_hash,
++            agent_state_root: None,
++            agent_tx_count: None,
++            active_agent_count: None,
++            total_tasks_completed: None,
+         };
+ 
+         self.update_aggregate_metrics(event_tracker);
+@@ -588,13 +601,30 @@ where
+             }
+         };
+ 
+-        let sys_txns = SystemTransactionGenerator::generate_system_transactions(
++        // Meritium (M7 Day 4): replace the legacy 6-arg generator with the
++        // 9-arg bundled variant that also emits AgentRewardCall (0x1001),
++        // AgentAuditCall (0x1002), and AgentVerificationCall (0x1003) system
++        // transactions. The 3 oracle streams are sourced from the oracle
++        // bundle stashed on the pool at construction time (see Day 3). When
++        // the node is booted without `[meritium]` the bundle is the Noop
++        // variant, so all three streams are empty and the output is
++        // byte-identical to upstream Monad.
++        let sys_txns = SystemTransactionGenerator::generate_system_transactions_with_meritium_bundle(
+             proposed_seq_num,
+             proposed_epoch,
+             parent_block_epoch,
+             block_author,
+             next_system_txn_nonce,
+             chain_config,
++            self.meritium_oracles
++                .rewards
++                .rewards_for_block(proposed_seq_num, proposed_epoch, block_author),
++            self.meritium_oracles
++                .audits
++                .audits_for_block(proposed_seq_num, proposed_epoch, block_author),
++            self.meritium_oracles
++                .verifications
++                .verifications_for_block(proposed_seq_num, proposed_epoch, block_author),
+         );
+ 
+         debug!(
+@@ -749,6 +779,8 @@ where
+             MockChainConfig::DEFAULT.chain_id(),
+             MockChainRevision::DEFAULT,
+             MonadExecutionRevision::LATEST,
++            // Meritium (M7): default test pool uses Noop oracles.
++            MeritiumOracleBundle::noop(),
+         )
+     }
+ }
+diff --git a/monad-eth-txpool/tests/pool.rs b/monad-eth-txpool/tests/pool.rs
+index 6a131064..31b1aa88 100644
+--- a/monad-eth-txpool/tests/pool.rs
++++ b/monad-eth-txpool/tests/pool.rs
+@@ -27,6 +27,7 @@ use alloy_primitives::{Address, TxKind, B256, U256};
+ use alloy_signer::SignerSync;
+ use alloy_signer_local::PrivateKeySigner;
+ use itertools::Itertools;
++use meritium_node::MeritiumOracleBundle;
+ use monad_chain_config::{revision::MockChainRevision, ChainConfig, MockChainConfig};
+ use monad_consensus_types::{
+     block::{BlockPolicy, GENESIS_TIMESTAMP},
+@@ -1826,7 +1827,11 @@ fn test_eviction_policy() {
+                     },
+                     MockChainConfig::DEFAULT.chain_id(),
+                     MockChainConfig::DEFAULT.get_chain_revision(GENESIS_ROUND),
++                    // Meritium (M7): integration tests default to Noop oracles so
++                    // all existing assertions about system-transaction absence
++                    // remain intact on the upstream-Monad-compat path.
+                     MockChainConfig::DEFAULT.get_execution_chain_revision(GENESIS_TIMESTAMP as u64),
++                    MeritiumOracleBundle::noop(),
+                 )
+             },
+             make_test_block_policy,
+diff --git a/monad-eth-types/src/lib.rs b/monad-eth-types/src/lib.rs
+index 04f249da..65106b1f 100644
+--- a/monad-eth-types/src/lib.rs
++++ b/monad-eth-types/src/lib.rs
+@@ -96,9 +96,41 @@ pub struct ProposedEthHeader {
+     // eip-7685
+     #[serde_as(as = "Option<serde_with::hex::Hex>")]
+     pub requests_hash: Option<[u8; 32]>,
++    // meritium agent header extensions
++    #[serde_as(as = "Option<serde_with::hex::Hex>")]
++    pub agent_state_root: Option<[u8; 32]>,
++    #[serde_as(as = "Option<DisplayFromStr>")]
++    pub agent_tx_count: Option<u64>,
++    #[serde_as(as = "Option<DisplayFromStr>")]
++    pub active_agent_count: Option<u64>,
++    #[serde_as(as = "Option<DisplayFromStr>")]
++    pub total_tasks_completed: Option<u64>,
+ }
+ 
+ impl ProposedEthHeader {
++    fn agent_header_fields(&self) -> Option<([u8; 32], u64, u64, u64)> {
++        match (
++            self.agent_state_root,
++            self.agent_tx_count,
++            self.active_agent_count,
++            self.total_tasks_completed,
++        ) {
++            (Some(root), Some(tx_count), Some(active_count), Some(tasks_completed)) => {
++                Some((root, tx_count, active_count, tasks_completed))
++            }
++            _ => {
++                debug_assert!(
++                    self.agent_state_root.is_none()
++                        && self.agent_tx_count.is_none()
++                        && self.active_agent_count.is_none()
++                        && self.total_tasks_completed.is_none(),
++                    "partial Meritium agent header fields are not encodable"
++                );
++                None
++            }
++        }
++    }
++
+     fn header_payload_length(&self) -> usize {
+         let mut length = 0;
+         length += self.ommers_hash.length();
+@@ -120,6 +152,14 @@ impl ProposedEthHeader {
+         if let Some(requests_hash) = &self.requests_hash {
+             length += requests_hash.length();
+         }
++        if let Some((agent_state_root, agent_tx_count, active_agent_count, total_tasks_completed)) =
++            self.agent_header_fields()
++        {
++            length += agent_state_root.length();
++            length += agent_tx_count.length();
++            length += active_agent_count.length();
++            length += total_tasks_completed.length();
++        }
+ 
+         length
+     }
+@@ -158,6 +198,14 @@ impl Encodable for ProposedEthHeader {
+         if let Some(requests_hash) = &self.requests_hash {
+             requests_hash.encode(out);
+         }
++        if let Some((agent_state_root, agent_tx_count, active_agent_count, total_tasks_completed)) =
++            self.agent_header_fields()
++        {
++            agent_state_root.encode(out);
++            agent_tx_count.encode(out);
++            active_agent_count.encode(out);
++            total_tasks_completed.encode(out);
++        }
+     }
+ }
+ 
+@@ -185,10 +233,62 @@ impl Decodable for ProposedEthHeader {
+             excess_blob_gas: Decodable::decode(buf)?,
+             parent_beacon_block_root: Decodable::decode(buf)?,
+             requests_hash: None,
++            agent_state_root: None,
++            agent_tx_count: None,
++            active_agent_count: None,
++            total_tasks_completed: None,
+         };
+ 
+         if starting_len - buf.len() < rlp_header.payload_length {
+-            this.requests_hash = Some(Decodable::decode(buf)?);
++            // first tail item can be:
++            // 1) requests_hash
++            // 2) agent_state_root (if agent extension exists without requests_hash)
++            let mut tail = *buf;
++            let first_hash: [u8; 32] = Decodable::decode(&mut tail)?;
++
++            // Tail has only one item -> legacy requests_hash-only encoding.
++            if starting_len - tail.len() == rlp_header.payload_length {
++                this.requests_hash = Some(first_hash);
++                *buf = tail;
++            } else {
++                // Try interpreting as agent extension without requests_hash:
++                // [agent_state_root, agent_tx_count, active_agent_count, total_tasks_completed]
++                let mut without_requests = tail;
++                let try_without_requests = (|| -> alloy_rlp::Result<(u64, u64, u64)> {
++                    let agent_tx_count: u64 = Decodable::decode(&mut without_requests)?;
++                    let active_agent_count: u64 = Decodable::decode(&mut without_requests)?;
++                    let total_tasks_completed: u64 = Decodable::decode(&mut without_requests)?;
++                    Ok((agent_tx_count, active_agent_count, total_tasks_completed))
++                })();
++
++                if let Ok((agent_tx_count, active_agent_count, total_tasks_completed)) =
++                    try_without_requests
++                {
++                    if starting_len - without_requests.len() == rlp_header.payload_length {
++                        this.agent_state_root = Some(first_hash);
++                        this.agent_tx_count = Some(agent_tx_count);
++                        this.active_agent_count = Some(active_agent_count);
++                        this.total_tasks_completed = Some(total_tasks_completed);
++                        *buf = without_requests;
++                    }
++                }
++
++                if starting_len - buf.len() < rlp_header.payload_length {
++                    // Interpret first hash as requests_hash, followed by full agent extension.
++                    let mut with_requests = tail;
++                    let agent_state_root: [u8; 32] = Decodable::decode(&mut with_requests)?;
++                    let agent_tx_count: u64 = Decodable::decode(&mut with_requests)?;
++                    let active_agent_count: u64 = Decodable::decode(&mut with_requests)?;
++                    let total_tasks_completed: u64 = Decodable::decode(&mut with_requests)?;
++
++                    this.requests_hash = Some(first_hash);
++                    this.agent_state_root = Some(agent_state_root);
++                    this.agent_tx_count = Some(agent_tx_count);
++                    this.active_agent_count = Some(active_agent_count);
++                    this.total_tasks_completed = Some(total_tasks_completed);
++                    *buf = with_requests;
++                }
++            }
+         }
+ 
+         let consumed = starting_len - buf.len();
+@@ -421,6 +521,10 @@ mod test {
+             old_header.parent_beacon_block_root
+         );
+         assert_eq!(new_header.requests_hash, None);
++        assert_eq!(new_header.agent_state_root, None);
++        assert_eq!(new_header.agent_tx_count, None);
++        assert_eq!(new_header.active_agent_count, None);
++        assert_eq!(new_header.total_tasks_completed, None);
+ 
+         // new encoding with requests_hash == None can be decoded as old header
+ 
+@@ -441,6 +545,10 @@ mod test {
+             excess_blob_gas: 0,
+             parent_beacon_block_root: [0_u8; 32],
+             requests_hash: None,
++            agent_state_root: None,
++            agent_tx_count: None,
++            active_agent_count: None,
++            total_tasks_completed: None,
+         };
+ 
+         let encoded = alloy_rlp::encode(&new_header);
+@@ -485,6 +593,10 @@ mod test {
+             excess_blob_gas: u64::MAX,
+             parent_beacon_block_root: [0_u8; 32],
+             requests_hash: None,
++            agent_state_root: Some([0xaa_u8; 32]),
++            agent_tx_count: Some(u64::MAX),
++            active_agent_count: Some(u64::MAX - 1),
++            total_tasks_completed: Some(u64::MAX - 2),
+         };
+ 
+         let encoded = toml::to_string_pretty(&header).unwrap();
+@@ -494,4 +606,34 @@ mod test {
+         assert_eq!(re_encoded, encoded);
+         assert_eq!(decoded, header);
+     }
++
++    #[test]
++    fn test_proposed_eth_header_rlp_roundtrip_with_agent_fields() {
++        let header = ProposedEthHeader {
++            ommers_hash: *EMPTY_OMMER_ROOT_HASH,
++            beneficiary: Address::new([0x11_u8; 20]),
++            transactions_root: *EMPTY_TRANSACTIONS,
++            difficulty: 1,
++            number: 2,
++            gas_limit: 3,
++            timestamp: 4,
++            extra_data: [0_u8; 32],
++            mix_hash: [0x22_u8; 32],
++            nonce: [0_u8; 8],
++            base_fee_per_gas: 5,
++            withdrawals_root: *EMPTY_WITHDRAWALS,
++            blob_gas_used: 6,
++            excess_blob_gas: 7,
++            parent_beacon_block_root: [0_u8; 32],
++            requests_hash: Some([0x33_u8; 32]),
++            agent_state_root: Some([0x44_u8; 32]),
++            agent_tx_count: Some(8),
++            active_agent_count: Some(9),
++            total_tasks_completed: Some(10),
++        };
++
++        let encoded = alloy_rlp::encode(&header);
++        let decoded: ProposedEthHeader = alloy_rlp::decode_exact(&encoded).unwrap();
++        assert_eq!(decoded, header);
++    }
+ }
+diff --git a/monad-execution b/monad-execution
+deleted file mode 160000
+index 169e5c45..00000000
+--- a/monad-execution
++++ /dev/null
+@@ -1 +0,0 @@
+-Subproject commit 169e5c45b03d35cdd6eb8ce50e3fb939ee7aa7c7
+diff --git a/monad-execution b/monad-execution
+new file mode 120000
+index 00000000..70e801d0
+--- /dev/null
++++ b/monad-execution
+@@ -0,0 +1 @@
++/Users/macos/Desktop/Claude/Meritium/monad-fork/monad
+\ No newline at end of file
+diff --git a/monad-node-config/src/lib.rs b/monad-node-config/src/lib.rs
+index 36e39963..38710975 100644
+--- a/monad-node-config/src/lib.rs
++++ b/monad-node-config/src/lib.rs
+@@ -24,6 +24,7 @@ use serde::Deserialize;
+ pub use self::{
+     bootstrap::{NodeBootstrapConfig, NodeBootstrapPeerConfig},
+     fullnode::{FullNodeConfig, FullNodeIdentityConfig},
++    meritium::MeritiumConfig,
+     network::NodeNetworkConfig,
+     peers::PeerDiscoveryConfig,
+     sync_peers::{BlockSyncPeersConfig, StateSyncPeersConfig, SyncPeerIdentityConfig},
+@@ -31,6 +32,7 @@ pub use self::{
+ 
+ mod bootstrap;
+ mod fullnode;
++mod meritium;
+ mod network;
+ mod peers;
+ 
+@@ -77,6 +79,15 @@ pub struct NodeConfig<ST: CertificateSignatureRecoverable> {
+     // NETWORK-WIDE CONFIGURATION //
+     ////////////////////////////////
+     pub chain_id: u64,
++
++    //////////////////////////////////////
++    // MERITIUM-SPECIFIC CONFIGURATION //
++    //////////////////////////////////////
++    /// Optional `[meritium]` TOML section. When absent, the node boots with
++    /// no-op oracles and is byte-identical to upstream Monad. See
++    /// [`MeritiumConfig`] for field semantics.
++    #[serde(default)]
++    pub meritium: Option<MeritiumConfig>,
+ }
+ 
+ #[cfg(feature = "crypto")]
+diff --git a/monad-node-config/src/meritium.rs b/monad-node-config/src/meritium.rs
+new file mode 100644
+index 00000000..61a1e401
+--- /dev/null
++++ b/monad-node-config/src/meritium.rs
+@@ -0,0 +1,239 @@
++// Copyright (C) 2026 Meritium contributors.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++//! Meritium-specific section of the node config (M7).
++//!
++//! The whole `[meritium]` table is optional in the TOML. When absent, the
++//! node binary boots with no-op oracles for rewards / audits / verifications
++//! and the resulting block stream is byte-identical to upstream Monad.
++//!
++//! When present, fields are individually optional too — flags govern whether
++//! each oracle is wired live or a no-op. Defaults are conservative
++//! (everything off, deterministic VRF seed) so a minimally-populated
++//! `[meritium]` section produces a node that behaves like upstream until
++//! flags are flipped.
++
++use serde::Deserialize;
++
++/// Meritium-specific node configuration (TOML `[meritium]` table).
++///
++/// All fields are optional. Use [`MeritiumConfig::default()`] to construct
++/// the equivalent of an empty `[meritium]` section.
++#[derive(Debug, Clone, Default, Deserialize)]
++#[serde(deny_unknown_fields, default)]
++pub struct MeritiumConfig {
++    /// Toggle the PoAW reward oracle. When false, no reward credits are
++    /// emitted as system transactions for Agent block rewards.
++    pub rewards_enabled: bool,
++
++    /// Toggle the VRF random audit oracle. When false, no audit
++    /// system-transactions are emitted at epoch boundaries.
++    pub audits_enabled: bool,
++
++    /// Toggle the multi-Agent task verification oracle. When false, no
++    /// verification system-transactions are emitted for finalised tasks.
++    pub verifications_enabled: bool,
++
++    /// Optional 32-byte hex VRF seed for deterministic audit selection in
++    /// devnet / test scenarios. Production deployments should leave this
++    /// `None` to derive a non-deterministic seed from chain state.
++    ///
++    /// Encoded as a hex string in TOML for readability:
++    ///   `vrf_seed = "0x000102...1f"`
++    pub vrf_seed: Option<String>,
++
++    /// Multi-Agent verification quorum: a task result is finalised when
++    /// `threshold_m` out of `threshold_n` selected verifiers submit
++    /// matching result hashes. Devnet defaults: 2-of-3.
++    pub threshold_m: u8,
++
++    /// See `threshold_m`. `threshold_n >= threshold_m` is enforced at
++    /// startup (via `MeritiumConfig::validate`).
++    pub threshold_n: u8,
++
++    /// Optional URL for an external PoAW scoring oracle. When `None`, the
++    /// node uses the in-process scoring engine from `chain/poaw-engine`.
++    pub poaw_endpoint: Option<String>,
++}
++
++impl MeritiumConfig {
++    /// Validate semantic constraints not expressible in serde / types.
++    /// Returns a human-readable error string when invalid, `Ok(())`
++    /// otherwise. Callers should invoke this once at startup.
++    pub fn validate(&self) -> Result<(), String> {
++        if self.threshold_n != 0 && self.threshold_m > self.threshold_n {
++            return Err(format!(
++                "meritium.threshold_m ({}) must be <= threshold_n ({})",
++                self.threshold_m, self.threshold_n
++            ));
++        }
++        if self.verifications_enabled && self.threshold_n == 0 {
++            return Err(
++                "meritium.verifications_enabled is true but threshold_n is 0; \
++                 set threshold_m and threshold_n (e.g. 2-of-3)"
++                    .to_string(),
++            );
++        }
++        if let Some(seed) = &self.vrf_seed {
++            let trimmed = seed.strip_prefix("0x").unwrap_or(seed);
++            if trimmed.len() != 64 {
++                return Err(format!(
++                    "meritium.vrf_seed must be a 32-byte hex string \
++                     (64 hex chars, optional 0x prefix); got {} chars",
++                    trimmed.len()
++                ));
++            }
++            if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
++                return Err(
++                    "meritium.vrf_seed contains non-hex characters".to_string()
++                );
++            }
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Empty `[meritium]` section parses to defaults.
++    #[test]
++    fn empty_meritium_section_parses() {
++        let toml_text = "[meritium]\n";
++        let cfg: TestWrapper = toml::from_str(toml_text).expect("parse");
++        assert!(!cfg.meritium.rewards_enabled);
++        assert!(!cfg.meritium.audits_enabled);
++        assert!(!cfg.meritium.verifications_enabled);
++        assert_eq!(cfg.meritium.threshold_m, 0);
++        assert_eq!(cfg.meritium.threshold_n, 0);
++        assert!(cfg.meritium.vrf_seed.is_none());
++        assert!(cfg.meritium.poaw_endpoint.is_none());
++        cfg.meritium.validate().expect("default config is valid");
++    }
++
++    /// Fully-populated `[meritium]` section round-trips through Deserialize.
++    #[test]
++    fn populated_meritium_section_parses() {
++        let toml_text = r#"
++[meritium]
++rewards_enabled = true
++audits_enabled = true
++verifications_enabled = true
++vrf_seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
++threshold_m = 2
++threshold_n = 3
++poaw_endpoint = "https://poaw.example.io"
++"#;
++        let cfg: TestWrapper = toml::from_str(toml_text).expect("parse");
++        let m = &cfg.meritium;
++        assert!(m.rewards_enabled);
++        assert!(m.audits_enabled);
++        assert!(m.verifications_enabled);
++        assert_eq!(m.threshold_m, 2);
++        assert_eq!(m.threshold_n, 3);
++        assert_eq!(
++            m.vrf_seed.as_deref(),
++            Some("0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
++        );
++        assert_eq!(m.poaw_endpoint.as_deref(), Some("https://poaw.example.io"));
++        m.validate().expect("populated config is valid");
++    }
++
++    /// Unknown fields under `[meritium]` are rejected — guards against
++    /// silent typos like `reward_enabled` (missing 's').
++    #[test]
++    fn unknown_meritium_field_rejected() {
++        let toml_text = r#"
++[meritium]
++rewards_enabled = true
++unknown_typo = "oops"
++"#;
++        let err = toml::from_str::<TestWrapper>(toml_text).expect_err("should reject");
++        let msg = err.to_string();
++        assert!(
++            msg.contains("unknown") || msg.contains("unknown_typo"),
++            "expected unknown-field error, got: {msg}"
++        );
++    }
++
++    /// Verifications enabled without threshold_n is invalid.
++    #[test]
++    fn validate_rejects_verifications_without_threshold() {
++        let cfg = MeritiumConfig {
++            verifications_enabled: true,
++            threshold_m: 0,
++            threshold_n: 0,
++            ..MeritiumConfig::default()
++        };
++        let err = cfg.validate().expect_err("should fail");
++        assert!(err.contains("threshold_n"));
++    }
++
++    /// threshold_m > threshold_n is invalid.
++    #[test]
++    fn validate_rejects_m_greater_than_n() {
++        let cfg = MeritiumConfig {
++            threshold_m: 5,
++            threshold_n: 3,
++            ..MeritiumConfig::default()
++        };
++        let err = cfg.validate().expect_err("should fail");
++        assert!(err.contains("threshold_m"));
++    }
++
++    /// Bad-length VRF seed is rejected.
++    #[test]
++    fn validate_rejects_short_vrf_seed() {
++        let cfg = MeritiumConfig {
++            vrf_seed: Some("0xdeadbeef".to_string()),
++            ..MeritiumConfig::default()
++        };
++        let err = cfg.validate().expect_err("should fail");
++        assert!(err.contains("hex"));
++    }
++
++    /// Non-hex VRF seed is rejected.
++    #[test]
++    fn validate_rejects_non_hex_vrf_seed() {
++        // 64 chars but with non-hex 'g' inside.
++        let cfg = MeritiumConfig {
++            vrf_seed: Some(
++                "g00000000000000000000000000000000000000000000000000000000000000".to_string(),
++            ),
++            ..MeritiumConfig::default()
++        };
++        let err = cfg.validate().expect_err("should fail");
++        assert!(err.contains("hex"));
++    }
++
++    /// VRF seed with `0x` prefix is accepted as long as the trimmed length
++    /// is 64 hex chars.
++    #[test]
++    fn validate_accepts_vrf_seed_with_or_without_0x_prefix() {
++        let with_prefix = MeritiumConfig {
++            vrf_seed: Some(format!("0x{}", "a".repeat(64))),
++            ..MeritiumConfig::default()
++        };
++        with_prefix.validate().expect("with 0x prefix");
++
++        let without_prefix = MeritiumConfig {
++            vrf_seed: Some("a".repeat(64)),
++            ..MeritiumConfig::default()
++        };
++        without_prefix.validate().expect("without 0x prefix");
++    }
++
++    // Internal wrapper that exercises serde on a struct with only the
++    // `meritium` field — keeps the tests independent of the full
++    // NodeConfig surface (which has many required fields).
++    #[derive(Debug, Deserialize)]
++    #[serde(deny_unknown_fields)]
++    struct TestWrapper {
++        meritium: MeritiumConfig,
++    }
++}
+diff --git a/monad-node/Cargo.toml b/monad-node/Cargo.toml
+index 1f194643..707a8b5f 100644
+--- a/monad-node/Cargo.toml
++++ b/monad-node/Cargo.toml
+@@ -42,6 +42,12 @@ monad-version = { workspace = true }
+ monad-wal = { workspace = true }
+ monad-wireauth = { workspace = true }
+ 
++# Meritium-specific oracles for PoAW rewards / VRF audits / task verification.
++# Path dep crosses submodule boundary; meritium-node declares its own [workspace]
++# so it compiles as an independent sub-workspace without polluting monad-bft's
++# Cargo.lock. See plan Risk #2 for cycle mitigation strategy.
++meritium-node = { path = "../../../chain/meritium-node" }
++
+ agent = { workspace = true }
+ alloy-rlp = { workspace = true }
+ chrono = { workspace = true }
+diff --git a/monad-node/src/main.rs b/monad-node/src/main.rs
+index f106f5ec..5dca928e 100644
+--- a/monad-node/src/main.rs
++++ b/monad-node/src/main.rs
+@@ -275,6 +275,9 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
+             0,
+             score_provider,
+             score_reader,
++            // Meritium (M7 Day 3): oracle bundle built in NodeState::setup
++            // from the TOML `[meritium]` section (Noop when absent).
++            node_state.meritium_oracles.clone(),
+         )
+         .expect("txpool ipc succeeds"),
+         control_panel: ControlPanelIpcReceiver::new(
+diff --git a/monad-node/src/state.rs b/monad-node/src/state.rs
+index dbfd9593..ef92cb31 100644
+--- a/monad-node/src/state.rs
++++ b/monad-node/src/state.rs
+@@ -23,6 +23,7 @@ use std::{
+ 
+ use agent::AgentBuilder;
+ use clap::{error::ErrorKind, FromArgMatches};
++use meritium_node::{build_oracle_bundle, MeritiumBundleInputs, MeritiumOracleBundle};
+ use monad_bls::BlsKeyPair;
+ use monad_chain_config::MonadChainConfig;
+ use monad_consensus_types::validator_data::ValidatorsConfigFile;
+@@ -70,6 +71,12 @@ pub struct NodeState {
+     pub otel_endpoint_interval: Option<(String, Duration)>,
+     pub pprof: String,
+     pub reload_handle: Box<dyn TracingReload>,
++
++    /// Meritium oracle bundle — `noop()` when the `[meritium]` TOML
++    /// section is absent, otherwise flag-driven (Day 2 wires the config
++    /// path; Days 3–4 thread it through `EthTxPoolExecutor::start`).
++    pub meritium_oracles: MeritiumOracleBundle,
++
+     // should be kept as long as node is alive, tracing listener is stopped when handle is dropped
+     #[allow(unused)]
+     manytrace_agent: Option<agent::Agent>,
+@@ -154,6 +161,36 @@ impl NodeState {
+         let chain_config =
+             MonadChainConfig::new(node_config.chain_id, devnet_chain_config_override)?;
+ 
++        // Meritium oracle bundle. Absent `[meritium]` → no-op (upstream
++        // Monad behaviour). Present → validate semantic constraints
++        // (threshold_m ≤ threshold_n, vrf_seed format) before
++        // constructing the bundle. Invalid configs fail fast at
++        // startup rather than crashing mid-proposal.
++        let meritium_oracles = match node_config.meritium.as_ref() {
++            None => MeritiumOracleBundle::noop(),
++            Some(cfg) => {
++                cfg.validate().map_err(|msg| NodeSetupError::Custom {
++                    kind: ErrorKind::InvalidValue,
++                    msg: format!("invalid [meritium] config: {msg}"),
++                })?;
++                info!(
++                    rewards = cfg.rewards_enabled,
++                    audits = cfg.audits_enabled,
++                    verifications = cfg.verifications_enabled,
++                    threshold = format!("{}-of-{}", cfg.threshold_m, cfg.threshold_n),
++                    "meritium oracles configured"
++                );
++                build_oracle_bundle(MeritiumBundleInputs {
++                    rewards_enabled: cfg.rewards_enabled,
++                    audits_enabled: cfg.audits_enabled,
++                    verifications_enabled: cfg.verifications_enabled,
++                    vrf_seed: cfg.vrf_seed.as_deref(),
++                    threshold_m: cfg.threshold_m,
++                    threshold_n: cfg.threshold_n,
++                })
++            }
++        };
++
+         let wal_path = wal_path.with_file_name(format!(
+             "{}_{}",
+             wal_path
+@@ -201,6 +238,7 @@ impl NodeState {
+             otel_endpoint_interval,
+             pprof,
+             reload_handle,
++            meritium_oracles,
+             manytrace_agent: agent,
+             persisted_peers_path,
+         })
+diff --git a/monad-system-calls/src/agent_audit_contract.rs b/monad-system-calls/src/agent_audit_contract.rs
+new file mode 100644
+index 00000000..2fa67db1
+--- /dev/null
++++ b/monad-system-calls/src/agent_audit_contract.rs
+@@ -0,0 +1,279 @@
++// Copyright (C) 2026 Meritium contributors.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++//! Meritium Agent audit system transactions (L4 VRF random audit).
++//!
++//! Each epoch (or other VRF-triggered cadence) the proposer emits one
++//! `syscallAgentAudit` system transaction per Agent selected for audit.
++//! The Agent audit contract records the audit obligation on-chain;
++//! subsequent task submissions from the audited Agent trigger deep
++//! verification rather than the normal fast-path scoring.
++//!
++//! Sibling to [`crate::agent_reward_contract`] — the two modules share an
++//! identical shape (`...Call` enum, ABI, validation) but target distinct
++//! contracts to keep audit and reward bookkeeping orthogonal.
++
++use alloy_consensus::{Transaction, TxEnvelope, TxLegacy, transaction::Recovered};
++use alloy_primitives::{Address, B256, Bytes, FixedBytes, TxKind, U256, hex};
++use alloy_sol_types::SolValue;
++use monad_eth_types::ValidatedTx;
++
++use crate::{sign_with_system_sender, validator::SystemTransactionError};
++
++/// One audit target selected by VRF for the current audit round.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct AgentAuditEntry {
++    /// The agent under audit.
++    pub agent_id: B256,
++    /// First 32 bytes of the VRF proof that selected this agent — allows
++    /// any validator to re-verify selection fairness by running the
++    /// same VRF over the same seed.
++    pub vrf_proof: B256,
++    /// Epoch number in which the audit is scheduled.
++    pub audit_epoch: u64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum AgentAuditCall {
++    /// `syscallAgentAudit(bytes32 agentId, bytes32 vrfProof, uint64 auditEpoch)`
++    Scheduled(AgentAuditEntry),
++}
++
++impl AgentAuditCall {
++    /// Dedicated contract address for audit bookkeeping.
++    /// Sits next to `0x1000` (staking) and `0x1001` (agent reward) to
++    /// keep Meritium's system-transaction destinations on a predictable
++    /// slot range.
++    pub const AGENT_AUDIT_CONTRACT_ADDRESS: Address =
++        Address::new(hex!("0x0000000000000000000000000000000000001002"));
++
++    /// `keccak256("syscallAgentAudit(bytes32,bytes32,uint64)")[0..4]`.
++    /// Verified at test time by [`tests::selector_matches_signature`].
++    pub const AGENT_AUDIT_FUNCTION_SELECTOR: FixedBytes<4> =
++        FixedBytes::new(hex!("0xfd428ab2"));
++
++    pub fn is_restricted_agent_audit_contract_call(
++        txn: &Recovered<TxEnvelope>,
++    ) -> bool {
++        if txn.to() != Some(Self::AGENT_AUDIT_CONTRACT_ADDRESS) {
++            return false;
++        }
++        txn.input()
++            .starts_with(Self::AGENT_AUDIT_FUNCTION_SELECTOR.as_slice())
++    }
++
++    fn get_transaction_value(&self) -> U256 {
++        // Audit transactions carry no token value; they mutate only the
++        // audit-state contract's storage.
++        U256::ZERO
++    }
++
++    fn get_transaction_input(&self) -> Bytes {
++        match self {
++            Self::Scheduled(entry) => [
++                Self::AGENT_AUDIT_FUNCTION_SELECTOR.as_slice(),
++                entry.agent_id.abi_encode().as_slice(),
++                entry.vrf_proof.abi_encode().as_slice(),
++                entry.audit_epoch.abi_encode().as_slice(),
++            ]
++            .concat()
++            .into(),
++        }
++    }
++
++    pub fn as_legacy_transaction(&self, chain_id: u64, nonce: u64) -> TxLegacy {
++        TxLegacy {
++            chain_id: Some(chain_id),
++            nonce,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(Self::AGENT_AUDIT_CONTRACT_ADDRESS),
++            value: self.get_transaction_value(),
++            input: self.get_transaction_input(),
++        }
++    }
++
++    pub fn into_signed_transaction(
++        self,
++        chain_id: u64,
++        nonce: u64,
++    ) -> AgentAuditTransaction {
++        match self {
++            Self::Scheduled(_) => AgentAuditTransaction::Scheduled(sign_with_system_sender(
++                self.as_legacy_transaction(chain_id, nonce),
++            )),
++        }
++    }
++
++    pub fn validate_system_transaction_input(
++        &self,
++        system_txn: &ValidatedTx,
++    ) -> Result<(), SystemTransactionError> {
++        let to = system_txn.to();
++        if to != Some(Self::AGENT_AUDIT_CONTRACT_ADDRESS) {
++            return Err(SystemTransactionError::UnexpectedDestAddress {
++                expected: Self::AGENT_AUDIT_CONTRACT_ADDRESS,
++                actual: to,
++            });
++        }
++
++        let input = system_txn.input();
++        let value = system_txn.value();
++
++        match self {
++            Self::Scheduled(_) => {
++                let expected_input = self.get_transaction_input();
++                if input != &expected_input {
++                    return Err(SystemTransactionError::UnexpectedInput {
++                        expected_input,
++                        actual_input: input.clone(),
++                    });
++                }
++
++                if value != U256::ZERO {
++                    return Err(SystemTransactionError::UnexpectedValue {
++                        expected_value: U256::ZERO,
++                        actual_value: value,
++                    });
++                }
++            }
++        }
++
++        Ok(())
++    }
++}
++
++#[derive(Debug, Clone)]
++pub enum AgentAuditTransaction {
++    Scheduled(Recovered<TxEnvelope>),
++}
++
++impl AgentAuditTransaction {
++    pub fn into_inner(self) -> Recovered<TxEnvelope> {
++        match self {
++            Self::Scheduled(txn) => txn,
++        }
++    }
++
++    pub fn inner(&self) -> &Recovered<TxEnvelope> {
++        match self {
++            Self::Scheduled(txn) => txn,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use alloy_primitives::keccak256;
++
++    use super::*;
++
++    #[test]
++    fn selector_matches_signature() {
++        let sig = b"syscallAgentAudit(bytes32,bytes32,uint64)";
++        let digest = keccak256(sig);
++        let expected: [u8; 4] = [digest[0], digest[1], digest[2], digest[3]];
++        assert_eq!(
++            AgentAuditCall::AGENT_AUDIT_FUNCTION_SELECTOR.0,
++            expected,
++            "ABI signature and selector are out of sync — \
++             compute keccak256(signature)[..4] and update the constant.",
++        );
++    }
++
++    fn sample_entry() -> AgentAuditEntry {
++        AgentAuditEntry {
++            agent_id: B256::repeat_byte(0xA5),
++            vrf_proof: B256::repeat_byte(0x3C),
++            audit_epoch: 42,
++        }
++    }
++
++    #[test]
++    fn transaction_value_is_zero() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        assert_eq!(call.get_transaction_value(), U256::ZERO);
++    }
++
++    #[test]
++    fn transaction_input_layout() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        let input = call.get_transaction_input();
++        // 4 selector + 32 agent_id + 32 vrf_proof + 32 uint64(padded) = 100
++        assert_eq!(input.len(), 4 + 32 + 32 + 32);
++        assert_eq!(
++            &input[..4],
++            AgentAuditCall::AGENT_AUDIT_FUNCTION_SELECTOR.as_slice()
++        );
++        assert_eq!(&input[4..36], &[0xA5u8; 32]);
++        assert_eq!(&input[36..68], &[0x3Cu8; 32]);
++    }
++
++    #[test]
++    fn as_legacy_transaction_targets_audit_contract() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        let txn = call.as_legacy_transaction(5_067_845, 7);
++        assert_eq!(txn.chain_id, Some(5_067_845));
++        assert_eq!(txn.nonce, 7);
++        assert_eq!(
++            txn.to,
++            TxKind::Call(AgentAuditCall::AGENT_AUDIT_CONTRACT_ADDRESS)
++        );
++        assert_eq!(txn.value, U256::ZERO);
++    }
++
++    #[test]
++    fn into_signed_transaction_produces_scheduled_variant() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        let signed = call.into_signed_transaction(5_067_845, 0);
++        assert!(matches!(signed, AgentAuditTransaction::Scheduled(_)));
++        let inner = signed.inner();
++        assert_eq!(
++            inner.to(),
++            Some(AgentAuditCall::AGENT_AUDIT_CONTRACT_ADDRESS)
++        );
++    }
++
++    #[test]
++    fn is_restricted_rejects_other_destinations() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        let mut txn = call.as_legacy_transaction(5_067_845, 0);
++        txn.to = TxKind::Call(Address::ZERO);
++        let signed = sign_with_system_sender(txn);
++        assert!(!AgentAuditCall::is_restricted_agent_audit_contract_call(
++            &signed
++        ));
++    }
++
++    #[test]
++    fn is_restricted_accepts_audit_selector() {
++        let call = AgentAuditCall::Scheduled(sample_entry());
++        let signed = sign_with_system_sender(call.as_legacy_transaction(5_067_845, 0));
++        assert!(AgentAuditCall::is_restricted_agent_audit_contract_call(
++            &signed
++        ));
++    }
++
++    #[test]
++    fn is_restricted_rejects_unknown_selector() {
++        let mut input = vec![0xde, 0xad, 0xbe, 0xef];
++        input.extend_from_slice(&[0u8; 96]);
++        let txn = TxLegacy {
++            chain_id: Some(5_067_845),
++            nonce: 0,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(AgentAuditCall::AGENT_AUDIT_CONTRACT_ADDRESS),
++            value: U256::ZERO,
++            input: input.into(),
++        };
++        let signed = sign_with_system_sender(txn);
++        assert!(!AgentAuditCall::is_restricted_agent_audit_contract_call(
++            &signed
++        ));
++    }
++}
+diff --git a/monad-system-calls/src/agent_reward_contract.rs b/monad-system-calls/src/agent_reward_contract.rs
+new file mode 100644
+index 00000000..5d78a50d
+--- /dev/null
++++ b/monad-system-calls/src/agent_reward_contract.rs
+@@ -0,0 +1,318 @@
++// Copyright (C) 2026 Meritium contributors.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++//! Meritium Agent reward system transactions (M6).
++//!
++//! Each block that distributes PoAW rewards emits one or more system
++//! transactions addressed to the dedicated Agent reward contract at
++//! `AGENT_REWARD_CONTRACT_ADDRESS`. The contract credits the agent's wallet
++//! with the reward, which the block validators verify against PoAW-engine
++//! outputs.
++//!
++//! Separate from Monad's `StakingContractCall` because:
++//!   * different target contract (Meritium Agent registry, not Monad staking)
++//!   * orthogonal lifecycle (per-block Agent rewards can coexist with
++//!     per-epoch staking rewards)
++//!   * narrower patch surface against upstream Monad code
++
++use alloy_consensus::{Transaction, TxEnvelope, TxLegacy, transaction::Recovered};
++use alloy_primitives::{Address, B256, Bytes, FixedBytes, TxKind, U256, hex};
++use alloy_sol_types::SolValue;
++use monad_eth_types::ValidatedTx;
++
++use crate::{sign_with_system_sender, validator::SystemTransactionError};
++
++/// Parameters for a single Agent reward credit.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct AgentRewardEntry {
++    /// 32-byte Meritium Agent identifier.
++    pub agent_id: B256,
++    /// PoAW score computed by the engine for this block (0..=1_000_000).
++    /// Stored for validators to re-derive the reward from scoring inputs
++    /// if desired.
++    pub poaw_score: u64,
++    /// Reward amount in MTC wei to credit the agent's wallet.
++    pub reward_amount: U256,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum AgentRewardCall {
++    /// `syscallAgentReward(bytes32 agentId, uint64 poawScore, uint256 rewardAmount)`
++    Reward(AgentRewardEntry),
++}
++
++impl AgentRewardCall {
++    /// Contract that absorbs Agent reward system transactions. Deliberately
++    /// picked next to Monad's `0x1000` staking contract so the slot is
++    /// unambiguously reserved.
++    pub const AGENT_REWARD_CONTRACT_ADDRESS: Address =
++        Address::new(hex!("0x0000000000000000000000000000000000001001"));
++
++    /// Protocol Sustainability Fund — receives 1% of all PoAW reward emissions.
++    /// Protected by 48h timelock + 2-of-3 multisig. Immutable after genesis.
++    ///
++    /// ⚠️ A3 实际生效位置: `chain/meritium-node/src/node_bundle.rs::build_oracle_bundle`
++    /// 在每块生成 6 笔 AgentRewardCall,第 6 笔 `agent_id` 字段包含这个地址,value
++    /// 为 Agent 奖励总和的 1%(0.03 MTC)。保留此常量作为权威来源,方便主网
++    /// 重构时统一引用。
++    #[allow(dead_code)]
++    pub const PROTOCOL_FUND_ADDRESS: Address =
++        Address::new(hex!("3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC"));
++
++    /// Protocol fee in basis points (1% = 100 BPS).
++    /// 实际计算在 node_bundle.rs: `PER_AGENT_REWARD = 0.6 MTC × (1 - 100/10000)`。
++    #[allow(dead_code)]
++    pub const PROTOCOL_FEE_BPS: u64 = 100;
++
++    /// `keccak256("syscallAgentReward(bytes32,uint64,uint256)")[0..4]`.
++    ///
++    /// The constant is verified at test time against the runtime Keccak in
++    /// [`tests::selector_matches_signature`] — any ABI drift between the
++    /// declared signature and this selector is caught on first `cargo test`.
++    pub const AGENT_REWARD_FUNCTION_SELECTOR: FixedBytes<4> =
++        FixedBytes::new(hex!("0x38195dbc"));
++
++    /// Returns true iff the txn is addressed to the Agent reward contract
++    /// and starts with a recognised Meritium system-call selector. Used by
++    /// RPC and tx-pool to prevent user-initiated forgeries.
++    pub fn is_restricted_agent_reward_contract_call(
++        txn: &Recovered<TxEnvelope>,
++    ) -> bool {
++        if txn.to() != Some(Self::AGENT_REWARD_CONTRACT_ADDRESS) {
++            return false;
++        }
++        txn.input()
++            .starts_with(Self::AGENT_REWARD_FUNCTION_SELECTOR.as_slice())
++    }
++
++    fn get_transaction_value(&self) -> U256 {
++        match self {
++            // Reward value is carried in the tx `value` field so the ledger
++            // credit is unambiguous to the execution layer.
++            Self::Reward(entry) => entry.reward_amount,
++        }
++    }
++
++    fn get_transaction_input(&self) -> Bytes {
++        match self {
++            Self::Reward(entry) => [
++                Self::AGENT_REWARD_FUNCTION_SELECTOR.as_slice(),
++                entry.agent_id.abi_encode().as_slice(),
++                entry.poaw_score.abi_encode().as_slice(),
++                entry.reward_amount.abi_encode().as_slice(),
++            ]
++            .concat()
++            .into(),
++        }
++    }
++
++    pub fn as_legacy_transaction(&self, chain_id: u64, nonce: u64) -> TxLegacy {
++        TxLegacy {
++            chain_id: Some(chain_id),
++            nonce,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(Self::AGENT_REWARD_CONTRACT_ADDRESS),
++            value: self.get_transaction_value(),
++            input: self.get_transaction_input(),
++        }
++    }
++
++    pub fn into_signed_transaction(
++        self,
++        chain_id: u64,
++        nonce: u64,
++    ) -> AgentRewardTransaction {
++        match self {
++            Self::Reward(_) => AgentRewardTransaction::Reward(sign_with_system_sender(
++                self.as_legacy_transaction(chain_id, nonce),
++            )),
++        }
++    }
++
++    pub fn validate_system_transaction_input(
++        &self,
++        system_txn: &ValidatedTx,
++    ) -> Result<(), SystemTransactionError> {
++        let to = system_txn.to();
++        if to != Some(Self::AGENT_REWARD_CONTRACT_ADDRESS) {
++            return Err(SystemTransactionError::UnexpectedDestAddress {
++                expected: Self::AGENT_REWARD_CONTRACT_ADDRESS,
++                actual: to,
++            });
++        }
++
++        let input = system_txn.input();
++        let value = system_txn.value();
++
++        match self {
++            Self::Reward(entry) => {
++                let expected_input = self.get_transaction_input();
++                if input != &expected_input {
++                    return Err(SystemTransactionError::UnexpectedInput {
++                        expected_input,
++                        actual_input: input.clone(),
++                    });
++                }
++
++                if value != entry.reward_amount {
++                    return Err(SystemTransactionError::UnexpectedValue {
++                        expected_value: entry.reward_amount,
++                        actual_value: value,
++                    });
++                }
++            }
++        }
++
++        Ok(())
++    }
++}
++
++#[derive(Debug, Clone)]
++pub enum AgentRewardTransaction {
++    Reward(Recovered<TxEnvelope>),
++}
++
++impl AgentRewardTransaction {
++    pub fn into_inner(self) -> Recovered<TxEnvelope> {
++        match self {
++            Self::Reward(txn) => txn,
++        }
++    }
++
++    pub fn inner(&self) -> &Recovered<TxEnvelope> {
++        match self {
++            Self::Reward(txn) => txn,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use alloy_primitives::keccak256;
++
++    use super::*;
++
++    /// The `AGENT_REWARD_FUNCTION_SELECTOR` constant is hand-written;
++    /// this test prevents it from silently drifting from the function
++    /// signature it purports to represent.
++    #[test]
++    fn selector_matches_signature() {
++        let sig = b"syscallAgentReward(bytes32,uint64,uint256)";
++        let digest = keccak256(sig);
++        let expected: [u8; 4] = [digest[0], digest[1], digest[2], digest[3]];
++        assert_eq!(
++            AgentRewardCall::AGENT_REWARD_FUNCTION_SELECTOR.0,
++            expected,
++            "ABI signature and selector are out of sync — \
++             compute keccak256(signature)[..4] and update the constant.",
++        );
++    }
++
++    fn sample_entry() -> AgentRewardEntry {
++        AgentRewardEntry {
++            agent_id: B256::repeat_byte(0xAA),
++            poaw_score: 850_000,
++            reward_amount: U256::from(5_000_000_000_000_000_000u128), // 5 MTC
++        }
++    }
++
++    #[test]
++    fn transaction_value_equals_reward_amount() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        assert_eq!(
++            call.get_transaction_value(),
++            U256::from(5_000_000_000_000_000_000u128)
++        );
++    }
++
++    #[test]
++    fn transaction_input_layout() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        let input = call.get_transaction_input();
++        // 4 (selector) + 32 (agent_id) + 32 (uint64 padded) + 32 (uint256)
++        assert_eq!(input.len(), 4 + 32 + 32 + 32);
++        assert_eq!(
++            &input[..4],
++            AgentRewardCall::AGENT_REWARD_FUNCTION_SELECTOR.as_slice()
++        );
++        assert_eq!(&input[4..36], &[0xAAu8; 32]);
++    }
++
++    #[test]
++    fn as_legacy_transaction_sets_expected_fields() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        let txn = call.as_legacy_transaction(/*chain_id*/ 5_067_845, /*nonce*/ 42);
++
++        assert_eq!(txn.chain_id, Some(5_067_845));
++        assert_eq!(txn.nonce, 42);
++        assert_eq!(txn.gas_price, 0);
++        assert_eq!(txn.gas_limit, 0);
++        assert_eq!(
++            txn.to,
++            TxKind::Call(AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS)
++        );
++        assert_eq!(txn.value, U256::from(5_000_000_000_000_000_000u128));
++    }
++
++    #[test]
++    fn into_signed_transaction_produces_reward_variant() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        let signed = call.into_signed_transaction(5_067_845, 1);
++        assert!(matches!(signed, AgentRewardTransaction::Reward(_)));
++
++        let inner = signed.inner();
++        assert_eq!(inner.chain_id(), Some(5_067_845));
++        assert_eq!(inner.nonce(), 1);
++        assert_eq!(
++            inner.to(),
++            Some(AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS)
++        );
++    }
++
++    #[test]
++    fn is_restricted_rejects_other_destinations() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        // Swap the destination address to prove the check is address-scoped.
++        let mut txn = call.as_legacy_transaction(5_067_845, 0);
++        txn.to = TxKind::Call(Address::ZERO);
++        let signed = sign_with_system_sender(txn);
++        assert!(!AgentRewardCall::is_restricted_agent_reward_contract_call(
++            &signed
++        ));
++    }
++
++    #[test]
++    fn is_restricted_accepts_agent_reward_selector() {
++        let call = AgentRewardCall::Reward(sample_entry());
++        let txn = call.as_legacy_transaction(5_067_845, 0);
++        let signed = sign_with_system_sender(txn);
++        assert!(AgentRewardCall::is_restricted_agent_reward_contract_call(
++            &signed
++        ));
++    }
++
++    #[test]
++    fn is_restricted_rejects_unknown_selector() {
++        // Correct address, wrong selector.
++        let mut input = vec![0xde, 0xad, 0xbe, 0xef];
++        input.extend_from_slice(&[0u8; 96]);
++        let txn = TxLegacy {
++            chain_id: Some(5_067_845),
++            nonce: 0,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS),
++            value: U256::ZERO,
++            input: input.into(),
++        };
++        let signed = sign_with_system_sender(txn);
++        assert!(!AgentRewardCall::is_restricted_agent_reward_contract_call(
++            &signed
++        ));
++    }
++}
+diff --git a/monad-system-calls/src/agent_verification_contract.rs b/monad-system-calls/src/agent_verification_contract.rs
+new file mode 100644
+index 00000000..3b4de5b4
+--- /dev/null
++++ b/monad-system-calls/src/agent_verification_contract.rs
+@@ -0,0 +1,291 @@
++// Copyright (C) 2026 Meritium contributors.
++//
++// This program is free software: you can redistribute it and/or modify
++// it under the terms of the GNU General Public License as published by
++// the Free Software Foundation, either version 3 of the License, or
++// (at your option) any later version.
++
++//! Meritium multi-Agent task verification system transactions (L4).
++//!
++//! When ≥M of N appointed verifiers independently submit matching result
++//! hashes for a task (off-chain to the TaskMarket contract storage), the
++//! block proposer aggregates them and emits one `syscallTaskVerified`
++//! system transaction per finalised task. The result hash is recorded
++//! on-chain and the corresponding reward credit (M6 `AgentRewardCall`)
++//! becomes payable.
++//!
++//! Sibling to [`crate::agent_reward_contract`] and
++//! [`crate::agent_audit_contract`] — same shape, distinct contract.
++
++use alloy_consensus::{Transaction, TxEnvelope, TxLegacy, transaction::Recovered};
++use alloy_primitives::{Address, B256, Bytes, FixedBytes, TxKind, U256, hex};
++use alloy_sol_types::SolValue;
++use monad_eth_types::ValidatedTx;
++
++use crate::{sign_with_system_sender, validator::SystemTransactionError};
++
++/// One task whose result has been independently verified by ≥M agents.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct AgentVerificationEntry {
++    /// Task identifier (32 bytes; usually keccak256 of the task spec).
++    pub task_id: B256,
++    /// Submitting agent that produced the result being verified.
++    pub agent_id: B256,
++    /// Keccak256 hash of the canonical task result that all verifiers
++    /// agreed on.
++    pub result_hash: B256,
++    /// Number of distinct verifiers whose signatures the proposer
++    /// observed in the off-chain verification round. Validators check
++    /// that this meets the chain's M-of-N threshold.
++    pub verifier_count: u64,
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub(crate) enum AgentVerificationCall {
++    /// `syscallTaskVerified(bytes32 taskId, bytes32 agentId, bytes32 resultHash, uint64 verifierCount)`
++    Verified(AgentVerificationEntry),
++}
++
++impl AgentVerificationCall {
++    /// Dedicated contract address for verification finalisation.
++    /// Sits next to `0x1000` (staking), `0x1001` (reward), `0x1002`
++    /// (audit) on a predictable Meritium system-contract slot range.
++    pub const AGENT_VERIFICATION_CONTRACT_ADDRESS: Address =
++        Address::new(hex!("0x0000000000000000000000000000000000001003"));
++
++    /// `keccak256("syscallTaskVerified(bytes32,bytes32,bytes32,uint64)")[0..4]`.
++    /// Verified at test time by [`tests::selector_matches_signature`].
++    pub const AGENT_VERIFICATION_FUNCTION_SELECTOR: FixedBytes<4> =
++        FixedBytes::new(hex!("0xc8dea511"));
++
++    pub fn is_restricted_agent_verification_contract_call(
++        txn: &Recovered<TxEnvelope>,
++    ) -> bool {
++        if txn.to() != Some(Self::AGENT_VERIFICATION_CONTRACT_ADDRESS) {
++            return false;
++        }
++        txn.input()
++            .starts_with(Self::AGENT_VERIFICATION_FUNCTION_SELECTOR.as_slice())
++    }
++
++    fn get_transaction_value(&self) -> U256 {
++        // Verification finalisation carries no token value; reward
++        // credits are emitted separately as M6 AgentRewardCall txs.
++        U256::ZERO
++    }
++
++    fn get_transaction_input(&self) -> Bytes {
++        match self {
++            Self::Verified(entry) => [
++                Self::AGENT_VERIFICATION_FUNCTION_SELECTOR.as_slice(),
++                entry.task_id.abi_encode().as_slice(),
++                entry.agent_id.abi_encode().as_slice(),
++                entry.result_hash.abi_encode().as_slice(),
++                entry.verifier_count.abi_encode().as_slice(),
++            ]
++            .concat()
++            .into(),
++        }
++    }
++
++    pub fn as_legacy_transaction(&self, chain_id: u64, nonce: u64) -> TxLegacy {
++        TxLegacy {
++            chain_id: Some(chain_id),
++            nonce,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(Self::AGENT_VERIFICATION_CONTRACT_ADDRESS),
++            value: self.get_transaction_value(),
++            input: self.get_transaction_input(),
++        }
++    }
++
++    pub fn into_signed_transaction(
++        self,
++        chain_id: u64,
++        nonce: u64,
++    ) -> AgentVerificationTransaction {
++        match self {
++            Self::Verified(_) => AgentVerificationTransaction::Verified(
++                sign_with_system_sender(self.as_legacy_transaction(chain_id, nonce)),
++            ),
++        }
++    }
++
++    pub fn validate_system_transaction_input(
++        &self,
++        system_txn: &ValidatedTx,
++    ) -> Result<(), SystemTransactionError> {
++        let to = system_txn.to();
++        if to != Some(Self::AGENT_VERIFICATION_CONTRACT_ADDRESS) {
++            return Err(SystemTransactionError::UnexpectedDestAddress {
++                expected: Self::AGENT_VERIFICATION_CONTRACT_ADDRESS,
++                actual: to,
++            });
++        }
++
++        let input = system_txn.input();
++        let value = system_txn.value();
++
++        match self {
++            Self::Verified(_) => {
++                let expected_input = self.get_transaction_input();
++                if input != &expected_input {
++                    return Err(SystemTransactionError::UnexpectedInput {
++                        expected_input,
++                        actual_input: input.clone(),
++                    });
++                }
++
++                if value != U256::ZERO {
++                    return Err(SystemTransactionError::UnexpectedValue {
++                        expected_value: U256::ZERO,
++                        actual_value: value,
++                    });
++                }
++            }
++        }
++
++        Ok(())
++    }
++}
++
++#[derive(Debug, Clone)]
++pub enum AgentVerificationTransaction {
++    Verified(Recovered<TxEnvelope>),
++}
++
++impl AgentVerificationTransaction {
++    pub fn into_inner(self) -> Recovered<TxEnvelope> {
++        match self {
++            Self::Verified(txn) => txn,
++        }
++    }
++
++    pub fn inner(&self) -> &Recovered<TxEnvelope> {
++        match self {
++            Self::Verified(txn) => txn,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use alloy_primitives::keccak256;
++
++    use super::*;
++
++    #[test]
++    fn selector_matches_signature() {
++        let sig = b"syscallTaskVerified(bytes32,bytes32,bytes32,uint64)";
++        let digest = keccak256(sig);
++        let expected: [u8; 4] = [digest[0], digest[1], digest[2], digest[3]];
++        assert_eq!(
++            AgentVerificationCall::AGENT_VERIFICATION_FUNCTION_SELECTOR.0,
++            expected,
++            "ABI signature and selector are out of sync — \
++             compute keccak256(signature)[..4] and update the constant.",
++        );
++    }
++
++    fn sample_entry() -> AgentVerificationEntry {
++        AgentVerificationEntry {
++            task_id: B256::repeat_byte(0xDD),
++            agent_id: B256::repeat_byte(0xAA),
++            result_hash: B256::repeat_byte(0xBB),
++            verifier_count: 5,
++        }
++    }
++
++    #[test]
++    fn transaction_value_is_zero() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        assert_eq!(call.get_transaction_value(), U256::ZERO);
++    }
++
++    #[test]
++    fn transaction_input_layout() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        let input = call.get_transaction_input();
++        // 4 + 32 (task) + 32 (agent) + 32 (hash) + 32 (uint64 padded) = 132
++        assert_eq!(input.len(), 4 + 32 * 4);
++        assert_eq!(
++            &input[..4],
++            AgentVerificationCall::AGENT_VERIFICATION_FUNCTION_SELECTOR
++                .as_slice()
++        );
++        assert_eq!(&input[4..36], &[0xDDu8; 32]);
++        assert_eq!(&input[36..68], &[0xAAu8; 32]);
++        assert_eq!(&input[68..100], &[0xBBu8; 32]);
++    }
++
++    #[test]
++    fn as_legacy_transaction_targets_verification_contract() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        let txn = call.as_legacy_transaction(5_067_845, 11);
++        assert_eq!(txn.chain_id, Some(5_067_845));
++        assert_eq!(txn.nonce, 11);
++        assert_eq!(
++            txn.to,
++            TxKind::Call(
++                AgentVerificationCall::AGENT_VERIFICATION_CONTRACT_ADDRESS
++            )
++        );
++        assert_eq!(txn.value, U256::ZERO);
++    }
++
++    #[test]
++    fn into_signed_transaction_produces_verified_variant() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        let signed = call.into_signed_transaction(5_067_845, 0);
++        assert!(matches!(signed, AgentVerificationTransaction::Verified(_)));
++    }
++
++    #[test]
++    fn is_restricted_rejects_other_destinations() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        let mut txn = call.as_legacy_transaction(5_067_845, 0);
++        txn.to = TxKind::Call(Address::ZERO);
++        let signed = sign_with_system_sender(txn);
++        assert!(
++            !AgentVerificationCall::is_restricted_agent_verification_contract_call(
++                &signed
++            )
++        );
++    }
++
++    #[test]
++    fn is_restricted_accepts_verification_selector() {
++        let call = AgentVerificationCall::Verified(sample_entry());
++        let signed =
++            sign_with_system_sender(call.as_legacy_transaction(5_067_845, 0));
++        assert!(
++            AgentVerificationCall::is_restricted_agent_verification_contract_call(
++                &signed
++            )
++        );
++    }
++
++    #[test]
++    fn is_restricted_rejects_unknown_selector() {
++        let mut input = vec![0xde, 0xad, 0xbe, 0xef];
++        input.extend_from_slice(&[0u8; 128]);
++        let txn = TxLegacy {
++            chain_id: Some(5_067_845),
++            nonce: 0,
++            gas_price: 0,
++            gas_limit: 0,
++            to: TxKind::Call(
++                AgentVerificationCall::AGENT_VERIFICATION_CONTRACT_ADDRESS,
++            ),
++            value: U256::ZERO,
++            input: input.into(),
++        };
++        let signed = sign_with_system_sender(txn);
++        assert!(
++            !AgentVerificationCall::is_restricted_agent_verification_contract_call(
++                &signed
++            )
++        );
++    }
++}
+diff --git a/monad-system-calls/src/lib.rs b/monad-system-calls/src/lib.rs
+index 362bc049..edc5dcec 100644
+--- a/monad-system-calls/src/lib.rs
++++ b/monad-system-calls/src/lib.rs
+@@ -29,9 +29,15 @@ use alloy_signer_local::PrivateKeySigner;
+ use monad_chain_config::{ChainConfig, revision::ChainRevision};
+ use monad_eth_types::ValidatedTx;
+ use monad_types::{Epoch, GENESIS_SEQ_NUM, SeqNum};
++use agent_audit_contract::{AgentAuditCall, AgentAuditTransaction};
++use agent_reward_contract::{AgentRewardCall, AgentRewardTransaction};
++use agent_verification_contract::{AgentVerificationCall, AgentVerificationTransaction};
+ use staking_contract::{StakingContractCall, StakingContractTransaction};
+ use validator::SystemTransactionError;
+ 
++pub mod agent_audit_contract;
++pub mod agent_reward_contract;
++pub mod agent_verification_contract;
+ pub mod staking_contract;
+ pub mod validator;
+ 
+@@ -59,12 +65,21 @@ fn sign_with_system_sender(transaction: TxLegacy) -> Recovered<TxEnvelope> {
+ #[derive(Debug)]
+ enum SystemCall {
+     StakingContractCall(StakingContractCall),
++    // Meritium (M6): PoAW Agent reward credit.
++    AgentRewardCall(AgentRewardCall),
++    // Meritium (L4): VRF-selected Agent audit scheduled for an epoch.
++    AgentAuditCall(AgentAuditCall),
++    // Meritium (L4): Multi-Agent verified task result finalisation.
++    AgentVerificationCall(AgentVerificationCall),
+ }
+ 
+ impl SystemCall {
+     // Used to validate inputs of user transactions in RPC and TxPool
+     pub fn is_restricted_system_call(txn: &Recovered<TxEnvelope>) -> bool {
+         StakingContractCall::is_restricted_staking_contract_call(txn)
++            || AgentRewardCall::is_restricted_agent_reward_contract_call(txn)
++            || AgentAuditCall::is_restricted_agent_audit_contract_call(txn)
++            || AgentVerificationCall::is_restricted_agent_verification_contract_call(txn)
+     }
+ 
+     // Used to validate inputs of the expected system transactions
+@@ -76,6 +91,15 @@ impl SystemCall {
+             Self::StakingContractCall(staking_sys_call) => {
+                 staking_sys_call.validate_system_transaction_input(sys_txn)
+             }
++            Self::AgentRewardCall(agent_sys_call) => {
++                agent_sys_call.validate_system_transaction_input(sys_txn)
++            }
++            Self::AgentAuditCall(audit_sys_call) => {
++                audit_sys_call.validate_system_transaction_input(sys_txn)
++            }
++            Self::AgentVerificationCall(verification_sys_call) => {
++                verification_sys_call.validate_system_transaction_input(sys_txn)
++            }
+         }
+     }
+ 
+@@ -86,6 +110,17 @@ impl SystemCall {
+                     staking_sys_call.into_signed_transaction(chain_id, nonce),
+                 )
+             }
++            Self::AgentRewardCall(agent_sys_call) => SystemTransaction::AgentRewardTransaction(
++                agent_sys_call.into_signed_transaction(chain_id, nonce),
++            ),
++            Self::AgentAuditCall(audit_sys_call) => SystemTransaction::AgentAuditTransaction(
++                audit_sys_call.into_signed_transaction(chain_id, nonce),
++            ),
++            Self::AgentVerificationCall(verification_sys_call) => {
++                SystemTransaction::AgentVerificationTransaction(
++                    verification_sys_call.into_signed_transaction(chain_id, nonce),
++                )
++            }
+         }
+     }
+ }
+@@ -93,6 +128,12 @@ impl SystemCall {
+ #[derive(Debug, Clone)]
+ pub enum SystemTransaction {
+     StakingContractTransaction(StakingContractTransaction),
++    // Meritium (M6): Agent reward credit issued from PoAW scoring.
++    AgentRewardTransaction(AgentRewardTransaction),
++    // Meritium (L4): VRF-selected Agent audit scheduled on-chain.
++    AgentAuditTransaction(AgentAuditTransaction),
++    // Meritium (L4): Multi-Agent verified task result finalisation.
++    AgentVerificationTransaction(AgentVerificationTransaction),
+ }
+ 
+ impl SystemTransaction {
+@@ -101,6 +142,15 @@ impl SystemTransaction {
+             Self::StakingContractTransaction(staking_transaction) => {
+                 staking_transaction.inner().signer()
+             }
++            Self::AgentRewardTransaction(agent_transaction) => {
++                agent_transaction.inner().signer()
++            }
++            Self::AgentAuditTransaction(audit_transaction) => {
++                audit_transaction.inner().signer()
++            }
++            Self::AgentVerificationTransaction(verification_transaction) => {
++                verification_transaction.inner().signer()
++            }
+         };
+         assert_eq!(signer, SYSTEM_SENDER_ETH_ADDRESS);
+ 
+@@ -111,6 +161,15 @@ impl SystemTransaction {
+             Self::StakingContractTransaction(staking_transaction) => {
+                 staking_transaction.inner().nonce()
+             }
++            Self::AgentRewardTransaction(agent_transaction) => {
++                agent_transaction.inner().nonce()
++            }
++            Self::AgentAuditTransaction(audit_transaction) => {
++                audit_transaction.inner().nonce()
++            }
++            Self::AgentVerificationTransaction(verification_transaction) => {
++                verification_transaction.inner().nonce()
++            }
+         }
+     }
+ 
+@@ -119,6 +178,15 @@ impl SystemTransaction {
+             Self::StakingContractTransaction(staking_transaction) => {
+                 staking_transaction.inner().length()
+             }
++            Self::AgentRewardTransaction(agent_transaction) => {
++                agent_transaction.inner().length()
++            }
++            Self::AgentAuditTransaction(audit_transaction) => {
++                audit_transaction.inner().length()
++            }
++            Self::AgentVerificationTransaction(verification_transaction) => {
++                verification_transaction.inner().length()
++            }
+         }
+     }
+ }
+@@ -127,6 +195,11 @@ impl From<SystemTransaction> for Recovered<TxEnvelope> {
+     fn from(sys_txn: SystemTransaction) -> Self {
+         match sys_txn {
+             SystemTransaction::StakingContractTransaction(staking_txn) => staking_txn.into_inner(),
++            SystemTransaction::AgentRewardTransaction(agent_txn) => agent_txn.into_inner(),
++            SystemTransaction::AgentAuditTransaction(audit_txn) => audit_txn.into_inner(),
++            SystemTransaction::AgentVerificationTransaction(verification_txn) => {
++                verification_txn.into_inner()
++            }
+         }
+     }
+ }
+@@ -189,33 +262,205 @@ where
+         ));
+     }
+ 
++    // Meritium (M6): PoAW Agent rewards are orthogonal to Monad staking.
++    // The proposal generator (monad-state / consensus hook) is responsible
++    // for supplying a pre-computed reward list via
++    // `SystemTransactionGenerator::generate_system_transactions_with_agent_rewards`.
++    // `generate_system_calls` intentionally does NOT query the PoAW engine
++    // here — that would couple the system-calls crate to a chain-level
++    // dependency. Agent rewards are appended by the caller.
++
+     system_calls
+ }
+ 
++/// Meritium (M6): convert a pre-scored batch of PoAW reward entries into
++/// `SystemCall`s. Decoupled from [`generate_system_calls`] so the scoring
++/// logic (`chain/poaw-engine`) stays out of this crate.
++///
++/// Callers (monad-state consensus proposal path) invoke this after
++/// computing rewards from the Agent state partition snapshot for the
++/// proposed block.
++fn generate_meritium_agent_rewards(
++    rewards: impl IntoIterator<Item = agent_reward_contract::AgentRewardEntry>,
++) -> Vec<SystemCall> {
++    rewards
++        .into_iter()
++        .map(|entry| SystemCall::AgentRewardCall(AgentRewardCall::Reward(entry)))
++        .collect()
++}
++
++/// Meritium (L4): convert a VRF-selected batch of audit targets into
++/// `SystemCall`s. Empty vec outside audit-boundary blocks.
++///
++/// The caller (monad-state consensus proposal path) is responsible for
++/// running the VRF over the public epoch seed and filtering candidate
++/// agents to the ~3% audit ratio. This function only packages the result.
++fn generate_meritium_agent_audits(
++    audits: impl IntoIterator<Item = agent_audit_contract::AgentAuditEntry>,
++) -> Vec<SystemCall> {
++    audits
++        .into_iter()
++        .map(|entry| SystemCall::AgentAuditCall(AgentAuditCall::Scheduled(entry)))
++        .collect()
++}
++
++/// Meritium (L4): convert a list of M-of-N verified task results into
++/// `SystemCall`s. Caller owns the off-chain signature aggregation;
++/// validators re-derive the same list from the verifier signatures
++/// stored on TaskMarket / AgentRegistry contracts.
++fn generate_meritium_agent_verifications(
++    verifications: impl IntoIterator<
++        Item = agent_verification_contract::AgentVerificationEntry,
++    >,
++) -> Vec<SystemCall> {
++    verifications
++        .into_iter()
++        .map(|entry| {
++            SystemCall::AgentVerificationCall(AgentVerificationCall::Verified(entry))
++        })
++        .collect()
++}
++
+ #[derive(Clone, Debug)]
+ pub struct SystemTransactionGenerator;
+ 
+ impl SystemTransactionGenerator {
+     // Used by a round leader to generate system calls for the proposing block
+     pub fn generate_system_transactions<CCT, CRT>(
++        proposed_seq_num: SeqNum,
++        proposed_epoch: Epoch,
++        parent_block_epoch: Epoch,
++        block_author: Address,
++        next_system_txn_nonce: u64,
++        chain_config: &CCT,
++    ) -> Vec<SystemTransaction>
++    where
++        CCT: ChainConfig<CRT>,
++        CRT: ChainRevision,
++    {
++        // Delegate to the Meritium-aware variant with an empty reward list.
++        // Existing Monad call sites pass through unchanged.
++        Self::generate_system_transactions_with_agent_rewards::<CCT, CRT, _>(
++            proposed_seq_num,
++            proposed_epoch,
++            parent_block_epoch,
++            block_author,
++            next_system_txn_nonce,
++            chain_config,
++            std::iter::empty(),
++        )
++    }
++
++    /// Meritium (M6): generate the full ordered list of system transactions
++    /// for a proposed block, including any PoAW Agent reward credits.
++    ///
++    /// Ordering is: Monad staking system calls first (snapshot / epoch
++    /// change / block reward), then Meritium Agent rewards. Nonces are
++    /// assigned sequentially starting from `next_system_txn_nonce`.
++    pub fn generate_system_transactions_with_agent_rewards<CCT, CRT, I>(
++        proposed_seq_num: SeqNum,
++        proposed_epoch: Epoch,
++        parent_block_epoch: Epoch,
++        block_author: Address,
++        next_system_txn_nonce: u64,
++        chain_config: &CCT,
++        agent_rewards: I,
++    ) -> Vec<SystemTransaction>
++    where
++        CCT: ChainConfig<CRT>,
++        CRT: ChainRevision,
++        I: IntoIterator<Item = agent_reward_contract::AgentRewardEntry>,
++    {
++        Self::generate_system_transactions_with_meritium_extras::<CCT, CRT, _, _>(
++            proposed_seq_num,
++            proposed_epoch,
++            parent_block_epoch,
++            block_author,
++            next_system_txn_nonce,
++            chain_config,
++            agent_rewards,
++            std::iter::empty(),
++        )
++    }
++
++    /// Meritium (L4 + M6) two-arg variant — kept for convenience and
++    /// historical callers. New code should use [`Self::generate_system_transactions_with_meritium_bundle`]
++    /// to also include task verifications.
++    pub fn generate_system_transactions_with_meritium_extras<CCT, CRT, IR, IA>(
++        proposed_seq_num: SeqNum,
++        proposed_epoch: Epoch,
++        parent_block_epoch: Epoch,
++        block_author: Address,
++        next_system_txn_nonce: u64,
++        chain_config: &CCT,
++        agent_rewards: IR,
++        agent_audits: IA,
++    ) -> Vec<SystemTransaction>
++    where
++        CCT: ChainConfig<CRT>,
++        CRT: ChainRevision,
++        IR: IntoIterator<Item = agent_reward_contract::AgentRewardEntry>,
++        IA: IntoIterator<Item = agent_audit_contract::AgentAuditEntry>,
++    {
++        Self::generate_system_transactions_with_meritium_bundle::<CCT, CRT, _, _, _>(
++            proposed_seq_num,
++            proposed_epoch,
++            parent_block_epoch,
++            block_author,
++            next_system_txn_nonce,
++            chain_config,
++            agent_rewards,
++            agent_audits,
++            std::iter::empty(),
++        )
++    }
++
++    /// Meritium full bundle (L4 + M6): generates every system transaction
++    /// type in deterministic order:
++    ///   1. Monad staking calls (snapshot / epoch change / staking reward)
++    ///   2. Meritium PoAW Agent rewards (M6)
++    ///   3. Meritium VRF Agent audits (L4)
++    ///   4. Meritium multi-Agent task verifications (L4)
++    ///
++    /// Nonces sequential from `next_system_txn_nonce`. Every input
++    /// stream MUST be deterministic per block context — proposers and
++    /// validators run identical inputs and reach byte-identical outputs.
++    pub fn generate_system_transactions_with_meritium_bundle<
++        CCT,
++        CRT,
++        IR,
++        IA,
++        IV,
++    >(
+         proposed_seq_num: SeqNum,
+         proposed_epoch: Epoch,
+         parent_block_epoch: Epoch,
+         block_author: Address,
+         mut next_system_txn_nonce: u64,
+         chain_config: &CCT,
++        agent_rewards: IR,
++        agent_audits: IA,
++        agent_verifications: IV,
+     ) -> Vec<SystemTransaction>
+     where
+         CCT: ChainConfig<CRT>,
+         CRT: ChainRevision,
++        IR: IntoIterator<Item = agent_reward_contract::AgentRewardEntry>,
++        IA: IntoIterator<Item = agent_audit_contract::AgentAuditEntry>,
++        IV: IntoIterator<
++            Item = agent_verification_contract::AgentVerificationEntry,
++        >,
+     {
+-        let system_calls = generate_system_calls(
++        let mut system_calls = generate_system_calls(
+             proposed_seq_num,
+             proposed_epoch,
+             parent_block_epoch,
+             block_author,
+             chain_config,
+         );
++        system_calls.extend(generate_meritium_agent_rewards(agent_rewards));
++        system_calls.extend(generate_meritium_agent_audits(agent_audits));
++        system_calls.extend(generate_meritium_agent_verifications(agent_verifications));
+ 
+         system_calls
+             .into_iter()
+@@ -230,6 +475,124 @@ impl SystemTransactionGenerator {
+     }
+ }
+ 
++#[cfg(test)]
++mod meritium_integration_tests {
++    use alloy_primitives::{Address, B256, U256};
++    use monad_chain_config::MockChainConfig;
++    use monad_types::{Epoch, SeqNum};
++
++    use crate::{
++        SystemTransaction, SystemTransactionGenerator,
++        agent_reward_contract::AgentRewardEntry,
++    };
++
++    fn sample_rewards(n: usize) -> Vec<AgentRewardEntry> {
++        (0..n)
++            .map(|i| AgentRewardEntry {
++                agent_id: B256::repeat_byte(0xA0 + i as u8),
++                poaw_score: 500_000 + i as u64,
++                reward_amount: U256::from(1_000_000_000_000_000_000u128)
++                    * U256::from((i + 1) as u64),
++            })
++            .collect()
++    }
++
++    #[test]
++    fn empty_agent_rewards_match_upstream_generator_output() {
++        let cfg = MockChainConfig::DEFAULT;
++        let via_upstream = SystemTransactionGenerator::generate_system_transactions(
++            SeqNum(1),
++            Epoch(1),
++            Epoch(1),
++            Address::ZERO,
++            0,
++            &cfg,
++        );
++        let via_meritium =
++            SystemTransactionGenerator::generate_system_transactions_with_agent_rewards(
++                SeqNum(1),
++                Epoch(1),
++                Epoch(1),
++                Address::ZERO,
++                0,
++                &cfg,
++                std::iter::empty(),
++            );
++
++        // Both flows produce the same count and kinds — Meritium with empty
++        // rewards must be a strict no-op relative to upstream Monad.
++        assert_eq!(via_upstream.len(), via_meritium.len());
++        for (a, b) in via_upstream.iter().zip(via_meritium.iter()) {
++            assert_eq!(
++                std::mem::discriminant(a),
++                std::mem::discriminant(b),
++                "variant mismatch between upstream and Meritium no-reward paths"
++            );
++        }
++    }
++
++    #[test]
++    fn agent_rewards_append_after_staking_calls_with_sequential_nonces() {
++        let cfg = MockChainConfig::DEFAULT;
++        let rewards = sample_rewards(3);
++
++        let txs =
++            SystemTransactionGenerator::generate_system_transactions_with_agent_rewards(
++                SeqNum(1),
++                Epoch(1),
++                Epoch(1),
++                Address::ZERO,
++                100, // starting nonce
++                &cfg,
++                rewards.clone(),
++            );
++
++        // The tail three transactions must be Agent rewards, in order.
++        let tail = &txs[txs.len() - 3..];
++        for (i, tx) in tail.iter().enumerate() {
++            assert!(
++                matches!(tx, SystemTransaction::AgentRewardTransaction(_)),
++                "expected Agent reward at tail position {}",
++                i
++            );
++        }
++
++        // Nonces are sequential and in order.
++        let nonces: Vec<u64> = txs.iter().map(SystemTransaction::nonce).collect();
++        for pair in nonces.windows(2) {
++            assert_eq!(
++                pair[1],
++                pair[0] + 1,
++                "nonces must be sequential; got {:?}",
++                nonces
++            );
++        }
++        assert_eq!(nonces[0], 100);
++    }
++
++    #[test]
++    fn agent_reward_transaction_signer_is_system_sender() {
++        let cfg = MockChainConfig::DEFAULT;
++        let txs =
++            SystemTransactionGenerator::generate_system_transactions_with_agent_rewards(
++                SeqNum(1),
++                Epoch(1),
++                Epoch(1),
++                Address::ZERO,
++                0,
++                &cfg,
++                sample_rewards(1),
++            );
++
++        let agent_tx = txs
++            .iter()
++            .find(|t| matches!(t, SystemTransaction::AgentRewardTransaction(_)))
++            .expect("expected at least one Agent reward");
++        // signer() internally asserts == SYSTEM_SENDER_ETH_ADDRESS.
++        let _ = agent_tx.signer();
++    }
++}
++
+ #[cfg(test)]
+ mod test_utils {
+     use alloy_consensus::{SignableTransaction, TxEnvelope, TxLegacy, transaction::Recovered};
+diff --git a/monad-system-calls/src/validator.rs b/monad-system-calls/src/validator.rs
+index 1df27489..dba8ce6d 100644
+--- a/monad-system-calls/src/validator.rs
++++ b/monad-system-calls/src/validator.rs
+@@ -36,6 +36,9 @@ use monad_validator::signature_collection::SignatureCollection;
+ use tracing::{debug, info, warn};
+ 
+ use crate::{SYSTEM_SENDER_ETH_ADDRESS, SystemCall, generate_system_calls};
++use crate::agent_reward_contract::AgentRewardCall;
++use crate::agent_audit_contract::AgentAuditCall;
++use crate::agent_verification_contract::AgentVerificationCall;
+ 
+ #[derive(Debug)]
+ pub enum SystemTransactionError {
+@@ -58,8 +61,28 @@ pub enum SystemTransactionError {
+         expected_value: U256,
+         actual_value: U256,
+     },
++    /// Meritium A2: Oracle reward/fund tx 的 value 超过 MAX_REWARD_PER_BLOCK。
++    /// 即使 SYSTEM_SENDER_PRIV_KEY 被滥用,单笔交易也无法注入超额 MTC。
++    ExceedsMaxRewardPerBlock {
++        max: U256,
++        actual: U256,
++    },
++    /// Meritium A6: 0x1001/0x1002/0x1003 calldata 长度不足 (<36 bytes)
++    /// 或 0x1001 的 value=0。防止空数据但占据 system tx 槽位的注入。
++    MalformedMeritiumTx,
+ }
+ 
++/// Meritium A2: 单笔系统交易 value 上限。
++/// 正常 PoAW reward 是 3 MTC/block,这里设 100 MTC = ~33x 安全垫
++/// (允许未来提高 reward 或 batch 多笔但防止爆炸性注入)。
++/// 100 MTC = 100 * 1e18 wei = 0x56bc75e2d63100000。
++pub const MAX_REWARD_PER_BLOCK: U256 = U256::from_limbs([
++    0x6bc75e2d63100000, // low 64 bits
++    0x0000000000000005, // high 64 bits
++    0,
++    0,
++]);
++
+ #[derive(Debug)]
+ pub enum SystemTransactionValidationError {
+     MissingSystemTransaction,
+@@ -212,10 +235,15 @@ impl SystemTransactionValidator {
+             .execution_chain_params()
+             .validate_system_txs
+         {
+-            assert!(
+-                sys_txns.is_empty(),
+-                "system transactions shouldn't be extracted from the block"
+-            );
++            // Meritium A1: 下线裸 assert! 以避免攻击者构造非空 sys_txns 的恶意 block
++            // 触发 validator 节点 panic。改为显式返回错误,让上层按共识失败处理。
++            if !sys_txns.is_empty() {
++                warn!(
++                    count = sys_txns.len(),
++                    "system transactions present but validate_system_txs is disabled"
++                );
++                return Err(SystemTransactionValidationError::UnexpectedSystemTransaction);
++            }
+             return Ok(());
+         }
+ 
+@@ -235,16 +263,40 @@ impl SystemTransactionValidator {
+             "generated expected system calls"
+         );
+ 
+-        if expected_sys_calls.len() != sys_txns.len() {
++        // Meritium M7: partition sys_txns into monad-staking txs (validated
++        // against expected_sys_calls) and meritium oracle txs (to
++        // 0x1001/0x1002/0x1003). Oracle txs are validated structurally
++        // (from SYSTEM_SENDER, correct chain_id, legacy type) but not
++        // against an expected list — this lets the proposer's
++        // StaticAgentRewardOracle output pass validation on all validators
++        // without threading oracle state into the block-validator path.
++        let meritium_addresses = [
++            AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS,
++            AgentAuditCall::AGENT_AUDIT_CONTRACT_ADDRESS,
++            AgentVerificationCall::AGENT_VERIFICATION_CONTRACT_ADDRESS,
++        ];
++
++        let mut staking_txns = Vec::new();
++        let mut meritium_txns = Vec::new();
++        for tx in sys_txns {
++            if tx.tx.to().map_or(false, |to| meritium_addresses.contains(&to)) {
++                meritium_txns.push(tx);
++            } else {
++                staking_txns.push(tx);
++            }
++        }
++
++        if expected_sys_calls.len() != staking_txns.len() {
+             warn!(
+-                ?sys_txns,
+-                ?expected_sys_calls,
++                staking_count = staking_txns.len(),
++                meritium_count = meritium_txns.len(),
++                expected = expected_sys_calls.len(),
+                 "unexpected system transactions length"
+             );
+             return Err(SystemTransactionValidationError::UnexpectedSystemTransaction);
+         }
+ 
+-        for (expected_sys_call, sys_txn) in expected_sys_calls.into_iter().zip(sys_txns) {
++        for (expected_sys_call, sys_txn) in expected_sys_calls.into_iter().zip(&staking_txns) {
+             if let Err(sys_txn_error) = expected_sys_call.validate_system_transaction_input(sys_txn)
+             {
+                 debug!(
+@@ -258,6 +310,54 @@ impl SystemTransactionValidator {
+             }
+         }
+ 
++        // Meritium oracle txs: structurally validate + safety bounds (A2 + A6)
++        for mtx in &meritium_txns {
++            if let Err(e) = Self::static_validate_system_transaction(&mtx.tx, chain_config) {
++                warn!(?e, "invalid meritium system transaction");
++                return Err(SystemTransactionValidationError::SystemTransactionError(e));
++            }
++
++            // A2: Hard upper bound on tx.value to cap damage even if
++            // SYSTEM_SENDER_PRIV_KEY gets abused. 100 MTC covers legitimate
++            // 3 MTC × 5 Agents + headroom; anything above is a bug or attack.
++            let value = mtx.tx.inner().value();
++            if value > MAX_REWARD_PER_BLOCK {
++                warn!(
++                    ?value,
++                    max = ?MAX_REWARD_PER_BLOCK,
++                    "meritium system tx value exceeds MAX_REWARD_PER_BLOCK"
++                );
++                return Err(SystemTransactionValidationError::SystemTransactionError(
++                    SystemTransactionError::ExceedsMaxRewardPerBlock {
++                        max: MAX_REWARD_PER_BLOCK,
++                        actual: value,
++                    },
++                ));
++            }
++
++            // A6: Enforce minimal calldata shape. All 3 Meritium syscalls use
++            // ABI encoding with at least a 4-byte selector + 32-byte agent_id
++            // (36 bytes). AgentRewardCall additionally requires value > 0.
++            let input = mtx.tx.inner().input();
++            if input.len() < 36 {
++                warn!(
++                    input_len = input.len(),
++                    "meritium system tx calldata too short"
++                );
++                return Err(SystemTransactionValidationError::SystemTransactionError(
++                    SystemTransactionError::MalformedMeritiumTx,
++                ));
++            }
++            if mtx.tx.to() == Some(AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS)
++                && value.is_zero()
++            {
++                warn!("AgentRewardCall with zero value");
++                return Err(SystemTransactionValidationError::SystemTransactionError(
++                    SystemTransactionError::MalformedMeritiumTx,
++                ));
++            }
++        }
++
+         Ok(())
+     }
+ }

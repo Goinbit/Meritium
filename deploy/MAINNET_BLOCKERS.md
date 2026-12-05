@@ -268,11 +268,13 @@
   2. **分区 + 边界校验**：恢复 2026-04 `master` 分支的做法（validator 只做结构校验 +
      `MAX_REWARD_PER_BLOCK` 价值上限 + calldata 形状校验），代价是 proposer 能塞入任意
      上限内的分账，需要额外的不变量证明。
-     **那份实现只存在于本地**：`monad-bft` 的本地 `master`（`d03214bf`，10 个 commit，
-     含 A1/A2/A6 与 M7/G5 分区）从未推送过任何 remote，因为它带着轮换前的旧私钥字面量。
-     备份在 `~/meritium-rewrite-backup-20261204/monad-bft-pre-rewrite.bundle`（同机，
-     单点）。**不要 push 这个分支**；要复用其中代码就摘出 `monad-system-calls/src/validator.rs`
-     的相关函数，按当前分支的接口重写，或先在该分支上删掉旧密钥再另起分支。
+     **那份实现的代码已导出**：`deploy/archive/phase-a-2026-04/monad-bft-phase-a.patch`
+     （25 文件 / ~2000 行，旧私钥已替换为 64 个 0，见同目录 README）。
+     源分支是本地 `monad-bft` 的 `master`（`d03214bf`，基于上游 `7bff1fc0`），从未推送过。
+     **不再考虑"清洗后推成 archive 分支"**：旧私钥硬编码在**上游**树里，这条线的
+     2382 个 commit 每一个的 tree 都含它，清洗会重写全部 2382 个 → 等于往 fork 里塞
+     一整套平行历史，只为保 7 个 Meritium commit。所以改为只导出 patch。
+     完整谱系仍在 `~/meritium-rewrite-backup-20261204/monad-bft-pre-rewrite.bundle`（同机单点）。
   当前 release 走的是 (1) 的静态特例（`build_meritium_reward_entries_for_seq` 确定性），
   所以两条路都还没真正落地 PoAW 动态奖励 —— 这与 M-05（PoAW 真实评分未上链）是同一件事的两面。
 

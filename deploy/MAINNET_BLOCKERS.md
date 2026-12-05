@@ -265,9 +265,14 @@
 - **未做（需要设计决策，故未擅自改）**: 两条路二选一——
   1. **精确重建 + 确定性来源**：把 pending batch 变成区块数据（或从链上状态重建），
      validator 用同一批数据算；奖励来源必须全网可见。适合"PoAW 结果先上链"。
-  2. **分区 + 边界校验**：恢复 2026-04 master 分支的做法（validator 只做结构校验 +
-     `MAX_REWARD_PER_BLOCK` 价值上限 + calldata ≥36 字节），代价是 proposer 能塞入任意
+  2. **分区 + 边界校验**：恢复 2026-04 `master` 分支的做法（validator 只做结构校验 +
+     `MAX_REWARD_PER_BLOCK` 价值上限 + calldata 形状校验），代价是 proposer 能塞入任意
      上限内的分账，需要额外的不变量证明。
+     **那份实现只存在于本地**：`monad-bft` 的本地 `master`（`d03214bf`，10 个 commit，
+     含 A1/A2/A6 与 M7/G5 分区）从未推送过任何 remote，因为它带着轮换前的旧私钥字面量。
+     备份在 `~/meritium-rewrite-backup-20261204/monad-bft-pre-rewrite.bundle`（同机，
+     单点）。**不要 push 这个分支**；要复用其中代码就摘出 `monad-system-calls/src/validator.rs`
+     的相关函数，按当前分支的接口重写，或先在该分支上删掉旧密钥再另起分支。
   当前 release 走的是 (1) 的静态特例（`build_meritium_reward_entries_for_seq` 确定性），
   所以两条路都还没真正落地 PoAW 动态奖励 —— 这与 M-05（PoAW 真实评分未上链）是同一件事的两面。
 

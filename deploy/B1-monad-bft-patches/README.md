@@ -111,3 +111,10 @@ Config reload support for the `[meritium]` section.
 If it fails, the fix is `--write` **and a reviewed commit** — never a hand-edit
 of a mirror file, because the point of the gate is that nobody has to remember
 which copy is real.
+
+**Order matters when you change the submodule.** `MIRROR.json` pins the
+submodule's *committed* HEAD, so the sequence is: edit → commit inside
+`monad-fork/monad-bft` → `sync-b1-mirror.sh --write` → commit here. Running
+`--write` before the submodule commit pins a SHA that stops existing the moment
+you commit, and the gate fails on the "snapshotted from X but the submodule is at
+Y" branch. That is the gate working as intended, not a bug in it.

@@ -79,14 +79,14 @@ pub const MONAD_MAINNET_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig 
     },
 };
 
-// Meritium A9: Disable Monad's staking subsystem entirely.
-// Meritium has its own validator-set source (config-file fallback for testnet,
-// on-chain ValidatorRegistry @ 0xf99b...10b for mainnet via C4 option B oracle).
-// Setting staking_activation = Epoch::MAX prevents BFT from generating
-// snapshot()/epoch_change() system txs that would route through Monad's staking
-// contract — also avoids the 25 MON/epoch ghost reward emission that conflicts
-// with Meritium's PoAW economic model.
+// Meritium disables Monad-native staking emission entirely: validator/agent
+// rewards are paid through the 0x1001 AgentRewardCall system transaction
+// (PoAW oracle), NOT through Monad's per-epoch block reward. Setting both
+// activations to Epoch::MAX makes get_block_reward_mon() always return 0 and
+// keeps Monad native staking permanently inactive (A9: 禁用 25 MON/epoch 幽灵发放).
+// Shared by Meritium mainnet/testnet/devnet.
 pub const MERITIUM_STAKING_CONFIG: MonadStakingConfig = MonadStakingConfig {
     staking_activation: Epoch::MAX,
+
     block_reward_v_one: BlockRewardConfig::unused(),
 };

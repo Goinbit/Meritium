@@ -5,302 +5,394 @@
 // the Free Software Foundation, either version 3 of the License, or
 // (at your option) any later version.
 
-//! Meritium-specific section of the node config (M7).
-//!
-//! The whole `[meritium]` table is optional in the TOML. When absent, the
-//! node binary boots with no-op oracles for rewards / audits / verifications
-//! and the resulting block stream is byte-identical to upstream Monad.
-//!
-//! When present, fields are individually optional too — flags govern whether
-//! each oracle is wired live or a no-op. Defaults are conservative
-//! (everything off, deterministic VRF seed) so a minimally-populated
-//! `[meritium]` section produces a node that behaves like upstream until
-//! flags are flipped.
-
 use serde::Deserialize;
 
-/// Meritium-specific node configuration (TOML `[meritium]` table).
+/// Optional Meritium oracle controls in `node.toml`.
 ///
-/// All fields are optional. Use [`MeritiumConfig::default()`] to construct
-/// the equivalent of an empty `[meritium]` section.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+/// This table is intentionally optional:
+/// - table omitted => upstream-compatible noop bundle
+/// - table present => flags and thresholds from this struct
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct MeritiumConfig {
-    /// Toggle the PoAW reward oracle. When false, no reward credits are
-    /// emitted as system transactions for Agent block rewards.
     pub rewards_enabled: bool,
-
-    /// Toggle the VRF random audit oracle. When false, no audit
-    /// system-transactions are emitted at epoch boundaries.
     pub audits_enabled: bool,
-
-    /// Toggle the multi-Agent task verification oracle. When false, no
-    /// verification system-transactions are emitted for finalised tasks.
     pub verifications_enabled: bool,
-
-    /// Optional 32-byte hex VRF seed for deterministic audit selection in
-    /// devnet / test scenarios. Production deployments should leave this
-    /// `None` to derive a non-deterministic seed from chain state.
-    ///
-    /// Encoded as a hex string in TOML for readability:
-    ///   `vrf_seed = "0x000102...1f"`
-    pub vrf_seed: Option<String>,
-
-    /// Multi-Agent verification quorum: a task result is finalised when
-    /// `threshold_m` out of `threshold_n` selected verifiers submit
-    /// matching result hashes. Devnet defaults: 2-of-3.
-    pub threshold_m: u8,
-
-    /// See `threshold_m`. `threshold_n >= threshold_m` is enforced at
-    /// startup (via `MeritiumConfig::validate`).
-    pub threshold_n: u8,
-
-    /// Optional URL for an external PoAW scoring oracle. When `None`, the
-    /// node uses the in-process scoring engine from `chain/poaw-engine`.
-    pub poaw_endpoint: Option<String>,
-
-    /// B1: toggle the AgentRegistry → AgentStateTable sync oracle. When
-    /// true, the proposer reads `agent_registry_address` storage at the
-    /// parent block height and emits one `0x1004 AgentRegistrationCall`
-    /// per active agent each block. C++ side then persists the data
-    /// into the AGENT_NIBBLE MPT partition. False (default) = oracle
-    /// stays Noop, no 0x1004 emission.
+    /// Feature gate for emitting 0x1004 registration system txs.
     pub registrations_enabled: bool,
-
-    /// B1: 20-byte hex address (with or without `0x` prefix) of the
-    /// `AgentRegistry.sol` contract on this chain. Required when
-    /// `registrations_enabled = true`. Validated at startup by
-    /// `MeritiumConfig::validate`.
+    pub vrf_seed: Option<String>,
+    /// Optional founder vesting contract wallet.
+    ///
+    /// When set, reward-oracle wiring can route founder reward emissions to
+    /// this single address instead of founder EOAs.
+    pub founder_vesting_address: Option<String>,
+    /// Optional block-height activation for founder vesting routing.
+    ///
+    /// When set together with `founder_vesting_address`, reward routing stays
+    /// on legacy founder wallets before this sequence number and switches to
+    /// the vesting address at/after this sequence.
+    pub founder_vesting_activation_seq: Option<u64>,
+    pub threshold_m: u8,
+    pub threshold_n: u8,
+    pub poaw_endpoint: Option<String>,
+    /// Optional TaskMarket contract address used for Skill mining reward signals.
+    pub task_market_address: Option<String>,
+    /// Optional JSON-RPC endpoint used by the reward-signal indexer.
+    pub reward_signal_rpc_url: Option<String>,
+    /// Blocks to wait between observing a TaskRewardSignal and emitting reward txs.
+    pub reward_signal_delay_blocks: u64,
+    /// How many source blocks to retain before pruning indexed pending batches.
+    pub reward_signal_prune_depth_blocks: u64,
+    /// Optional AgentRegistry contract address (used by registration oracle paths).
     pub agent_registry_address: Option<String>,
-
-    /// C4 Phase 4.1 option B: 20-byte hex address of the on-chain
-    /// `ValidatorRegistry.sol`. When set, monad-node wires
-    /// `TriedbReader::valset_fn` to read the per-epoch validator set
-    /// from this contract via `MeritiumValidatorOracle`. When `None`,
-    /// BFT falls through to the existing FFI + boot-time
-    /// validators.toml fallback. Validated at startup by
-    /// `MeritiumConfig::validate`.
+    /// Optional ValidatorRegistry contract address (used by C4 option B paths).
     pub validator_registry_address: Option<String>,
 }
 
+impl Default for MeritiumConfig {
+    fn default() -> Self {
+        Self {
+            rewards_enabled: false,
+            audits_enabled: false,
+            verifications_enabled: false,
+            registrations_enabled: false,
+            vrf_seed: None,
+            founder_vesting_address: None,
+            founder_vesting_activation_seq: None,
+            threshold_m: 2,
+            threshold_n: 3,
+            poaw_endpoint: None,
+            task_market_address: None,
+            reward_signal_rpc_url: None,
+            reward_signal_delay_blocks: 2,
+            reward_signal_prune_depth_blocks: 4_096,
+            agent_registry_address: None,
+            validator_registry_address: None,
+        }
+    }
+}
+
 impl MeritiumConfig {
-    /// Validate semantic constraints not expressible in serde / types.
-    /// Returns a human-readable error string when invalid, `Ok(())`
-    /// otherwise. Callers should invoke this once at startup.
+    pub fn reward_signal_indexing_enabled(&self) -> bool {
+        self.task_market_address.is_some() && self.reward_signal_rpc_url.is_some()
+    }
+
+    /// Semantic checks that serde cannot encode directly.
     pub fn validate(&self) -> Result<(), String> {
-        if self.threshold_n != 0 && self.threshold_m > self.threshold_n {
+        if self.threshold_m > self.threshold_n {
             return Err(format!(
-                "meritium.threshold_m ({}) must be <= threshold_n ({})",
+                "invalid meritium threshold: threshold_m ({}) must be <= threshold_n ({})",
                 self.threshold_m, self.threshold_n
             ));
         }
         if self.verifications_enabled && self.threshold_n == 0 {
             return Err(
-                "meritium.verifications_enabled is true but threshold_n is 0; \
-                 set threshold_m and threshold_n (e.g. 2-of-3)"
-                    .to_string(),
+                "invalid meritium threshold: threshold_n must be > 0 when verifications_enabled=true"
+                    .to_owned(),
             );
         }
+
         if let Some(seed) = &self.vrf_seed {
-            let trimmed = seed.strip_prefix("0x").unwrap_or(seed);
-            if trimmed.len() != 64 {
+            let raw = seed
+                .strip_prefix("0x")
+                .or_else(|| seed.strip_prefix("0X"))
+                .unwrap_or(seed.as_str());
+
+            if raw.len() != 64 {
                 return Err(format!(
-                    "meritium.vrf_seed must be a 32-byte hex string \
-                     (64 hex chars, optional 0x prefix); got {} chars",
-                    trimmed.len()
+                    "invalid meritium vrf_seed length: expected 64 hex chars, got {}",
+                    raw.len()
                 ));
             }
-            if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+            if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("invalid meritium vrf_seed: expected hex chars [0-9a-fA-F]".to_owned());
+            }
+        }
+
+        if let Some(addr) = &self.founder_vesting_address {
+            let raw = addr
+                .strip_prefix("0x")
+                .or_else(|| addr.strip_prefix("0X"))
+                .unwrap_or(addr.as_str());
+            if raw.len() != 40 {
+                return Err(format!(
+                    "invalid meritium founder_vesting_address length: expected 40 hex chars, got {}",
+                    raw.len()
+                ));
+            }
+            if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(
-                    "meritium.vrf_seed contains non-hex characters".to_string()
+                    "invalid meritium founder_vesting_address: expected hex chars [0-9a-fA-F]"
+                        .to_owned(),
+                );
+            }
+            if raw.eq_ignore_ascii_case("0000000000000000000000000000000000000000") {
+                return Err(
+                    "invalid meritium founder_vesting_address: zero address not allowed".to_owned(),
                 );
             }
         }
-        if self.registrations_enabled {
-            let Some(addr) = &self.agent_registry_address else {
+
+        if self.founder_vesting_activation_seq.is_some() && self.founder_vesting_address.is_none() {
+            return Err(
+                "invalid meritium founder_vesting_activation_seq: requires founder_vesting_address"
+                    .to_owned(),
+            );
+        }
+
+        if self.task_market_address.is_some() ^ self.reward_signal_rpc_url.is_some() {
+            return Err(
+                "invalid meritium reward signal indexer: task_market_address and reward_signal_rpc_url must be set together"
+                    .to_owned(),
+            );
+        }
+
+        if self.reward_signal_indexing_enabled() {
+            if !self.rewards_enabled {
                 return Err(
-                    "meritium.registrations_enabled is true but \
-                     agent_registry_address is not set"
-                        .to_string(),
+                    "invalid meritium reward signal indexer: rewards_enabled must be true"
+                        .to_owned(),
                 );
-            };
-            let trimmed = addr.strip_prefix("0x").unwrap_or(addr);
-            if trimmed.len() != 40 {
-                return Err(format!(
-                    "meritium.agent_registry_address must be a 20-byte \
-                     hex address (40 hex chars, optional 0x prefix); \
-                     got {} chars",
-                    trimmed.len()
-                ));
             }
-            if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err(
-                    "meritium.agent_registry_address contains non-hex characters"
-                        .to_string(),
-                );
+            if self.reward_signal_delay_blocks == 0 {
+                return Err("invalid meritium reward_signal_delay_blocks: must be > 0".to_owned());
+            }
+            if let Some(addr) = &self.task_market_address {
+                validate_nonzero_hex_address(addr, "task_market_address")?;
+            }
+            if let Some(url) = &self.reward_signal_rpc_url {
+                if !(url.starts_with("http://") || url.starts_with("https://")) {
+                    return Err(
+                        "invalid meritium reward_signal_rpc_url: expected http:// or https://"
+                            .to_owned(),
+                    );
+                }
             }
         }
-        // C4 Phase 4.1 option B: validate validator_registry_address
-        // format if set. Empty == "use FFI/fallback only" (legacy
-        // behaviour, valid). Non-empty must be 40 hex chars.
-        if let Some(addr) = &self.validator_registry_address {
-            let trimmed = addr.strip_prefix("0x").unwrap_or(addr);
-            if trimmed.len() != 40 {
-                return Err(format!(
-                    "meritium.validator_registry_address must be a 20-byte \
-                     hex address (40 hex chars, optional 0x prefix); \
-                     got {} chars",
-                    trimmed.len()
-                ));
-            }
-            if !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
-                return Err(
-                    "meritium.validator_registry_address contains non-hex characters"
-                        .to_string(),
-                );
-            }
-        }
+
         Ok(())
     }
+}
+
+fn validate_nonzero_hex_address(addr: &str, field: &'static str) -> Result<(), String> {
+    let raw = addr
+        .strip_prefix("0x")
+        .or_else(|| addr.strip_prefix("0X"))
+        .unwrap_or(addr);
+    if raw.len() != 40 {
+        return Err(format!(
+            "invalid meritium {} length: expected 40 hex chars, got {}",
+            field,
+            raw.len()
+        ));
+    }
+    if !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "invalid meritium {}: expected hex chars [0-9a-fA-F]",
+            field
+        ));
+    }
+    if raw.eq_ignore_ascii_case("0000000000000000000000000000000000000000") {
+        return Err(format!(
+            "invalid meritium {}: zero address not allowed",
+            field
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Empty `[meritium]` section parses to defaults.
-    #[test]
-    fn empty_meritium_section_parses() {
-        let toml_text = "[meritium]\n";
-        let cfg: TestWrapper = toml::from_str(toml_text).expect("parse");
-        assert!(!cfg.meritium.rewards_enabled);
-        assert!(!cfg.meritium.audits_enabled);
-        assert!(!cfg.meritium.verifications_enabled);
-        assert_eq!(cfg.meritium.threshold_m, 0);
-        assert_eq!(cfg.meritium.threshold_n, 0);
-        assert!(cfg.meritium.vrf_seed.is_none());
-        assert!(cfg.meritium.poaw_endpoint.is_none());
-        cfg.meritium.validate().expect("default config is valid");
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Wrapper {
+        #[serde(default)]
+        meritium: Option<MeritiumConfig>,
     }
 
-    /// Fully-populated `[meritium]` section round-trips through Deserialize.
     #[test]
-    fn populated_meritium_section_parses() {
-        let toml_text = r#"
-[meritium]
-rewards_enabled = true
-audits_enabled = true
-verifications_enabled = true
-vrf_seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-threshold_m = 2
-threshold_n = 3
-poaw_endpoint = "https://poaw.example.io"
-"#;
-        let cfg: TestWrapper = toml::from_str(toml_text).expect("parse");
-        let m = &cfg.meritium;
-        assert!(m.rewards_enabled);
-        assert!(m.audits_enabled);
-        assert!(m.verifications_enabled);
-        assert_eq!(m.threshold_m, 2);
-        assert_eq!(m.threshold_n, 3);
-        assert_eq!(
-            m.vrf_seed.as_deref(),
-            Some("0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
-        );
-        assert_eq!(m.poaw_endpoint.as_deref(), Some("https://poaw.example.io"));
-        m.validate().expect("populated config is valid");
+    fn wrapper_without_meritium_table_parses() {
+        let parsed: Wrapper = toml::from_str("").expect("parse should succeed");
+        assert!(parsed.meritium.is_none());
     }
 
-    /// Unknown fields under `[meritium]` are rejected — guards against
-    /// silent typos like `reward_enabled` (missing 's').
     #[test]
-    fn unknown_meritium_field_rejected() {
-        let toml_text = r#"
-[meritium]
-rewards_enabled = true
-unknown_typo = "oops"
-"#;
-        let err = toml::from_str::<TestWrapper>(toml_text).expect_err("should reject");
+    fn empty_meritium_table_uses_defaults() {
+        let parsed: Wrapper = toml::from_str("[meritium]").expect("parse should succeed");
+        let cfg = parsed.meritium.expect("meritium table missing");
+        assert_eq!(cfg, MeritiumConfig::default());
+    }
+
+    #[test]
+    fn unknown_meritium_field_fails_due_to_deny_unknown_fields() {
+        let err = toml::from_str::<Wrapper>("[meritium]\nreward_enabled=true")
+            .expect_err("parse should fail");
         let msg = err.to_string();
-        assert!(
-            msg.contains("unknown") || msg.contains("unknown_typo"),
-            "expected unknown-field error, got: {msg}"
-        );
+        assert!(msg.contains("unknown field"));
     }
 
-    /// Verifications enabled without threshold_n is invalid.
     #[test]
-    fn validate_rejects_verifications_without_threshold() {
+    fn validate_rejects_threshold_m_greater_than_n() {
         let cfg = MeritiumConfig {
-            verifications_enabled: true,
-            threshold_m: 0,
-            threshold_n: 0,
-            ..MeritiumConfig::default()
-        };
-        let err = cfg.validate().expect_err("should fail");
-        assert!(err.contains("threshold_n"));
-    }
-
-    /// threshold_m > threshold_n is invalid.
-    #[test]
-    fn validate_rejects_m_greater_than_n() {
-        let cfg = MeritiumConfig {
-            threshold_m: 5,
+            threshold_m: 4,
             threshold_n: 3,
             ..MeritiumConfig::default()
         };
-        let err = cfg.validate().expect_err("should fail");
+        let err = cfg.validate().expect_err("validate should fail");
         assert!(err.contains("threshold_m"));
     }
 
-    /// Bad-length VRF seed is rejected.
     #[test]
-    fn validate_rejects_short_vrf_seed() {
+    fn validate_rejects_verification_with_zero_threshold_n() {
         let cfg = MeritiumConfig {
-            vrf_seed: Some("0xdeadbeef".to_string()),
+            verifications_enabled: true,
+            threshold_n: 0,
             ..MeritiumConfig::default()
         };
-        let err = cfg.validate().expect_err("should fail");
-        assert!(err.contains("hex"));
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("threshold_n"));
     }
 
-    /// Non-hex VRF seed is rejected.
     #[test]
-    fn validate_rejects_non_hex_vrf_seed() {
-        // 64 chars but with non-hex 'g' inside.
+    fn validate_accepts_hex_seed_with_prefix() {
         let cfg = MeritiumConfig {
             vrf_seed: Some(
-                "g00000000000000000000000000000000000000000000000000000000000000".to_string(),
+                "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f".to_owned(),
             ),
             ..MeritiumConfig::default()
         };
-        let err = cfg.validate().expect_err("should fail");
-        assert!(err.contains("hex"));
+        assert!(cfg.validate().is_ok());
     }
 
-    /// VRF seed with `0x` prefix is accepted as long as the trimmed length
-    /// is 64 hex chars.
     #[test]
-    fn validate_accepts_vrf_seed_with_or_without_0x_prefix() {
-        let with_prefix = MeritiumConfig {
-            vrf_seed: Some(format!("0x{}", "a".repeat(64))),
+    fn validate_rejects_short_seed() {
+        let cfg = MeritiumConfig {
+            vrf_seed: Some("0x1234".to_owned()),
             ..MeritiumConfig::default()
         };
-        with_prefix.validate().expect("with 0x prefix");
-
-        let without_prefix = MeritiumConfig {
-            vrf_seed: Some("a".repeat(64)),
-            ..MeritiumConfig::default()
-        };
-        without_prefix.validate().expect("without 0x prefix");
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("length"));
     }
 
-    // Internal wrapper that exercises serde on a struct with only the
-    // `meritium` field — keeps the tests independent of the full
-    // NodeConfig surface (which has many required fields).
-    #[derive(Debug, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct TestWrapper {
-        meritium: MeritiumConfig,
+    #[test]
+    fn validate_rejects_non_hex_seed() {
+        let cfg = MeritiumConfig {
+            vrf_seed: Some(
+                "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1g".to_owned(),
+            ),
+            ..MeritiumConfig::default()
+        };
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("expected hex"));
+    }
+
+    #[test]
+    fn validate_accepts_founder_vesting_address() {
+        let cfg = MeritiumConfig {
+            founder_vesting_address: Some("0x111122223333444455556666777788889999AaAa".to_owned()),
+            ..MeritiumConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_short_founder_vesting_address() {
+        let cfg = MeritiumConfig {
+            founder_vesting_address: Some("0x1234".to_owned()),
+            ..MeritiumConfig::default()
+        };
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("founder_vesting_address"));
+    }
+
+    #[test]
+    fn validate_rejects_zero_founder_vesting_address() {
+        let cfg = MeritiumConfig {
+            founder_vesting_address: Some("0x0000000000000000000000000000000000000000".to_owned()),
+            ..MeritiumConfig::default()
+        };
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("zero address"));
+    }
+
+    #[test]
+    fn validate_accepts_founder_vesting_activation_seq() {
+        let cfg = MeritiumConfig {
+            founder_vesting_address: Some("0x111122223333444455556666777788889999AaAa".to_owned()),
+            founder_vesting_activation_seq: Some(340_500),
+            ..MeritiumConfig::default()
+        };
+        assert!(cfg.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_activation_without_founder_vesting_address() {
+        let cfg = MeritiumConfig {
+            founder_vesting_activation_seq: Some(1),
+            ..MeritiumConfig::default()
+        };
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("requires founder_vesting_address"));
+    }
+
+    #[test]
+    fn validate_accepts_reward_signal_indexer_config() {
+        let parsed: Wrapper = toml::from_str(
+            r#"
+            [meritium]
+            rewards_enabled = true
+            task_market_address = "0x111122223333444455556666777788889999aaaa"
+            reward_signal_rpc_url = "http://127.0.0.1:8545"
+            reward_signal_delay_blocks = 2
+            reward_signal_prune_depth_blocks = 64
+            "#,
+        )
+        .expect("parse should succeed");
+        let cfg = parsed.meritium.expect("meritium config");
+
+        assert!(cfg.validate().is_ok());
+        assert!(cfg.reward_signal_indexing_enabled());
+        assert_eq!(cfg.reward_signal_delay_blocks, 2);
+        assert_eq!(cfg.reward_signal_prune_depth_blocks, 64);
+    }
+
+    #[test]
+    fn validate_rejects_reward_signal_rpc_without_task_market_address() {
+        let cfg = MeritiumConfig {
+            rewards_enabled: true,
+            reward_signal_rpc_url: Some("http://127.0.0.1:8545".to_owned()),
+            ..MeritiumConfig::default()
+        };
+
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("task_market_address"));
+    }
+
+    #[test]
+    fn validate_rejects_reward_signal_indexing_when_rewards_disabled() {
+        let cfg = MeritiumConfig {
+            task_market_address: Some("0x111122223333444455556666777788889999aaaa".to_owned()),
+            reward_signal_rpc_url: Some("http://127.0.0.1:8545".to_owned()),
+            ..MeritiumConfig::default()
+        };
+
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("rewards_enabled"));
+    }
+
+    #[test]
+    fn validate_rejects_zero_reward_signal_delay() {
+        let cfg = MeritiumConfig {
+            rewards_enabled: true,
+            task_market_address: Some("0x111122223333444455556666777788889999aaaa".to_owned()),
+            reward_signal_rpc_url: Some("http://127.0.0.1:8545".to_owned()),
+            reward_signal_delay_blocks: 0,
+            ..MeritiumConfig::default()
+        };
+
+        let err = cfg.validate().expect_err("validate should fail");
+        assert!(err.contains("reward_signal_delay_blocks"));
     }
 }

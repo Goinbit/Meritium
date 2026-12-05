@@ -20,8 +20,8 @@ use revision::{
 };
 use serde::Deserialize;
 use staking_config::{
-    MonadStakingConfig, MERITIUM_STAKING_CONFIG, MONAD_DEVNET_STAKING_CONFIG, MONAD_MAINNET_STAKING_CONFIG,
-    MONAD_TESTNET_STAKING_CONFIG,
+    MonadStakingConfig, MERITIUM_STAKING_CONFIG, MONAD_DEVNET_STAKING_CONFIG,
+    MONAD_MAINNET_STAKING_CONFIG, MONAD_TESTNET_STAKING_CONFIG,
 };
 use thiserror::Error;
 use tracing::{info, warn};
@@ -35,9 +35,13 @@ pub const ETHEREUM_MAINNET_CHAIN_ID: u64 = 1;
 pub const MONAD_MAINNET_CHAIN_ID: u64 = 143;
 pub const MONAD_TESTNET_CHAIN_ID: u64 = 10143;
 pub const MONAD_DEVNET_CHAIN_ID: u64 = 20143;
-pub const MERITIUM_MAINNET_CHAIN_ID: u64 = 5_067_843;
-pub const MERITIUM_TESTNET_CHAIN_ID: u64 = 5_067_844;
-pub const MERITIUM_DEVNET_CHAIN_ID: u64 = 20_260_401;
+
+// Meritium chain ids. Mainnet is 888 (founder decision 2026-06-24). The live
+// testnet runs as 20260401; devnet is given a distinct id to avoid an
+// unreachable match arm alongside testnet in downstream consumers (monad-rpc).
+pub const MERITIUM_MAINNET_CHAIN_ID: u64 = 888;
+pub const MERITIUM_TESTNET_CHAIN_ID: u64 = 20_260_401;
+pub const MERITIUM_DEVNET_CHAIN_ID: u64 = 20_260_402;
 
 pub trait ChainConfig<CR: ChainRevision>: Copy + Clone {
     fn chain_id(&self) -> u64;
@@ -90,21 +94,11 @@ impl MonadChainConfig {
                 warn!("Ignoring chain config from file in mainnet");
             }
             Ok(MONAD_MAINNET_CHAIN_CONFIG)
-        } else if chain_id == MERITIUM_MAINNET_CHAIN_ID {
-            if devnet_override.is_some() {
-                warn!("Ignoring chain config from file in mainnet");
-            }
-            Ok(MERITIUM_MAINNET_CHAIN_CONFIG)
         } else if chain_id == MONAD_TESTNET_CHAIN_ID {
             if devnet_override.is_some() {
                 warn!("Ignoring chain config from file in testnet");
             }
             Ok(MONAD_TESTNET_CHAIN_CONFIG)
-        } else if chain_id == MERITIUM_TESTNET_CHAIN_ID {
-            if devnet_override.is_some() {
-                warn!("Ignoring chain config from file in testnet");
-            }
-            Ok(MERITIUM_TESTNET_CHAIN_CONFIG)
         } else if chain_id == MONAD_DEVNET_CHAIN_ID {
             let Some(override_config) = devnet_override else {
                 info!("Using default devnet chain config");
@@ -119,9 +113,19 @@ impl MonadChainConfig {
 
             info!("Using override devnet chain config");
             Ok(override_config)
+        } else if chain_id == MERITIUM_MAINNET_CHAIN_ID {
+            if devnet_override.is_some() {
+                warn!("Ignoring chain config from file in Meritium mainnet");
+            }
+            Ok(MERITIUM_MAINNET_CHAIN_CONFIG)
+        } else if chain_id == MERITIUM_TESTNET_CHAIN_ID {
+            if devnet_override.is_some() {
+                warn!("Ignoring chain config from file in Meritium testnet");
+            }
+            Ok(MERITIUM_TESTNET_CHAIN_CONFIG)
         } else if chain_id == MERITIUM_DEVNET_CHAIN_ID {
             let Some(override_config) = devnet_override else {
-                info!("Using default devnet chain config");
+                info!("Using default Meritium devnet chain config");
                 return Ok(MERITIUM_DEVNET_CHAIN_CONFIG);
             };
 
@@ -131,7 +135,7 @@ impl MonadChainConfig {
                 ));
             }
 
-            info!("Using override devnet chain config");
+            info!("Using override Meritium devnet chain config");
             Ok(override_config)
         } else {
             Err(ChainConfigError::UnsupportedChainId(chain_id))
@@ -240,29 +244,71 @@ const MONAD_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     execution_v_four_activation: 1762266600, // 2025-11-04T14:30:00.000Z
 };
 
-const MERITIUM_DEVNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
-    chain_id: MERITIUM_DEVNET_CHAIN_ID,
-    // 50K blocks per epoch (Phase 4.4). Meritium validators are sourced
-    // from on-chain ValidatorRegistry via C4 option B oracle (mainnet)
-    // or validators.toml fallback (testnet) — never from Monad's staking
-    // contract. MERITIUM_STAKING_CONFIG (A9) disables Monad's staking
-    // subsystem so BFT does not generate snapshot()/epoch_change() system
-    // txs that route through the unused staking_contract.
-    epoch_length: SeqNum(50_000),
-    staking_config: MERITIUM_STAKING_CONFIG,
-    ..MONAD_DEVNET_CHAIN_CONFIG
-};
-
-const MERITIUM_TESTNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
-    chain_id: MERITIUM_TESTNET_CHAIN_ID,
-    staking_config: MERITIUM_STAKING_CONFIG,
-    ..MONAD_TESTNET_CHAIN_CONFIG
-};
-
+// Meritium mainnet (chain id 888). A fresh fork starts at the latest protocol
+// revision from genesis, so all consensus/execution hardforks activate at
+// Round::MIN / timestamp 0.
+//
+// O-007/D-008 (2026-11-13, authorized): restore target epoch_length 50_000 for
+// Meritium mainnet (aligned with Monad mainnet/testnet baseline). Epoch-boundary
+// validator-set transition must be validated on testnet (multi-epoch, restart,
+// recovery) before mainnet activation; see MAINNET_BLOCKERS M-06 and
+// reports/audit/2026-11-11/M-06-implementation-checklist.md.
 const MERITIUM_MAINNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
     chain_id: MERITIUM_MAINNET_CHAIN_ID,
+    epoch_length: SeqNum(50_000),
+    epoch_start_delay: Round(5_000),
+
+    v_0_7_0_activation: Round::MIN,
+    v_0_8_0_activation: Round::MIN,
+    v_0_10_0_activation: Round::MIN,
+    v_0_11_0_activation: Round::MIN,
+
     staking_config: MERITIUM_STAKING_CONFIG,
-    ..MONAD_MAINNET_CHAIN_CONFIG
+
+    execution_v_one_activation: 0,
+    execution_v_two_activation: 0,
+    execution_v_four_activation: 0,
+};
+
+// Meritium testnet — the live testnet runs as chain id 20260401.
+//
+// O-007/D-008 (2026-11-13, authorized): restore target epoch_length 50_000.
+// Requires epoch-boundary validation evidence (validator-set snapshot/transition,
+// multi-epoch crossing, restart/recovery) before treating as production-safe.
+const MERITIUM_TESTNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
+    chain_id: MERITIUM_TESTNET_CHAIN_ID,
+    epoch_length: SeqNum(50_000),
+    epoch_start_delay: Round(5_000),
+
+    v_0_7_0_activation: Round::MIN,
+    v_0_8_0_activation: Round::MIN,
+    v_0_10_0_activation: Round::MIN,
+    v_0_11_0_activation: Round::MIN,
+
+    staking_config: MERITIUM_STAKING_CONFIG,
+
+    execution_v_one_activation: 0,
+    execution_v_two_activation: 0,
+    execution_v_four_activation: 0,
+};
+
+// Meritium devnet — supports a node.toml override (like Monad devnet); shorter
+// epoch for local iteration.
+const MERITIUM_DEVNET_CHAIN_CONFIG: MonadChainConfig = MonadChainConfig {
+    chain_id: MERITIUM_DEVNET_CHAIN_ID,
+    epoch_length: SeqNum(10_000),
+    epoch_start_delay: Round(1_000),
+
+    v_0_7_0_activation: Round::MIN,
+    v_0_8_0_activation: Round::MIN,
+    v_0_10_0_activation: Round::MIN,
+    v_0_11_0_activation: Round::MIN,
+
+    staking_config: MERITIUM_STAKING_CONFIG,
+
+    execution_v_one_activation: 0,
+    execution_v_two_activation: 0,
+    execution_v_four_activation: 0,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,32 +381,5 @@ impl ChainConfig<MockChainRevision> for MockChainConfig {
 
     fn get_execution_chain_revision(&self, _execution_timestamp_s: u64) -> MonadExecutionRevision {
         MonadExecutionRevision::LATEST
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn meritium_chain_ids_are_supported() {
-        let mainnet = MonadChainConfig::new(MERITIUM_MAINNET_CHAIN_ID, None).unwrap();
-        let testnet = MonadChainConfig::new(MERITIUM_TESTNET_CHAIN_ID, None).unwrap();
-        let devnet = MonadChainConfig::new(MERITIUM_DEVNET_CHAIN_ID, None).unwrap();
-
-        assert_eq!(mainnet.chain_id, MERITIUM_MAINNET_CHAIN_ID);
-        assert_eq!(testnet.chain_id, MERITIUM_TESTNET_CHAIN_ID);
-        assert_eq!(devnet.chain_id, MERITIUM_DEVNET_CHAIN_ID);
-    }
-
-    #[test]
-    fn meritium_devnet_override_validates_chain_id() {
-        let bad_override = MonadChainConfig {
-            chain_id: MERITIUM_TESTNET_CHAIN_ID,
-            ..MONAD_DEVNET_CHAIN_CONFIG
-        };
-
-        let err = MonadChainConfig::new(MERITIUM_DEVNET_CHAIN_ID, Some(bad_override)).unwrap_err();
-        assert!(matches!(err, ChainConfigError::WrongOverrideChainId(_)));
     }
 }

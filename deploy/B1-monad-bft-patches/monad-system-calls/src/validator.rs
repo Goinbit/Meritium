@@ -35,11 +35,7 @@ use monad_types::Epoch;
 use monad_validator::signature_collection::SignatureCollection;
 use tracing::{debug, info, warn};
 
-use crate::{SYSTEM_SENDER_ETH_ADDRESS, SystemCall, generate_system_calls};
-use crate::agent_reward_contract::AgentRewardCall;
-use crate::agent_audit_contract::AgentAuditCall;
-use crate::agent_verification_contract::AgentVerificationCall;
-use crate::agent_registration_contract::AgentRegistrationCall;
+use crate::{SYSTEM_SENDER_ETH_ADDRESS, SystemCall, generate_expected_system_calls_for_validation};
 
 #[derive(Debug)]
 pub enum SystemTransactionError {
@@ -223,7 +219,7 @@ impl SystemTransactionValidator {
             return Ok(());
         }
 
-        let expected_sys_calls = generate_system_calls(
+        let expected_sys_calls = generate_expected_system_calls_for_validation(
             block_header.seq_num,
             block_header.epoch,
             parent_block_epoch,
@@ -239,42 +235,16 @@ impl SystemTransactionValidator {
             "generated expected system calls"
         );
 
-        // Meritium M7 + B1: partition sys_txns into monad-staking txs
-        // (validated against expected_sys_calls) and meritium oracle txs
-        // (to 0x1001 / 0x1002 / 0x1003 / 0x1004). Oracle txs are validated
-        // structurally (from SYSTEM_SENDER, correct chain_id, legacy type)
-        // but not against an expected list — this lets the proposer's
-        // StaticAgentRewardOracle / ContractAgentRegistrationOracle output
-        // pass validation on all validators without threading oracle state
-        // into the block-validator path.
-        let meritium_addresses = [
-            AgentRewardCall::AGENT_REWARD_CONTRACT_ADDRESS,
-            AgentAuditCall::AGENT_AUDIT_CONTRACT_ADDRESS,
-            AgentVerificationCall::AGENT_VERIFICATION_CONTRACT_ADDRESS,
-            AgentRegistrationCall::AGENT_REGISTRATION_CONTRACT_ADDRESS,
-        ];
-
-        let mut staking_txns = Vec::new();
-        let mut meritium_txns = Vec::new();
-        for tx in sys_txns {
-            if tx.tx.to().map_or(false, |to| meritium_addresses.contains(&to)) {
-                meritium_txns.push(tx);
-            } else {
-                staking_txns.push(tx);
-            }
-        }
-
-        if expected_sys_calls.len() != staking_txns.len() {
+        if expected_sys_calls.len() != sys_txns.len() {
             warn!(
-                staking_count = staking_txns.len(),
-                meritium_count = meritium_txns.len(),
-                expected = expected_sys_calls.len(),
+                ?sys_txns,
+                ?expected_sys_calls,
                 "unexpected system transactions length"
             );
             return Err(SystemTransactionValidationError::UnexpectedSystemTransaction);
         }
 
-        for (expected_sys_call, sys_txn) in expected_sys_calls.into_iter().zip(&staking_txns) {
+        for (expected_sys_call, sys_txn) in expected_sys_calls.into_iter().zip(sys_txns) {
             if let Err(sys_txn_error) = expected_sys_call.validate_system_transaction_input(sys_txn)
             {
                 debug!(
@@ -285,14 +255,6 @@ impl SystemTransactionValidator {
                 return Err(SystemTransactionValidationError::SystemTransactionError(
                     sys_txn_error,
                 ));
-            }
-        }
-
-        // Meritium oracle txs: structurally validate only
-        for mtx in &meritium_txns {
-            if let Err(e) = Self::static_validate_system_transaction(&mtx.tx, chain_config) {
-                warn!(?e, "invalid meritium system transaction");
-                return Err(SystemTransactionValidationError::SystemTransactionError(e));
             }
         }
 
@@ -323,7 +285,7 @@ mod test {
     use monad_types::{Epoch, GENESIS_SEQ_NUM, Hash, NodeId, Round, SeqNum};
 
     use crate::{
-        SYSTEM_SENDER_ETH_ADDRESS, SYSTEM_SENDER_PRIV_KEY,
+        SYSTEM_SENDER_ETH_ADDRESS, TEST_SYSTEM_SENDER_PRIV_KEY,
         test_utils::{get_valid_system_transaction, sign_with_system_sender},
         validator::{
             SystemTransactionError, SystemTransactionValidationError, SystemTransactionValidator,
@@ -369,7 +331,7 @@ mod test {
         };
 
         let signature_hash = transaction.signature_hash();
-        let local_signer = LocalSigner::from_bytes(&SYSTEM_SENDER_PRIV_KEY).unwrap();
+        let local_signer = LocalSigner::from_bytes(&TEST_SYSTEM_SENDER_PRIV_KEY).unwrap();
         let signature = local_signer.sign_hash_sync(&signature_hash).unwrap();
 
         let recovered = Recovered::new_unchecked(

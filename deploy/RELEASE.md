@@ -67,44 +67,51 @@ it instead.
 Record every artifact that passed the gates, with the evidence needed to
 re-check it independently. Never list an artifact that was only built.
 
-### 2026-12-04 — `meritium-monad-release`, run 47262728858 (current)
+### 2026-12-05 — `meritium-monad-release`, run 47266850088 (current)
 
-Built from the **rewritten** history, so every SHA in it resolves on the remote.
+First artifact from a run where **all four jobs are green** — the release build,
+the C++ execution tests, the txpool/precompile crate checks, and the integrated
+`monad-node` + `monad-rpc` build against the Meritium C++ fork.
 
 | Field | Value |
 |---|---|
-| Workflow run | [47262728858](https://github.com/Goinbit/Meritium/actions/runs/47262728858) (`f21e33b1145a8be97a10eac37433f80d91328b74`, `monad` submodule `d82ac11`) |
-| `monad` sha256 | `d58c3b7771499b6315bb7db109c79501278ffc5a7a0c460fe75076d4ae64f961` |
+| Workflow run | [47266850088](https://github.com/Goinbit/Meritium/actions/runs/47266850088) (`1525017605cc14551b93d167e03ce42a5c4e90af`, `monad` submodule `d82ac11`) |
+| `monad` sha256 | `7b8d2acfe0f93e1bcd0e2f90810903ef9c8d7b3199a1b1436606fdf21e18d062` |
 | `monad` size | 207,610,936 bytes, ELF x86-64, `RelWithDebInfo`, gcc-15 `-march=haswell` |
 | `monad-mpt` sha256 | `1f435eaefaf4bef2abb78c0ab2851d94687ad31bd1919916205b7aec25828c92` |
 | M-09 selector gate | six real selectors present, six fabricated absent — `all artifacts passed` |
 | M-01 address check | revoked `0x6f49…DC9e` raw-byte hits = **0**, rotated `0xc2D0…D915` hits = **6**, revoked *private key* raw-byte hits = **0** |
 | Consistency gate | `PASS=10 FAIL=0` |
 | `sha256sum -c SHA256SUMS.txt` | both files `OK` |
-| C++ execution tests (same run) | **success** — `test_agent_precompile`, `test_agent_sync`, `test_call_trace`, `test_db`, `monad_executor_test`, `test_statesync` all executed |
+| Job results | `monad release artifact + M-09 selector gate` ✅, `C++ execution tests` ✅, `chain/precompile mirror crate` ✅, `monad-bft Rust crates + integrated node build` ✅ |
 
 Reproduce:
 
 ```bash
-gh run download 47262728858 -n meritium-monad-release -D /tmp/meritium-monad
+gh run download 47266850088 -n meritium-monad-release -D /tmp/meritium-monad
 cd /tmp/meritium-monad && sha256sum -c SHA256SUMS.txt
 ./deploy/scripts/verify-release-artifact.sh /tmp/meritium-monad/monad
-python3 -c "import sys;b=open('/tmp/meritium-monad/monad','rb').read();print(b.count(bytes.fromhex('6f49a8F621353f12378d0046E7d7e4b9B249DC9e')))"   # must print 0
+python3 -c "b=open('/tmp/meritium-monad/monad','rb').read();print(b.count(bytes.fromhex('6f49a8F621353f12378d0046E7d7e4b9B249DC9e')))"   # must print 0
 ```
 
-### Superseded: run 47239569690 (`a7d9bd0`)
+**The hash is not reproducible across commits.** `monad-mpt` hashes identically
+in every run (`1f435eae…`), but `monad` does not: the previous post-rewrite run
+(`f21e33b`, run 47262728858) produced `d58c3b77…` for the same
+`monad` submodule (`d82ac11`) and the same compiler flags. Different parent
+commit, different bytes — the C++ build embeds non-deterministic content. Treat
+a sha256 as *"these exact bytes from this exact run"*, never as a rebuild
+assertion, and always verify by downloading the recorded run rather than
+rebuilding.
 
-The first artifact to pass the M-09 selector gate. Its bytes still hash exactly
-as recorded (`monad` `84e1542b…`), but it was built **before** the 2026-12-04
-history rewrite, so the commit its `MANIFEST.json` names no longer exists on the
-remote. Never ship it: use the current entry above.
+### Earlier verified artifacts
 
-Caveats that still apply to the current artifact: `rust-consensus-check` (the
-integrated `monad-node`/`monad-rpc` build) is still red in the same run — the
-runner's ~14 GB root volume fills during the `monad-cxx` C++ debug build and the
-linker dies with `No space left on device`, which is an environment limit, not a
-compile error. Until that job is green, no claim about the Rust node binary
-should be taken from this artifact. It also carries the placeholder VRF (M-02)
-and the `epoch_length=1_000_000` workaround (M-06). It is suitable for a
-devnet/seed-validator trial, **not** for mainnet value.
+| Run | Commit | `monad` sha256 | Status |
+|---|---|---|---|
+| [47262728858](https://github.com/Goinbit/Meritium/actions/runs/47262728858) | `f21e33b` | `d58c3b77…4f961` | Verified; superseded by the current entry (same source, different bytes). `rust-consensus-check` was red here — runner disk, not code. |
+| [47239569690](https://github.com/Goinbit/Meritium/actions/runs/47239569690) | `a7d9bd0` | `84e1542b…430a` | **Never ship.** Built before the 2026-12-04 history rewrite, so the commit its `MANIFEST.json` names no longer exists on the remote. Its gates did pass, which is why it is listed rather than deleted. |
 
+Caveats that still apply to the current artifact: it carries the placeholder VRF
+(M-02) and the `epoch_length=1_000_000` workaround (M-06), it has no third-party
+security audit (see `deploy/MAINNET_BLOCKERS.md`), and mainnet still has no
+on-chain validator-set source (M-10 is a fail-closed stopgap). It is suitable
+for a devnet/seed-validator trial, **not** for mainnet value.

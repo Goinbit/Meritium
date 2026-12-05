@@ -90,10 +90,16 @@
     与"吊销地址必须等于 history 文件记录"两条）。
   - 重写后全历史扫描：父仓库 143 个 commit、`meritium/chain-id-888-rust` 10 个 commit，命中密钥字面量的文件数均为 **0**。
   - `cargo test -p monad-eth-txpool --tests` → **44 passed**；`chain/meritium-node` → **113 passed**。
+- **已重新出 release（2026-12-05）**: run `47266850088`（`1525017`）四个 job 全绿，
+  `monad` sha256 `7b8d2acf…e18d062`。独立复核：revoked 地址原始字节命中 0、rotated 地址命中 6、
+  revoked 私钥命中 0、M-09 选择器门禁通过。记录见 `deploy/RELEASE.md`。
 - **仍未关闭（阻塞主网，不阻塞测试网）**:
-  1. **重新出 release**：v1.1 二进制同时带旧地址与假选择器，必须重建。
-     入口：`.github/workflows/build-evidence.yml` → job `release-artifact-gate`（build `monad` + M-09 选择器门禁 + sha256 manifest）。
-  2. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，见 `deploy/mainnet/H02-key-isolation-runbook.md`。
+  1. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，
+     见 `deploy/mainnet/H02-key-isolation-runbook.md`。
+  2. **`monad` 二进制不可复现**：同一 submodule、同一编译器参数，不同父 commit 会产出不同 sha256
+     （`f21e33b` → `d58c3b77…`，`1525017` → `7b8d2acf…`，而 `monad-mpt` 稳定为 `1f435eae…`）。
+     所以发布物只能按「这次 run 的字节」引用，不能靠本地重建比对。若主网要求可复现构建，需先消掉
+     C++ 侧的嵌入时间戳/路径 — 属独立工程项，未做。
 
 ### M-02. VRF 是 placeholder,非真正可验证随机函数 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

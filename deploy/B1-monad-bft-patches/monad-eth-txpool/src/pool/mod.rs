@@ -21,6 +21,7 @@ use alloy_consensus::{
 use alloy_primitives::Address;
 use alloy_rlp::Encodable;
 use itertools::{Either, Itertools};
+use meritium_node::MeritiumOracleBundle;
 use monad_chain_config::{
     execution_revision::MonadExecutionRevision,
     revision::{ChainRevision, MockChainRevision},
@@ -40,7 +41,6 @@ use monad_eth_block_policy::{
 use monad_eth_txpool_types::{EthTxPoolDropReason, EthTxPoolInternalDropReason, EthTxPoolSnapshot};
 use monad_eth_types::{EthBlockBody, EthExecutionProtocol, ExtractEthAddress, ProposedEthHeader};
 use monad_state_backend::{StateBackend, StateBackendError};
-use meritium_node::MeritiumOracleBundle;
 use monad_system_calls::{SystemTransactionGenerator, SYSTEM_SENDER_ETH_ADDRESS};
 use monad_types::{DropTimer, Epoch, NodeId, Round, SeqNum};
 use monad_validator::signature_collection::SignatureCollection;
@@ -89,11 +89,6 @@ where
     chain_id: u64,
     chain_revision: CRT,
     execution_revision: MonadExecutionRevision,
-
-    /// Meritium oracle trio — consulted by `get_system_transactions` at
-    /// block-proposal time to produce `AgentRewardCall` / `AgentAuditCall`
-    /// / `AgentVerificationCall` system transactions. `Noop` in upstream-
-    /// Monad-compat mode.
     meritium_oracles: MeritiumOracleBundle,
 }
 
@@ -417,10 +412,6 @@ where
             excess_blob_gas: 0,
             parent_beacon_block_root: [0_u8; 32],
             requests_hash: maybe_request_hash,
-            agent_state_root: None,
-            agent_tx_count: None,
-            active_agent_count: None,
-            total_tasks_completed: None,
         };
 
         self.update_aggregate_metrics(event_tracker);
@@ -601,35 +592,30 @@ where
             }
         };
 
-        // Meritium (M7 Day 4 + B1): replace the legacy 6-arg generator with
-        // the 10-arg bundled variant that emits AgentRewardCall (0x1001),
-        // AgentAuditCall (0x1002), AgentVerificationCall (0x1003), and
-        // AgentRegistrationCall (0x1004 — B1, M5 write path) system
-        // transactions. The 4 oracle streams are sourced from the oracle
-        // bundle stashed on the pool at construction time (see Day 3). When
-        // the node is booted without `[meritium]` the bundle is the Noop
-        // variant, so all four streams are empty and the output is
-        // byte-identical to upstream Monad.
-        let sys_txns = SystemTransactionGenerator::generate_system_transactions_with_meritium_bundle(
-            proposed_seq_num,
-            proposed_epoch,
-            parent_block_epoch,
-            block_author,
-            next_system_txn_nonce,
-            chain_config,
-            self.meritium_oracles
-                .rewards
-                .rewards_for_block(proposed_seq_num, proposed_epoch, block_author),
-            self.meritium_oracles
-                .audits
-                .audits_for_block(proposed_seq_num, proposed_epoch, block_author),
-            self.meritium_oracles
-                .verifications
-                .verifications_for_block(proposed_seq_num, proposed_epoch, block_author),
-            self.meritium_oracles
-                .registrations
-                .registrations_for_block(proposed_seq_num, proposed_epoch, block_author),
-        );
+        let sys_txns =
+            SystemTransactionGenerator::generate_system_transactions_with_meritium_bundle(
+                proposed_seq_num,
+                proposed_epoch,
+                parent_block_epoch,
+                block_author,
+                next_system_txn_nonce,
+                chain_config,
+                self.meritium_oracles.rewards.rewards_for_block(
+                    proposed_seq_num,
+                    proposed_epoch,
+                    block_author,
+                ),
+                self.meritium_oracles.audits.audits_for_block(
+                    proposed_seq_num,
+                    proposed_epoch,
+                    block_author,
+                ),
+                self.meritium_oracles.verifications.verifications_for_block(
+                    proposed_seq_num,
+                    proposed_epoch,
+                    block_author,
+                ),
+            );
 
         debug!(
             ?proposed_seq_num,
@@ -783,7 +769,6 @@ where
             MockChainConfig::DEFAULT.chain_id(),
             MockChainRevision::DEFAULT,
             MonadExecutionRevision::LATEST,
-            // Meritium (M7): default test pool uses Noop oracles.
             MeritiumOracleBundle::noop(),
         )
     }

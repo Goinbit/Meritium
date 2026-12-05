@@ -21,14 +21,21 @@ use std::{
     path::PathBuf,
     process,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
+use alloy_primitives::Address;
 use alloy_rlp::{Decodable, Encodable};
 use chrono::Utc;
 use clap::CommandFactory;
 use futures_util::{FutureExt, StreamExt};
-use monad_chain_config::ChainConfig;
+use meritium_node::{
+    load_task_reward_signal_next_source_block, store_task_reward_signal_next_source_block,
+    TaskRewardSignalContext, TaskRewardSignalIndexPolicy, TaskRewardSignalIndexer,
+    TaskRewardSignalRpcLogProvider,
+};
+use monad_chain_config::{ChainConfig, MERITIUM_MAINNET_CHAIN_ID};
 use monad_consensus_state::ConsensusConfig;
 use monad_consensus_types::{metrics::Metrics, validator_data::ValidatorSetDataWithEpoch};
 use monad_control_panel::ipc::ControlPanelIpcReceiver;
@@ -58,12 +65,11 @@ use monad_raptorcast::{
 };
 use monad_router_multi::MultiRouter;
 use monad_state::{MonadMessage, MonadStateBuilder, VerifiedMonadMessage};
-use monad_bls::BlsPubKey;
 use monad_state_backend::StateBackendThreadClient;
 use monad_state_backend_cache::StateBackendCache;
 use monad_statesync::StateSync;
 use monad_triedb_utils::TriedbReader;
-use monad_types::{DropTimer, Epoch, NodeId, Round, SeqNum, Stake, GENESIS_SEQ_NUM};
+use monad_types::{DropTimer, Epoch, NodeId, Round, SeqNum, GENESIS_SEQ_NUM};
 use monad_updaters::{
     config_file::ConfigFile, config_loader::ConfigLoader, loopback::LoopbackExecutor,
     parent::ParentExecutor, timer::TokioTimer, tokio_timestamp::TokioTimestamp,
@@ -140,8 +146,176 @@ fn main() {
         });
     }
 
+    spawn_meritium_reward_signal_indexer(&node_state);
+
     if let Err(e) = runtime.block_on(run(node_state)) {
         tracing::error!("monad consensus node crashed: {:?}", e);
+    }
+}
+
+fn spawn_meritium_reward_signal_indexer(node_state: &NodeState) {
+    let Some(cfg) = node_state.node_config.meritium.as_ref() else {
+        return;
+    };
+    if !cfg.reward_signal_indexing_enabled() {
+        return;
+    }
+
+    let Some(pending_rewards) = node_state.meritium_oracles.pending_rewards.clone() else {
+        warn!("meritium reward-signal indexer configured but pending source is absent");
+        return;
+    };
+
+    let Some(task_market_address) = cfg.task_market_address.as_deref() else {
+        warn!("meritium reward-signal indexer configured without task_market_address");
+        return;
+    };
+    let Ok(task_market_address) = task_market_address.parse::<Address>() else {
+        warn!("invalid meritium task_market_address; reward-signal indexer disabled");
+        return;
+    };
+    let Some(rpc_url) = cfg.reward_signal_rpc_url.clone() else {
+        warn!("meritium reward-signal indexer configured without reward_signal_rpc_url");
+        return;
+    };
+
+    let provider = TaskRewardSignalRpcLogProvider::new(rpc_url, task_market_address);
+    let latest_provider = provider.clone();
+    let cursor_path = node_state
+        .ledger_path
+        .with_file_name("meritium-reward-signal-indexer.cursor");
+    let policy = TaskRewardSignalIndexPolicy {
+        reward_delay_blocks: cfg.reward_signal_delay_blocks,
+        prune_depth_blocks: cfg.reward_signal_prune_depth_blocks,
+        // `0` is the documented legacy behaviour (treat the head as safe) and
+        // matches `TaskRewardSignalIndexPolicy::default()`. There is no
+        // `[meritium]` knob for this yet, so picking anything else here would
+        // silently change reward-indexing latency without a way to tune it.
+        confirmation_depth_blocks: 0,
+        context: TaskRewardSignalContext::default(),
+    };
+
+    let spawn_result = thread::Builder::new()
+        .name("meritium-reward-signal-indexer".to_owned())
+        .spawn(move || {
+            let mut indexer = None;
+            loop {
+                match latest_provider.latest_block_number() {
+                    Ok(latest_source_block) => {
+                        let indexer = indexer.get_or_insert_with(|| {
+                            let next_source_block =
+                                load_reward_signal_cursor(&cursor_path, latest_source_block);
+                            info!(
+                                cursor_path = %cursor_path.display(),
+                                latest_source_block = latest_source_block.0,
+                                next_source_block = next_source_block.0,
+                                "meritium reward-signal indexer cursor initialized"
+                            );
+                            TaskRewardSignalIndexer::new(
+                                provider.clone(),
+                                pending_rewards.clone(),
+                                policy,
+                                next_source_block,
+                            )
+                        });
+
+                        match indexer.tick_to_latest_source_block(latest_source_block) {
+                            Ok(reports) if !reports.is_empty() => {
+                                let pending_count: usize =
+                                    reports.iter().map(|report| report.pending_count).sum();
+                                info!(
+                                    latest_source_block = latest_source_block.0,
+                                    indexed_blocks = reports.len(),
+                                    pending_count,
+                                    next_source_block = indexer.next_source_block().0,
+                                    "meritium reward-signal indexer tick complete"
+                                );
+                                if let Err(err) = store_task_reward_signal_next_source_block(
+                                    &cursor_path,
+                                    indexer.next_source_block(),
+                                ) {
+                                    warn!(
+                                        ?err,
+                                        cursor_path = %cursor_path.display(),
+                                        next_source_block = indexer.next_source_block().0,
+                                        "failed to persist meritium reward-signal indexer cursor"
+                                    );
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(err) => {
+                                warn!(
+                                    ?err,
+                                    latest_source_block = latest_source_block.0,
+                                    "meritium reward-signal indexer tick failed"
+                                );
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            ?err,
+                            "meritium reward-signal indexer failed to read latest block"
+                        );
+                    }
+                }
+
+                thread::sleep(Duration::from_millis(500));
+            }
+        });
+
+    if let Err(err) = spawn_result {
+        warn!(
+            ?err,
+            "failed to spawn meritium reward-signal indexer thread"
+        );
+    }
+}
+
+fn load_reward_signal_cursor(cursor_path: &PathBuf, latest_source_block: SeqNum) -> SeqNum {
+    match load_task_reward_signal_next_source_block(cursor_path) {
+        Ok(Some(next_source_block)) => {
+            info!(
+                cursor_path = %cursor_path.display(),
+                next_source_block = next_source_block.0,
+                "loaded meritium reward-signal indexer cursor"
+            );
+            next_source_block
+        }
+        Ok(None) => {
+            let next_source_block = SeqNum(latest_source_block.0.saturating_add(1));
+            if let Err(err) =
+                store_task_reward_signal_next_source_block(cursor_path, next_source_block)
+            {
+                warn!(
+                    ?err,
+                    cursor_path = %cursor_path.display(),
+                    next_source_block = next_source_block.0,
+                    "failed to initialize meritium reward-signal indexer cursor"
+                );
+            }
+            next_source_block
+        }
+        Err(err) => {
+            let next_source_block = SeqNum(latest_source_block.0.saturating_add(1));
+            warn!(
+                ?err,
+                cursor_path = %cursor_path.display(),
+                next_source_block = next_source_block.0,
+                "invalid meritium reward-signal indexer cursor; starting after latest source block"
+            );
+            if let Err(err) =
+                store_task_reward_signal_next_source_block(cursor_path, next_source_block)
+            {
+                warn!(
+                    ?err,
+                    cursor_path = %cursor_path.display(),
+                    next_source_block = next_source_block.0,
+                    "failed to repair meritium reward-signal indexer cursor"
+                );
+            }
+            next_source_block
+        }
     }
 }
 
@@ -225,170 +399,58 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
         )
     };
 
-    // C4 Phase 4.1 (Meritium testnet): build a boot-time fallback
-    // validator set from validators.toml so TriedbReader can return it
-    // when the on-chain staking contract is empty (single-validator
-    // testnet at epoch boundary). Mainnet has staked validators on
-    // chain, so this fallback path is never hit (it's superseded by
-    // the option-B oracle below).
+    // Meritium testnet safety fallback: load the highest validator set
+    // entry from validators.toml so triedb empty-epoch reads do not panic
+    // with EmptyValidatorSet at epoch boundary.
     //
-    // Also build a `secp_pubkey_lookup` from stripped 32-byte node_id
-    // → full monad_secp::PubKey. Used by the option-B oracle path
-    // because the on-chain ValidatorRegistry stores secpPubkey as
-    // bytes32 (prefix-stripped), so we need the boot toml to recover
-    // the full compressed key when converting oracle entries back to
-    // monad_secp::PubKey.
-    let (triedb_fallback_valset, secp_pubkey_lookup): (
-        Vec<(monad_secp::PubKey, BlsPubKey, Stake)>,
-        std::collections::HashMap<[u8; 32], monad_secp::PubKey>,
-    ) = {
-        use monad_consensus_types::validator_data::ValidatorsConfig;
-        let cfg: ValidatorsConfig<SignatureCollectionType> =
-            ValidatorsConfig::read_from_path(&node_state.validators_path)
-                .expect("validators.toml should be parseable");
-        // C4 Phase 4.7 fix: use Epoch(u64::MAX) to pick the highest
-        // epoch entry available. BFT runtime auto-rewrites validators.toml
-        // with new epoch entries; hardcoding Epoch(0) breaks after BFT
-        // overwrites the file (e.g. after first boundary write).
+    // Mainnet must not do this. The fallback silently substitutes a local file
+    // for the on-chain ValidatorRegistry: if the staking contract legitimately
+    // reports "no validators", a mainnet node would keep producing blocks for
+    // a set that only exists on its own disk. So the fallback is compiled into
+    // the node only for non-mainnet chain ids, and mainnet goes through
+    // `TriedbReader::try_new` — strict, on-chain only. Wiring the real
+    // ValidatorRegistry oracle (`try_new_with_meritium`) is the C4 follow-up;
+    // until then mainnet has no fallback by design.
+    let use_boot_fallback = node_state.chain_config.chain_id() != MERITIUM_MAINNET_CHAIN_ID;
+
+    let triedb_fallback_valset = if use_boot_fallback {
+        let cfg: monad_consensus_types::validator_data::ValidatorsConfig<SignatureCollectionType> =
+            monad_consensus_types::validator_data::ValidatorsConfig::read_from_path(
+                &node_state.validators_path,
+            )
+            .expect("validators.toml should be parseable");
         let vset = cfg.get_validator_set(&Epoch(u64::MAX));
         let fallback: Vec<_> = vset
             .0
             .iter()
             .map(|d| (d.node_id.pubkey().clone(), d.cert_pubkey.clone(), d.stake))
             .collect();
-        let mut lookup = std::collections::HashMap::new();
-        for d in vset.0.iter() {
-            let full = d.node_id.pubkey();
-            let compressed = full.bytes_compressed();
-            let mut stripped = [0u8; 32];
-            stripped.copy_from_slice(&compressed[1..]);
-            lookup.insert(stripped, full.clone());
-        }
-        (fallback, lookup)
+        info!(
+            fallback_len = fallback.len(),
+            "prepared triedb validator-set fallback from validators.toml"
+        );
+        Some(fallback)
+    } else {
+        info!(
+            chain_id = node_state.chain_config.chain_id(),
+            "mainnet: no triedb validator-set fallback; relying on on-chain ValidatorRegistry only"
+        );
+        None
     };
-    info!(
-        fallback_len = triedb_fallback_valset.len(),
-        lookup_len = secp_pubkey_lookup.len(),
-        "TriedbReader fallback + secp lookup prepared from validators.toml"
-    );
-
-    // C4 Phase 4.1 option B: build a closure that the TriedbReader
-    // calls per epoch boundary. The closure reads on-chain
-    // ValidatorRegistry storage via the EXISTING TriedbHandle (no
-    // second AsyncIO instance — see ValsetTriedbAccess docs in
-    // monad-triedb-utils). Recovers full secp pubkeys via
-    // `secp_pubkey_lookup`. Configured only when
-    // `[meritium] validator_registry_address` is set in node.toml;
-    // otherwise None and the existing fallback path is used.
-    let triedb_valset_fn: Option<monad_triedb_utils::ValsetFn> = node_state
-        .node_config
-        .meritium
-        .as_ref()
-        .and_then(|m| m.validator_registry_address.as_deref())
-        .and_then(|addr_str| {
-            use std::sync::Arc;
-            let trimmed = addr_str.strip_prefix("0x").unwrap_or(addr_str);
-            if trimmed.len() != 40 {
-                warn!(
-                    addr = %addr_str,
-                    "C4 option B: validator_registry_address not 40 hex chars; falling back"
-                );
-                return None;
-            }
-            let mut bytes = [0u8; 20];
-            for i in 0..20 {
-                bytes[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16).ok()?;
-            }
-            let registry_addr = alloy_primitives::Address::from(bytes);
-            let lookup = secp_pubkey_lookup.clone();
-            info!(
-                registry = %registry_addr,
-                "C4 option B oracle wired: validator set will be sourced from on-chain ValidatorRegistry"
-            );
-            let f: monad_triedb_utils::ValsetFn = Arc::new(
-                move |access: &dyn monad_triedb_utils::ValsetTriedbAccess,
-                      block_num: SeqNum,
-                      epoch: Epoch| {
-                    // Build a per-call StorageReader adapter that
-                    // delegates to the shared TriedbHandle inside the
-                    // TriedbReader. Avoids opening a second AsyncIO.
-                    struct AccessAdapter<'a> {
-                        access: &'a dyn monad_triedb_utils::ValsetTriedbAccess,
-                        block_num: SeqNum,
-                    }
-                    impl<'a> meritium_node::validator_registry::StorageReader for AccessAdapter<'a> {
-                        fn read_storage_slot(
-                            &self,
-                            address: alloy_primitives::Address,
-                            slot: alloy_primitives::B256,
-                        ) -> Result<
-                            alloy_primitives::B256,
-                            meritium_node::validator_registry::ValidatorOracleError,
-                        > {
-                            let addr_bytes: [u8; 20] = address.0.into();
-                            let slot_bytes: [u8; 32] = slot.0;
-                            let value = self
-                                .access
-                                .read_storage_slot_finalized(self.block_num, &addr_bytes, &slot_bytes)
-                                .unwrap_or([0u8; 32]);
-                            Ok(alloy_primitives::B256::from(value))
-                        }
-                    }
-                    let adapter = AccessAdapter { access, block_num };
-                    let entries = match meritium_node::validator_registry::MeritiumValidatorOracle
-                        ::validator_set_at_epoch_with(&adapter, registry_addr, epoch.0)
-                    {
-                        Ok(v) if !v.is_empty() => v,
-                        Ok(_) => return None,
-                        Err(_) => return None,
-                    };
-                    let mut out = Vec::new();
-                    for entry in entries {
-                        let secp = match lookup.get(&entry.node_id) {
-                            Some(pk) => pk.clone(),
-                            None => {
-                                tracing::warn!(
-                                    node_id = ?entry.node_id,
-                                    "C4 oracle returned operator not in validators.toml lookup; skipping"
-                                );
-                                continue;
-                            }
-                        };
-                        let bls = match BlsPubKey::from_bytes(&entry.cert_pubkey) {
-                            Ok(pk) => pk,
-                            Err(_) => continue,
-                        };
-                        let stake = Stake::from(alloy_primitives::U256::from(entry.stake));
-                        out.push((secp, bls, stake));
-                    }
-                    if out.is_empty() {
-                        None
-                    } else {
-                        Some(out)
-                    }
-                },
-            );
-            Some(f)
-        });
 
     let state_backend = StateBackendThreadClient::new({
         let triedb_path = node_state.triedb_path.clone();
         let fallback_valset = triedb_fallback_valset.clone();
-        let valset_fn = triedb_valset_fn.clone();
 
         move || {
-            let triedb_handle = match valset_fn {
-                Some(vf) => TriedbReader::try_new_with_meritium(
-                    triedb_path.as_path(),
-                    fallback_valset,
-                    vf,
-                ),
-                None => TriedbReader::try_new_with_fallback(
-                    triedb_path.as_path(),
-                    fallback_valset,
-                ),
-            }
-            .expect("triedb should exist in path");
+            let triedb_handle = match fallback_valset {
+                Some(fallback_valset) => {
+                    TriedbReader::try_new_with_fallback(triedb_path.as_path(), fallback_valset)
+                        .expect("triedb should exist in path")
+                }
+                None => TriedbReader::try_new(triedb_path.as_path())
+                    .expect("triedb should exist in path"),
+            };
 
             StateBackendCache::new(triedb_handle, SeqNum(EXECUTION_DELAY))
         }
@@ -432,11 +494,9 @@ async fn run(node_state: NodeState) -> Result<(), ()> {
                 .get_round(),
             // TODO(andr-dev): Use timestamp from last commit in ledger
             0,
+            node_state.meritium_oracles.clone(),
             score_provider,
             score_reader,
-            // Meritium (M7 Day 3): oracle bundle built in NodeState::setup
-            // from the TOML `[meritium]` section (Noop when absent).
-            node_state.meritium_oracles.clone(),
         )
         .expect("txpool ipc succeeds"),
         control_panel: ControlPanelIpcReceiver::new(

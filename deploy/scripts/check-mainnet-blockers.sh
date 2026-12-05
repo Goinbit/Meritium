@@ -265,6 +265,16 @@ check_has_match \
 
 check_has_match   "Protocol manifest validator exists"   "validate-protocol-manifest\.sh|protocol-manifest\.v1\.json"   deploy/scripts/validate-protocol-manifest.sh
 
+# The monad-bft B1 mirror drifted for eight months and ended up containing the
+# pre-M-01 rotation and the pre-M-10 mainnet fallback, while its README still
+# told a builder to copy it over a fresh checkout. Byte-identity is the fix.
+if ./deploy/scripts/sync-b1-mirror.sh >/tmp/meritium-b1-mirror.out 2>&1; then
+  pass "B1 monad-bft mirror matches the submodule"
+else
+  fail "B1 monad-bft mirror matches the submodule"
+  sed -n '1,20p' /tmp/meritium-b1-mirror.out || true
+fi
+
 if ./deploy/scripts/validate-protocol-manifest.sh >/tmp/meritium-protocol-manifest.out 2>&1; then
   pass "Protocol manifest validation passes"
 else

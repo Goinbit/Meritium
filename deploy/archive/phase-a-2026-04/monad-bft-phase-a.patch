@@ -694,21 +694,6 @@ index 04f249da..65106b1f 100644
 +        assert_eq!(decoded, header);
 +    }
  }
-diff --git a/monad-execution b/monad-execution
-deleted file mode 160000
-index 169e5c45..00000000
---- a/monad-execution
-+++ /dev/null
-@@ -1 +0,0 @@
--Subproject commit 169e5c45b03d35cdd6eb8ce50e3fb939ee7aa7c7
-diff --git a/monad-execution b/monad-execution
-new file mode 120000
-index 00000000..70e801d0
---- /dev/null
-+++ b/monad-execution
-@@ -0,0 +1 @@
-+/Users/macos/Desktop/Claude/Meritium/monad-fork/monad
-\ No newline at end of file
 diff --git a/monad-node-config/src/lib.rs b/monad-node-config/src/lib.rs
 index 36e39963..38710975 100644
 --- a/monad-node-config/src/lib.rs

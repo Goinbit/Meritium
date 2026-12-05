@@ -7,8 +7,8 @@ project where that configuration was proven in production-like conditions.
 
 ## What is here
 
-`monad-bft-phase-a.patch` — 25 files, ~2,000 insertions, as a patch against the
-upstream `monad-bft` tree. It is the diff from the local branch `master`
+`monad-bft-phase-a.patch` — 23 files, 1,992 insertions, as a patch against the
+upstream `monad-bft` tree (`7bff1fc0`). It is the diff from the local branch `master`
 (`d03214bf`, based on upstream `7bff1fc0` "Fix coherency test harness") down to
 its parent.
 
@@ -67,6 +67,12 @@ M-01 (address-based revoked-key denylist instead of a stored key), M-02 (VRF
 verification), M-10 (mainnet must not fall back to `validators.toml`).
 
 ## Using it
+
+The one thing it deliberately does **not** carry is the `monad-execution` entry:
+April's tree had it as a symlink to the Meritium C++ fork (the CI arrangement),
+upstream has it as a submodule gitlink, and including that type change makes
+`git apply` abort with "expected submodule path 'monad-execution' not to be a
+symbolic link". Check out the submodule pointer yourself if you need it.
 
 ```bash
 # inside a monad-bft checkout at upstream 7bff1fc0 (or any tree close to it)

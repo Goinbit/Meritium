@@ -69,6 +69,12 @@ re-check it independently. Never list an artifact that was only built.
 
 ### 2026-12-05 — `meritium-monad-release`, run 47266850088 (current)
 
+This artifact covers only the C++ binaries (`monad`, `monad-mpt`) built from the
+`monad-fork/monad` submodule (`d82ac11`). Later commits on `main` that touch
+`monad-bft` / `monad-node` / docs do not change it: the shipped bytes stay as
+recorded below, and `MANIFEST.json` names the parent commit they were built at,
+not the current tip.
+
 First artifact from a run where **all four jobs are green** — the release build,
 the C++ execution tests, the txpool/precompile crate checks, and the integrated
 `monad-node` + `monad-rpc` build against the Meritium C++ fork.

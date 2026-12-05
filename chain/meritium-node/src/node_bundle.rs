@@ -146,14 +146,22 @@ impl crate::AgentRewardOracle for SystemCallAlignedRewardOracle {
 /// config parse time, so anything reaching this factory is assumed
 /// semantically valid.
 ///
-/// Current behaviour (Day 2 scope):
-/// * All three oracles are `Noop` regardless of flags. This gets the
-///   bundle plumbing in place and verifiable against the Monad-compat
-///   baseline.
-/// * Future days swap in real oracles per-flag: `rewards_enabled` →
-///   `PoawAgentRewardOracle`, `audits_enabled` →
-///   `VrfAgentAuditScheduler`, `verifications_enabled` →
-///   `ThresholdTaskVerificationOracle` pre-seeded with `threshold_m`.
+/// Current behaviour (G5 onward):
+/// * `rewards_enabled` → `SystemCallAlignedRewardOracle`, which delegates to
+///   `monad_system_calls::build_meritium_reward_entries_for_seq`. That is the
+///   same function every validator uses to rebuild the expected list, so the
+///   proposer is deterministic by construction. When `pending_reward_source` is
+///   set it switches to `SharedPoawAgentRewardOracle` (local indexer batch) —
+///   **that combination cannot reach consensus and is refused by config
+///   validation**; see M-11 in deploy/MAINNET_BLOCKERS.md.
+/// * `audits_enabled` / `verifications_enabled` → static oracles whose
+///   constants (agent ids, VRF proof, task id, result hash) are **duplicated**
+///   in `monad_system_calls::append_meritium_system_calls_for_validation`,
+///   which is what validators compare against. Nothing pins the two copies
+///   together today, so changing one side alone silently breaks consensus at
+///   the first block with audits/verifications on. Same class of defect as
+///   M-11, one level down.
+/// * Flags off → `Noop`, i.e. byte-identical to upstream Monad behaviour.
 pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBundle {
     use alloy_primitives::B256;
     use monad_system_calls::{

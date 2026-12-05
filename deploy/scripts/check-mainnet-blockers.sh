@@ -283,6 +283,23 @@ check_has_match \
   "fn pending_reward_source_cannot_reproduce_the_validator_list" \
   chain/meritium-node/src/node_bundle.rs
 
+# M-12: the halving interval is 32x faster than the tokenomics document says.
+# It is a parameter bug, not a consensus bug (both sides share the same
+# function), which is exactly why no consistency test can catch it — so it needs
+# a tripwire that lives in the docs.
+check_has_match \
+  "M-12 records the halving-interval mismatch" \
+  "^### M-12\\..*减半间隔" \
+  deploy/MAINNET_BLOCKERS.md
+
+# The M-11 decision document must exist and still name the C++ cap that bounds
+# the whole discussion (25 MON). If someone relaxes that cap, this document's
+# central arithmetic stops being true.
+check_has_match \
+  "M-11 design document records the execution-layer cap" \
+  "25 \* staking::MON" \
+  deploy/mainnet/M11-reward-source-design.md
+
 # The monad-bft B1 mirror drifted for eight months and ended up containing the
 # pre-M-01 rotation and the pre-M-10 mainnet fallback, while its README still
 # told a builder to copy it over a fresh checkout. Byte-identity is the fix.

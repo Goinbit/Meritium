@@ -14,7 +14,6 @@ services:
       - HTTP_PORT=8545
       - WS_PORT=8546
       - P2P_PORT=30303
-      - VALIDATOR_KEY=/etc/meritium/validator-1.key
     ports:
       - "8545:8545"
       - "8546:8546"
@@ -22,20 +21,30 @@ services:
     volumes:
       - meritium-data-1:/monad
       - ./config/meritium:/monad/config:ro
+      - ./keys:/monad/keys:ro
     # M8 Day 9: monad-node CLI requires 12 PathBuf flags (see
     # monad-node/src/cli.rs). The entrypoint is `/usr/local/bin/monad-node`
     # (set via Dockerfile ENTRYPOINT); the args below are the 12 flags
-    # pointing at the config/keys mounted above. Paths in /var/lib/meritium
-    # are writable (named volume); paths in /etc/meritium/ are read-only.
+    # pointing at the config/keys mounted above. Paths under /monad are the
+    # writable named volume (the one exception is /monad/config, mounted ro);
+    # keys come from ./keys, which is gitignored and must be generated first.
     # Command mirrors upstream monad-bft/docker/single-node/nets/compose.yaml
     # with paths mapped to /monad mount (same layout as upstream devnet).
+    #
+    # H-08: ./keys is NOT in the repository. Generate it before `up`:
+    #   deploy/scripts/generate-meritium-keys.sh
+    #   (or deploy/RUNBOOK-NEW-VALIDATOR.md step 3 for a real validator)
+    # Node 1 previously mounted config/meritium and read id-secp / id-bls from
+    # there — untracked files that existed on exactly one machine. A fresh
+    # clone could never start this node, and the docs implied the keys shipped.
     command: >
-      --secp-identity /monad/config/id-secp
-      --bls-identity /monad/config/id-bls
+      --secp-identity /monad/keys/secp-1.json
+      --bls-identity /monad/keys/bls-1.json
+      --keystore-password ${MERITIUM_KEYSTORE_PASSWORD:-meritium-devnet}
       --node-config /monad/config/node.toml
       --forkpoint-config /monad/config/forkpoint.genesis.toml
       --validators-path /monad/config/validators.toml
-      --persisted-peers-path /monad/config/peers.toml
+      --persisted-peers-path /monad/peers.json
       --statesync-ipc-path /monad/statesync.sock
       --wal-path /monad/wal
       --mempool-ipc-path /monad/mempool.sock
@@ -68,29 +77,31 @@ services:
       - ./config/meritium:/etc/meritium:ro
       - ./keys:/etc/meritium/keys:ro
     command:
-      - --bls_identity
+      - --bls-identity
       - /etc/meritium/keys/bls-2.json
-      - --secp_identity
+      - --secp-identity
       - /etc/meritium/keys/secp-2.json
-      - --node_config
+      - --keystore-password
+      - ${MERITIUM_KEYSTORE_PASSWORD:-meritium-devnet}
+      - --node-config
       - /etc/meritium/node.toml
-      - --forkpoint_config
+      - --forkpoint-config
       - /etc/meritium/forkpoint.genesis.toml
-      - --validators_path
+      - --validators-path
       - /etc/meritium/validators.toml
-      - --wal_path
+      - --wal-path
       - /var/lib/meritium/wal
-      - --ledger_path
+      - --ledger-path
       - /var/lib/meritium/ledger
-      - --mempool_ipc_path
+      - --mempool-ipc-path
       - /var/lib/meritium/mempool.sock
-      - --triedb_path
+      - --triedb-path
       - /var/lib/meritium/triedb
-      - --control_panel_ipc_path
+      - --control-panel-ipc-path
       - /var/lib/meritium/control.sock
-      - --statesync_ipc_path
+      - --statesync-ipc-path
       - /var/lib/meritium/statesync.sock
-      - --persisted_peers_path
+      - --persisted-peers-path
       - /var/lib/meritium/peers.json
     networks:
       - meritium-devnet
@@ -118,29 +129,31 @@ services:
       - ./config/meritium:/etc/meritium:ro
       - ./keys:/etc/meritium/keys:ro
     command:
-      - --bls_identity
+      - --bls-identity
       - /etc/meritium/keys/bls-3.json
-      - --secp_identity
+      - --secp-identity
       - /etc/meritium/keys/secp-3.json
-      - --node_config
+      - --keystore-password
+      - ${MERITIUM_KEYSTORE_PASSWORD:-meritium-devnet}
+      - --node-config
       - /etc/meritium/node.toml
-      - --forkpoint_config
+      - --forkpoint-config
       - /etc/meritium/forkpoint.genesis.toml
-      - --validators_path
+      - --validators-path
       - /etc/meritium/validators.toml
-      - --wal_path
+      - --wal-path
       - /var/lib/meritium/wal
-      - --ledger_path
+      - --ledger-path
       - /var/lib/meritium/ledger
-      - --mempool_ipc_path
+      - --mempool-ipc-path
       - /var/lib/meritium/mempool.sock
-      - --triedb_path
+      - --triedb-path
       - /var/lib/meritium/triedb
-      - --control_panel_ipc_path
+      - --control-panel-ipc-path
       - /var/lib/meritium/control.sock
-      - --statesync_ipc_path
+      - --statesync-ipc-path
       - /var/lib/meritium/statesync.sock
-      - --persisted_peers_path
+      - --persisted-peers-path
       - /var/lib/meritium/peers.json
     networks:
       - meritium-devnet

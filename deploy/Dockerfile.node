@@ -248,10 +248,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/monad-node"]
 # No CMD: the upstream `monad-node` CLI (monad-node/src/cli.rs) requires 12
-# PathBuf flags (--bls_identity, --secp_identity, --node_config,
-# --forkpoint_config, --validators_path, --wal_path, --ledger_path,
-# --mempool_ipc_path, --triedb_path, --control_panel_ipc_path,
-# --statesync_ipc_path, --persisted_peers_path). The previous
+# PathBuf flags (--bls-identity, --secp-identity, --node-config,
+# --forkpoint-config, --validators-path, --wal-path, --ledger-path,
+# --mempool-ipc-path, --triedb-path, --control-panel-ipc-path,
+# --statesync-ipc-path, --persisted-peers-path). The previous
 # Ethereum-style CMD (--data-dir / --chain-spec / --http ...) was inherited
 # from a generic client template and does not match this binary at all —
 # it caused instant exit-code-2. docker-compose.yml passes the right

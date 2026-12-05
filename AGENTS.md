@@ -725,7 +725,7 @@ QEMU on Apple Silicon 下 apt 下载 Ubuntu `noble/universe` 软件包索引 (19
 
 **当前可用产物:**
 - `meritium-node:v0.1.0-runtime` 镜像(v16,2.71GB,`-march=haswell` 编译)
-- `deploy/config/meritium/` 完整 fixtures(密钥 + 签名 + QC)
+- `deploy/config/meritium/` 配置(chain/validator/forkpoint);**不含密钥** ——keystore 需本机 `monad-keystore create` 生成(见 H-08)
 - `deploy/docker-compose.yml` 3 节点配置对齐
 - 只需 `docker save` + `scp` 到 x86-64 机器即可启动
 

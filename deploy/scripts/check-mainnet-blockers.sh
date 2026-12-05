@@ -293,6 +293,29 @@ else
   sed -n '1,20p' /tmp/meritium-b1-mirror.out || true
 fi
 
+# H-08: a validator keystore must never be tracked. .gitignore alone is not a
+# gate — `git add -f` walks straight past it — so this inspects what is actually
+# in the index, by path and by JSON shape.
+if ./deploy/scripts/check-no-keystores.sh >/tmp/meritium-keystore-check.out 2>&1; then
+  pass "no validator keystore is tracked (H-08)"
+else
+  fail "no validator keystore is tracked (H-08)"
+  sed -n '1,20p' /tmp/meritium-keystore-check.out || true
+fi
+
+# H-08's original record claimed the keystores were in git history. They were
+# not (full-history scan: no such path ever added). Keeping that correction is
+# the point — otherwise the next reader tries to purge history that is clean.
+check_has_match \
+  "H-08 records that the keystores were never committed" \
+  "仓库从来没有泄露过验证者密钥" \
+  deploy/MAINNET_BLOCKERS.md
+
+check_has_match \
+  "H-08 documents the non-empty-keystore-password rule" \
+  "不要用空口令" \
+  deploy/RUNBOOK-NEW-VALIDATOR.md
+
 if ./deploy/scripts/validate-protocol-manifest.sh >/tmp/meritium-protocol-manifest.out 2>&1; then
   pass "Protocol manifest validation passes"
 else

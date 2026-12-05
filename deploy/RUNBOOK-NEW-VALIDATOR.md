@@ -70,36 +70,61 @@ cargo build --release -p monad-node -p monad-rpc -j 1   # ~10-15min
 ```bash
 NODE=/root/devnet/validator-N    # N 为你的节点编号
 mkdir -p $NODE/config $NODE/data $NODE/triedb
+umask 077                        # 新建文件默认 0600
 
-# secp256k1 keystore(BFT 共识签名 + NameRecord)
+# 1) 非空口令。只存在节点本地,不进 git、不进 shell 历史、不跟着 keystore 走。
+printf '%s' "$(openssl rand -base64 32)" > $NODE/config/keystore.password
+chmod 600 $NODE/config/keystore.password
+PW="$(cat $NODE/config/keystore.password)"
+
+# 2) 生成密钥
+#    注意:create 会把 IKM 和私钥直接打到 stdout。别在录屏、CI、共享终端里跑,
+#    或者按下面取公钥的方式重定向到 0600 临时文件后 shred。
 $MONAD_BFT/target/release/monad-keystore create \
-    --type secp256k1 \
-    --output $NODE/config/id-secp \
-    --password ""                     # 空密码,跟 V1 一致
+    --keystore-path $NODE/config/id-secp \
+    --password "$PW" \
+    --key-type secp
 
-# BLS12-381 keystore(QC 聚合签名)
 $MONAD_BFT/target/release/monad-keystore create \
-    --type bls12_381 \
-    --output $NODE/config/id-bls \
-    --password ""
+    --keystore-path $NODE/config/id-bls \
+    --password "$PW" \
+    --key-type bls
 
-# 提取 pubkey(用于注册到合约)
-SECP_PUB=$($MONAD_BFT/target/release/monad-keystore recover \
-    --keystore $NODE/config/id-secp --password "" --pubkey-format hex)
-BLS_PUB=$($MONAD_BFT/target/release/monad-keystore recover \
-    --keystore $NODE/config/id-bls --password "" --pubkey-format hex)
+# 3) 取公钥(注册到合约 / 写 validators.toml 用)
+#    recover 同样会打印私钥和 IKM,所以落在 0600 文件里,只摘公钥行,然后 shred。
+$MONAD_BFT/target/release/monad-keystore recover \
+    --keystore-path $NODE/config/id-secp --password "$PW" --key-type secp \
+    > $NODE/config/.recover.secp 2>&1
+$MONAD_BFT/target/release/monad-keystore recover \
+    --keystore-path $NODE/config/id-bls --password "$PW" --key-type bls \
+    > $NODE/config/.recover.bls 2>&1
+
+SECP_PUB=$(grep -oE 'Secp public key: .*' $NODE/config/.recover.secp | sed -E 's/^Secp public key: //')
+BLS_PUB=$(grep -oE  'BLS public key: .*'  $NODE/config/.recover.bls  | sed -E 's/^BLS public key: //')
+
+shred -u $NODE/config/.recover.secp $NODE/config/.recover.bls 2>/dev/null \
+  || rm -f $NODE/config/.recover.secp $NODE/config/.recover.bls
 
 echo "secp pubkey:  $SECP_PUB    # 33-byte compressed (0x02... or 0x03...)"
 echo "BLS pubkey:   $BLS_PUB     # 48-byte raw"
 ```
 
 **安全注意:**
+- **不要用空口令。** `monad-node` 的 `--keystore-password` 缺省是空串,不传就等于
+  明文 keystore——任何人拿到文件就能以该验证者身份签名。旧 runbook 写 `--password ""`
+  是错的,已改。
+- 启动时口令要再给一次(`--keystore-password "$PW"`)。这个参数在 `argv` 里,
+  同机其他用户 `ps` 可见;所以节点必须是单租户、只有 root 能登录的机器。
 - `id-bls` + `id-secp` 是节点身份核心,**永远不能泄露或复制到第二台机器**(否则 split-brain → slash)
-- 把 keystore + 密码存在硬件 vault(HSM / YubiKey / 离线 USB),只在节点上保留 read-only 副本
+- 把 keystore + 口令存在硬件 vault(HSM / YubiKey / 离线 USB),只在节点上保留 read-only 副本
+- `monad-keystore` 自己会打印 "This tool is currently not fit for production use."
+  主网前要换成经过审计的密钥生成流程(见 `deploy/MAINNET_BLOCKERS.md` H-02 / H-08)。
 
 ### 4. 签 NameRecord
 
 NameRecord 把 secp pubkey 绑定到具体的 IP:Port,让其他节点能找到并验证你。**必须用公网 IP**(不能 `0.0.0.0` 或 `127.0.0.1`)。
+
+下面这条命令要读 `node.toml`,所以**先往下跳到第 5 步的 node.toml 模板,填好最小版本再回来签**。
 
 ```bash
 PUBLIC_IP=YOUR_PUBLIC_IP    # 例如 47.82.156.191
@@ -111,9 +136,9 @@ $MONAD_BFT/target/release/examples/sign-name-record \
     --address ${PUBLIC_IP}:${BFT_PORT} \
     --authenticated-udp-port ${AUTH_PORT} \
     --self-record-seq-num ${SEQ} \
-    --node-config $NODE/config/node.toml \   # 必须先有最小 node.toml(下一步)
+    --node-config $NODE/config/node.toml \
     --keystore-path $NODE/config/id-secp \
-    --password ""
+    --password "$PW"
 
 # 输出
 # self_address = "47.82.156.191:8000"

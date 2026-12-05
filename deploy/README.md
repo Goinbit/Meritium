@@ -77,35 +77,48 @@ truncate -s 512G /data/meritium/triedb/test.db
 | 文件 | 来源 | 说明 |
 |------|------|------|
 | `node.toml` | `deploy/config/meritium/node.toml` | 节点配置（chain_id、peers） |
-| `id-bls` | monad-keystore 生成 | BLS 密钥（共识签名） |
-| `id-secp` | monad-keystore 生成 | secp256k1 密钥（P2P 身份） |
+| `id-bls` | **本机生成**（`monad-keystore create`） | BLS 密钥（共识签名），不随仓库分发 |
+| `id-secp` | **本机生成**（`monad-keystore create`） | secp256k1 密钥（P2P 身份），不随仓库分发 |
 | `forkpoint.genesis.toml` | 上游 devnet fixtures | 创世 forkpoint（零 QC） |
 | `validators.toml` | 验证者公钥列表 | BFT 验证者集合 |
 
 上游 devnet fixtures 位于 `monad-fork/monad-bft/docker/devnet/monad/config/`。
 
-> **不要复用仓库里的 `deploy/config/meritium/id-bls` / `id-secp`。**
-> 那两个文件是已下线测试网验证者的 keystore，且用空口令加密（`--password ""`），
-> 等效于明文——任何能读到这个仓库的人都能冒充该验证者。新节点必须按
-> `deploy/RUNBOOK-NEW-VALIDATOR.md` 用 `monad-keystore create` 生成自己的密钥。
+> **仓库里没有、也不应该有 keystore。**
+> `deploy/config/meritium/` 只放三份配置（`node.toml`、`forkpoint.genesis.toml`、
+> `validators.toml`）。`id-bls` / `id-secp` / `deploy/keys/` 全部在 `.gitignore`
+> 里，`deploy/scripts/check-no-keystores.sh` 会在 CI 里检查"已跟踪文件里没有
+> keystore"（路径 + JSON 结构双重扫描，`git add -f` 也拦得住）。
+>
+> 也就是说：**新克隆的仓库没有密钥，这是正常的**，`docker compose up` 之前必须
+> 先生成（`deploy/RUNBOOK-NEW-VALIDATOR.md` 步骤 3），生成物落在 `deploy/keys/`。
+> 曾经的测试网 keystore 用的是空口令，等效明文——不要从任何旧副本里找回它们。
 
 ### 5. 启动节点
 
+`monad-node` 的 flag 是 kebab-case(`--bls-identity`,不是 `--bls_identity`;与
+`deploy/scripts/meritium-restart.sh` 保持一致)。keystore 有非空口令时必须传
+`--keystore-password`。
+
 ```bash
 ./target/release/monad-node \
-    --bls_identity       /etc/meritium/id-bls \
-    --secp_identity      /etc/meritium/id-secp \
-    --node_config        /etc/meritium/node.toml \
-    --forkpoint_config   /etc/meritium/forkpoint.genesis.toml \
-    --validators_path    /etc/meritium/validators.toml \
-    --wal_path           /data/meritium/wal \
-    --ledger_path        /data/meritium/ledger \
-    --mempool_ipc_path   /tmp/meritium-mempool.ipc \
-    --triedb_path        /data/meritium/triedb/test.db \
-    --control_panel_ipc_path /tmp/meritium-control.ipc \
-    --statesync_ipc_path /tmp/meritium-statesync.ipc \
-    --persisted_peers_path /data/meritium/peers.json
+    --bls-identity       /etc/meritium/id-bls \
+    --secp-identity      /etc/meritium/id-secp \
+    --keystore-password  "$(cat /etc/meritium/keystore.password)" \
+    --node-config        /etc/meritium/node.toml \
+    --forkpoint-config   /etc/meritium/forkpoint.genesis.toml \
+    --validators-path    /etc/meritium/validators.toml \
+    --wal-path           /data/meritium/wal \
+    --ledger-path        /data/meritium/ledger \
+    --mempool-ipc-path   /tmp/meritium-mempool.ipc \
+    --triedb-path        /data/meritium/triedb/test.db \
+    --control-panel-ipc-path /tmp/meritium-control.ipc \
+    --statesync-ipc-path /tmp/meritium-statesync.ipc \
+    --persisted-peers-path /data/meritium/peers.json
 ```
+
+`--keystore-password` 出现在 `argv` 里,同机其他用户 `ps` 可见——节点必须是
+单租户、只有 root 能登录的机器。
 
 ### 6. 验证
 

@@ -280,15 +280,40 @@
 
 ## 🟠 HIGH — 主网启动前应解决(延后到众筹后修)
 
-### H-08. 仓库内提交了验证者 keystore，且用空口令加密 🟡 OPEN (发现于 2026-12-04)
-- **事实**: `deploy/config/meritium/id-secp`、`id-bls` 是 `monad-keystore` 生成的加密 keystore（AES-128-CTR + scrypt），
-  但 `deploy/README.md` 与 `deploy/RUNBOOK-NEW-VALIDATOR.md` 都以 `--password ""` 解锁，**空口令等于明文**。
-  这两个文件从 2026-04 起就在仓库里（含历史）。
-- **影响**: 任何能读仓库的人都能以该验证者身份签名共识消息、接 P2P 会话。对已下线的测试网无实际影响；
-  但若有人"省事"把它们复制到新节点，那个节点从第一天起就是可冒充的。
-- **已做（2026-12-04）**: `deploy/README.md` 增加显著警告，明确要求新节点用 `monad-keystore create` 自建密钥。
-- **未做**: 文件本身仍在仓库里（测试网复现需要）；主网前应改为完全不含任何 keystore 的分发包，
-  或至少换成带非空口令的示例。属于发布流程决策，未擅自删除。
+### H-08. 验证者 keystore 的处理方式会让新节点从第一天就被冒充 🟡 PARTIAL (发现于 2026-12-04,事实于 2026-12-05 更正)
+- **原记录有一处事实错误（已更正）**: 曾写作"这两个文件从 2026-04 起就在仓库里（含历史）"。
+  **不成立**。全历史扫描（`git log --all --diff-filter=A --name-only` 展开所有 ref）
+  没有任何 `id-secp` / `id-bls` 路径，`git ls-files` 里也没有，它们只在**一台机器的
+  工作区**里存在过，且被 `.gitignore` 挡住了。也就是说：**仓库从来没有泄露过验证者密钥**，
+  不存在需要清洗的历史（这与 M-01 是两回事——M-01 的密钥是真的进了 commit）。
+  之所以要改这条记录：错的阻塞项描述会驱动错的工作——照原写法，下一个人会去重写历史，
+  而历史里根本没有东西可删。
+- **真正的问题（三条，都已修）**:
+  1. `deploy/RUNBOOK-NEW-VALIDATOR.md` 教新验证者 `--password ""`（空口令 = 明文 keystore），
+     而且用的 CLI 参数名是错的（`--type`/`--output`/`--pubkey-format`，实际是
+     `--keystore-path`/`--key-type`）——照着敲根本跑不起来，跑起来也是明文身份。
+  2. `deploy/README.md` 写"不要复用仓库里的 id-bls / id-secp"，等于暗示仓库里有；
+     `deploy/docker-compose.yml` 的 node-1 直接挂 `config/meritium` 读这两个文件，
+     新克隆必然启动失败。
+  3. 只有 `.gitignore` 防提交，而 `git add -f` 绕过它——没有任何门禁看"已跟踪文件里有没有 keystore"。
+- **已做（2026-12-05）**:
+  - 两个文件从工作区移出仓库（`~/.meritium/retired-testnet-2026-04/`，0600），仓库里不再有它。
+  - RUNBOOK 步骤 3 重写：非空随机口令落在 `$NODE/config/keystore.password`（0600）、
+    正确的 `monad-keystore create --keystore-path --password --key-type`、公钥提取改为
+    "重定向到 0600 临时文件 → 只摘 public key 行 → `shred`"（因为 `create`/`recover`
+    会把 IKM 和私钥打到 stdout），并写明 `--keystore-password` 在 `argv` 里对 `ps` 可见，
+    所以节点必须单租户。步骤 4 的 `--password ""` 同步改掉。
+  - compose node-1 改为与其他两个节点一致的 `./keys/*-1.json` 约定，三个节点都传
+    `--keystore-password ${MERITIUM_KEYSTORE_PASSWORD:-meritium-devnet}`（devnet 口令，
+    非机密），node-1 顺手修掉 `--persisted-peers-path` 指向只读挂载的 bug。
+  - `deploy/scripts/check-no-keystores.sh`：扫**已跟踪**文件，路径（`id-secp`/`id-bls`/
+    `*.keystore`/`keys/*.json`）+ JSON 结构（`cipher`+`ciphertext`+`kdf`）双重判定，
+    已接入 `check-mainnet-blockers.sh`，`git add -f` 也拦得住。
+- **仍未解决（保留 OPEN 的部分，属运维而非代码）**:
+  - keystore 与口令现在**同机同目录**（`$NODE/config/`），只是 0600。主机被拿就等于身份被拿 ——
+    与 H-02（所有密钥在 goinmax.com）同源，要一起解决（HSM / 离线签名 / 分机保管）。
+  - `monad-keystore` 自己打印 "This tool is currently not fit for production use."，
+    主网前需要经审计的密钥生成/签名流程。
 
 
 ### H-01. PoAW 排放模型参数未做博弈仿真校准 ✅ RESOLVED (2026-05-23)

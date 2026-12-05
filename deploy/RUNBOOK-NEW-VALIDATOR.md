@@ -115,6 +115,8 @@ echo "BLS pubkey:   $BLS_PUB     # 48-byte raw"
   是错的,已改。
 - 启动时口令要再给一次(`--keystore-password "$PW"`)。这个参数在 `argv` 里,
   同机其他用户 `ps` 可见;所以节点必须是单租户、只有 root 能登录的机器。
+  `deploy/scripts/meritium-restart.sh` 会自动读 `$NODE/config/keystore.password`
+  并在存在时传这个参数(没有该文件就走空口令,兼容旧测试网节点)。
 - `id-bls` + `id-secp` 是节点身份核心,**永远不能泄露或复制到第二台机器**(否则 split-brain → slash)
 - 把 keystore + 口令存在硬件 vault(HSM / YubiKey / 离线 USB),只在节点上保留 read-only 副本
 - `monad-keystore` 自己会打印 "This tool is currently not fit for production use."

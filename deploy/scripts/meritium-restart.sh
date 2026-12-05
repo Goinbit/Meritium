@@ -138,9 +138,18 @@ do_start() {
 
     # [1] Rust monad-node
     echo "[1] Rust monad-node"
+    # H-08: honour a keystore passphrase if the node has one (see
+    # deploy/RUNBOOK-NEW-VALIDATOR.md step 3). No file / empty file = the
+    # legacy empty-passphrase behaviour, so existing testnet nodes keep working.
+    KEYSTORE_PW_ARGS=()
+    if [ -s "$NODE/config/keystore.password" ]; then
+        KEYSTORE_PW_ARGS=(--keystore-password "$(cat "$NODE/config/keystore.password")")
+    fi
+
     RUST_LOG=info nohup $MONAD_NODE \
         --bls-identity "$NODE/config/id-bls" \
         --secp-identity "$NODE/config/id-secp" \
+        ${KEYSTORE_PW_ARGS[@]+"${KEYSTORE_PW_ARGS[@]}"} \
         --node-config "$NODE/config/node.toml" \
         --forkpoint-config "$NODE/config/forkpoint.genesis.toml" \
         --validators-path "$NODE/config/validators.toml" \

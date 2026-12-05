@@ -44,14 +44,19 @@ fi
 # --- 2. shape-level check --------------------------------------------------
 # Keystore JSON is small and always has this triple. Read only the first 64 KB
 # of each candidate so a stray large JSON blob cannot make this slow.
+#
+# The file list arrives on stdin, not in argv. It is ~290 KB, and Linux caps one
+# argv element at MAX_ARG_STRLEN (128 KiB, independent of ARG_MAX): passing it as
+# a single argument works on macOS and fails with E2BIG on the runner — which
+# reads as "a keystore is tracked" if you only look at the FAIL line. That is
+# exactly how this gate first went red in CI while passing locally.
 shape_hits="$(
-  python3 - "$tracked" <<'PY'
+  printf '%s\n' "$tracked" | python3 -c '
 import json
 import sys
 
-names = sys.argv[1].splitlines()
-
-for name in names:
+for raw in sys.stdin:
+    name = raw.rstrip("\n")
     if not name.endswith(".json"):
         continue
     try:
@@ -59,12 +64,14 @@ for name in names:
             head = fh.read(65536)
         doc = json.loads(head)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        # Unreadable, or not a complete JSON document in the first 64 KB. A
+        # keystore is ~600 bytes, so truncation cannot hide one.
         continue
     if not isinstance(doc, dict):
         continue
     if {"cipher", "ciphertext", "kdf"} <= set(doc):
         print(name)
-PY
+'
 )"
 
 if [[ -n "$shape_hits" ]]; then

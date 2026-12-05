@@ -66,6 +66,12 @@ documents no longer resolve on the remote.
 Cross-layer gate: `deploy/scripts/check-system-sender-consistency.sh` (CI job
 `system-sender-consistency`). Rotation tool: `deploy/scripts/rotate-system-sender.sh`.
 
+Mirror: `deploy/B1-monad-bft-patches/` must stay byte-identical to this submodule
+(`deploy/scripts/sync-b1-mirror.sh --check`, run by `check-mainnet-blockers.sh`).
+It drifted from 2026-04 to 2026-12 and by then held the pre-rotation system
+sender and the pre-M-10 mainnet fallback; treat any mirror edit as a submodule
+edit and refresh with `--write` instead of hand-patching.
+
 ### How to verify
 
 ```bash

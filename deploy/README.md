@@ -220,9 +220,12 @@ Grafana 仪表盘：
 |------|------|------|
 | exit 132 (SIGILL) | CPU 不支持 AVX2 | 必须用原生 x86-64 + AVX2 机器 |
 | `UnsupportedChainId` | chain_id 不在白名单 | 用 20260401 (devnet) |
-| 单节点不出块 | BFT 需 2/3 quorum | 必须启动 3 个节点 |
-| forkpoint 错误 | 上次运行写了 checkpoint | 恢复 genesis 零 QC forkpoint |
+| 不出块 / `no eth_header found, can't propose` | 首个 proposal 被 C++ 拒收，或 forkpoint 脏 | `devnet.sh reset` 后重来；对照 `logs/monad-exec.log` 里的拒收原因 |
+| forkpoint 错误 | 上次运行写了 checkpoint | `devnet.sh up` 每次自动恢复 pristine forkpoint,手动版见下方「冷启动重置」 |
 | `.so not found` | 缺少运行时共享库 | `ldconfig` 或 COPY 缺失的 .so；用 `scripts/devnet.sh` 时它会自己找到 `target/` 下的库并设 `LD_LIBRARY_PATH` |
+| `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds` | 没给链一个能签系统交易的账户 | 不设任何变量 → `devnet.sh` 用仓库里的公开 devnet 密钥；自建链见 [`config/devnet/README.md`](config/devnet/README.md) |
+| `validation failed: bad sender` | `MERITIUM_SYSTEM_SENDER_ADDRESS` 与签名密钥不匹配 | 两个变量必须成对：地址必须是该密钥派生出的地址 |
+| 自己绑定了 `MERITIUM_SYSTEM_SENDER_ADDRESS` 却收不到别人的区块 | 该变量改了「谁是系统发送者」 | 真实节点不要设这个变量；主网(chain id 888)设了会直接拒绝启动 |
 
 ## 冷启动重置
 
@@ -247,4 +250,4 @@ docker-compose up -d
 
 ---
 
-**Chain ID**: 20260401 | **版本**: v0.1.0 | **更新**: 2026-04-17
+**Chain ID**: 20260401 | **版本**: v0.1.0 | **更新**: 2026-12-06

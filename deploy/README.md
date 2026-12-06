@@ -217,7 +217,7 @@ Grafana 仪表盘：
 | `UnsupportedChainId` | chain_id 不在白名单 | 用 20260401 (devnet) |
 | 单节点不出块 | BFT 需 2/3 quorum | 必须启动 3 个节点 |
 | forkpoint 错误 | 上次运行写了 checkpoint | 恢复 genesis 零 QC forkpoint |
-| `.so not found` | 缺少运行时共享库 | `ldconfig` 或 COPY 缺失的 .so |
+| `.so not found` | 缺少运行时共享库 | `ldconfig` 或 COPY 缺失的 .so；用 `scripts/devnet.sh` 时它会自己找到 `target/` 下的库并设 `LD_LIBRARY_PATH` |
 
 ## 冷启动重置
 

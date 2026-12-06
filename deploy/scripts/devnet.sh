@@ -26,6 +26,9 @@
 #       cmake --build monad-fork/monad/build --parallel 3 -- monad monad-mpt
 #       cargo build --release --manifest-path monad-fork/monad-bft/Cargo.toml \
 #         -p monad-node -p monad-rpc
+#     The Rust build emits libtriedb_driver.so and friends under target/, which
+#     the dynamic loader does not search; this script finds them and sets
+#     LD_LIBRARY_PATH rather than making you copy files into /usr/local/lib.
 #
 # The validator keys come from the upstream Monad devnet fixtures that ship in
 # monad-fork/monad-bft/docker/devnet/monad/config. They are public test keys in
@@ -150,6 +153,59 @@ require_bin() {
 Build it first (see the header of this script), or point the environment at it:
   MONAD_BIN=... MONAD_MPT_BIN=... MONAD_NODE_BIN=... MONAD_RPC_BIN=..."
   fi
+}
+
+# Prints the sonames the dynamic loader cannot resolve, as one space-separated
+# line (empty when every dependency is found).
+ldd_missing() {
+  local bin
+  for bin in "$@"; do
+    ldd "$bin" 2>/dev/null | awk '/not found$/{print $1}'
+  done | sort -u | paste -sd' ' -
+}
+
+# The C++ engine is built twice: once by cmake (for `monad`/`monad-mpt`) and
+# once by the Rust build script, which emits libtriedb_driver.so and friends
+# under target/release/build/. Those land nowhere the loader searches, so a
+# plain `cargo build` yields a monad-node that dies instantly with
+# "error while loading shared libraries". The Docker image solves it by copying
+# to /usr/local/lib + ldconfig; here we point the loader at what was built,
+# which needs no root.
+ensure_shared_libs() {
+  local missing
+  missing="$(ldd_missing "$MONAD_NODE_BIN" "$MONAD_RPC_BIN" "$MONAD_BIN")"
+  [[ -n "$missing" ]] || return 0
+
+  # Resolve the exact sonames that are missing, newest build first so a stale
+  # copy elsewhere in target/ cannot shadow the one just built.
+  local -a found=()
+  local soname so
+  for soname in $missing; do
+    while IFS= read -r so; do
+      [[ -n "$so" ]] && found+=("$so")
+    done < <(find "$MONAD_BFT/target" "$MONAD_FORK/build" -type f -name "$soname" \
+               -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2- || true)
+  done
+
+  if [[ ${#found[@]} -gt 0 ]]; then
+    local dir_list
+    dir_list="$(printf '%s\n' "${found[@]}" \
+      | while IFS= read -r so; do dirname "$so"; done \
+      | awk '!seen[$0]++' | paste -sd: -)"
+    LD_LIBRARY_PATH="$dir_list${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+    log "shared libraries not on the loader path; using: $dir_list"
+  fi
+
+  missing="$(ldd_missing "$MONAD_NODE_BIN" "$MONAD_RPC_BIN" "$MONAD_BIN")"
+  [[ -n "$missing" ]] || return 0
+
+  die "these shared libraries cannot be loaded: $missing
+They are produced by the C++ build that the Rust build script drives, which only
+runs when it is told to use this fork:
+  cd monad-fork/monad-bft && TRIEDB_TARGET=triedb_driver cargo build --release -p monad-node -p monad-rpc
+If the files exist elsewhere (e.g. a Docker image), install them for the loader:
+  sudo cp <lib> /usr/local/lib && sudo ldconfig"
 }
 
 preflight_platform() {
@@ -418,6 +474,7 @@ Stop it first:  $0 down
 ${strays:+Leftover processes with no pidfile (pids $strays) are holding the ports and sockets.}"
   fi
   configure_host
+  ensure_shared_libs
   seed_config
   init_chain
   start_node

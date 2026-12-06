@@ -247,6 +247,17 @@ jobs:
           ls -lh "$monad_bin" "$mpt_bin" "$node_bin" "$rpc_bin"
           df -h / /mnt 2>/dev/null || df -h /
 
+      - name: Show what the loader sees
+        run: |
+          # Cheap diagnostic: if the next run fails on a shared library, this
+          # line says which one without needing to read the script's search
+          # logic. monad-node/monad-rpc load libtriedb_driver.so (and friends)
+          # from target/release/build, which is not a default loader path.
+          for b in "$MONAD_BIN" "$MONAD_NODE_BIN" "$MONAD_RPC_BIN"; do
+            echo "=== $b"
+            ldd "$b" 2>/dev/null | grep -E 'not found' && echo "^^ missing" || echo "  all deps resolved"
+          done
+
       - name: Boot the devnet and verify the emission schedule
         run: |
           set -euo pipefail

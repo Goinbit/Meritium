@@ -14,6 +14,25 @@
 > Apple Silicon (M1/M2/M3) **无法运行**节点（keccak_impl.S 硬要求 AVX2）。
 > 可用 `docker buildx` 构建镜像，但需在 x86-64 Linux 上运行。
 
+## 一键起链（推荐先试这个）
+
+本文件下面写的是手动版：逐条装依赖、编译、初始化 triedb、按顺序起三个进程。这些
+步骤容易漏（顺序错了 socket 就连不上，forkpoint 脏了 BFT 就 panic）。把它们做成一条
+命令的是 [`scripts/devnet.sh`](scripts/devnet.sh)：
+
+```bash
+./deploy/scripts/devnet.sh up       # 起链（首次建 512GiB 稀疏 triedb + 写 genesis）
+./deploy/scripts/devnet.sh verify   # 对账：每块 3 MTC 的 6 笔分账逐笔核对
+./deploy/scripts/devnet.sh status   # 块高 + 7 个钱包余额
+./deploy/scripts/devnet.sh logs     # 三个进程的日志
+./deploy/scripts/devnet.sh down     # 停止
+./deploy/scripts/devnet.sh reset    # 清链数据重来
+```
+
+它要做的事就是下面 1–6 节，只是顺序、等待 socket、pristine forkpoint 恢复这些坑
+已经处理好了。数据落在 `~/.meritium/devnet`（仓库之外）。读下面的手动版有助于理解
+每一步为什么必须按这个顺序，但日常用脚本。
+
 ## 快速启动（远端 x86-64 服务器）
 
 ### 1. 安装依赖

@@ -50,6 +50,51 @@ All systems must assume that:
 cd contracts && forge test                   # Solidity 测试
 ```
 
+### 本地跑一条链(唯一能出块的路径)
+
+`deploy/scripts/devnet.sh` 起一条单验证者链,然后 `verify` 把每块 3 MTC 的分账
+逐笔对账。硬要求 **Linux x86-64 + AVX2**(`keccak_impl.S`),Apple Silicon 与
+Windows 都跑不了;脚本会先拒绝而不是等到 SIGILL。
+
+```bash
+# 1) 准备二进制
+#    monad / monad-mpt: 下载 build-evidence 工作流的 meritium-monad-release 产物,
+#                       或按脚本头部注释本地编译
+cargo build --release --manifest-path monad-fork/monad-bft/Cargo.toml -p monad-node -p monad-rpc
+
+# 2) 起链(首次会建 512GiB 稀疏 triedb 并写 genesis)
+./deploy/scripts/devnet.sh up
+
+# 3) 对账 —— 不只看块高在涨,而是每个钱包余额 == 计划应发,且总额 == 3 MTC × 块高
+./deploy/scripts/devnet.sh verify
+
+# 4) 收工
+./deploy/scripts/devnet.sh down
+```
+
+`verify` 通过时结尾长这样(数字随块高变化):
+
+```
+block 137, balances read at that height
+  Agent-1       81.378000 MTC  expected      81.378000  OK
+  ...
+  Fund           4.110000 MTC  expected       4.110000  OK
+  Total        411.000000 MTC  expected     411.000000  OK
+
+PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
+      protocol fund, and the C++ execution layer accepted each block only
+      because the amounts matched the schedule it computed itself (M-11 B-1).
+```
+
+这条链**不是**主网,也不是 2026-04 那条已退役的测试网:数据默认落在
+`~/.meritium/devnet`(仓库之外),验证者密钥是 Monad 上游仓库里公开的 devnet
+测试密钥。**因此这条链没有任何安全性**——任何能读这个仓库的人都能以它唯一的验证者
+身份签名,keystore 也没有口令。它只用于本地开发,不要绑到公网地址。真要跑节点,
+按 [`deploy/RUNBOOK-NEW-VALIDATOR.md`](deploy/RUNBOOK-NEW-VALIDATOR.md) 本地生成
+密钥并用 `meritium-restart.sh` 管理。
+
+`status` / `logs` / `reset` / `seed` 见脚本头部。
+
 `monad-fork/` 下的两个子模块是 GPL-3.0 的 Monad fork,在此之上是 Meritium 的补丁
 (每次 patch 的 commit 级来源见 [`deploy/P1-05-fork-patch-versioning.md`](deploy/P1-05-fork-patch-versioning.md))。
 

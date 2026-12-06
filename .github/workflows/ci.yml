@@ -238,6 +238,55 @@ jobs:
       - name: Reconcile contract deployment artifacts vs manifest
         run: ./deploy/scripts/check-contract-artifacts.sh
 
+      # The one-command devnet cannot start a chain in CI (no built binaries, no
+      # huge pages, ~30 min of C++), but its config patch is pure text and is the
+      # part that rots silently the moment node.toml gains or renames a field.
+      # Run it for real, then assert on the resulting file.
+      - name: devnet.sh config patch smoke (no chain)
+        env:
+          DEVNET_DIR: ${{ runner.temp }}/meritium-devnet-smoke
+        run: |
+          set -euo pipefail
+          bash -n deploy/scripts/devnet.sh
+          ./deploy/scripts/devnet.sh seed
+          python3 - <<'PY'
+          import os, pathlib, stat, sys, tomllib
+
+          d = pathlib.Path(os.environ["DEVNET_DIR"])
+          cfg = tomllib.loads((d / "config" / "node.toml").read_text())
+          problems = []
+
+          if cfg["chain_id"] != 20260401:
+              problems.append(f'chain_id is {cfg["chain_id"]}, the C++ monad_devnet id is 20260401')
+          if cfg.get("meritium", {}).get("rewards_enabled") is not True:
+              problems.append("[meritium] rewards_enabled is not true — no emissions would be minted")
+          if cfg["beneficiary"] == "0x" + "0" * 40:
+              problems.append("beneficiary was left at the zero address")
+
+          # The fixture keystores must be 0600: they are test keys, but a devnet
+          # copy with 0644 would train people to accept world-readable keys.
+          for name in ("id-secp", "id-bls"):
+              p = d / "config" / name
+              if not p.exists():
+                  problems.append(f"{name} missing")
+                  continue
+              mode = stat.S_IMODE(p.stat().st_mode)
+              if mode != 0o600:
+                  problems.append(f"{name} mode is {mode:o}, expected 600")
+
+          # And nothing may land inside the repository.
+          repo = pathlib.Path(".").resolve()
+          if str(d.resolve()).startswith(str(repo)):
+              problems.append(f"devnet dir {d} is inside the repository")
+
+          if problems:
+              print("devnet.sh seed produced a config the chain would refuse:")
+              for p in problems:
+                  print(f"  - {p}")
+              sys.exit(1)
+          print(f"devnet.sh seed OK: chain_id=20260401 rewards_enabled=true ({d})")
+          PY
+
   typescript-check:
     name: TypeScript Checks
     runs-on: ubuntu-latest

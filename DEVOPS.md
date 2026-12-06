@@ -2,6 +2,17 @@
 
 This guide explains how to use the development infrastructure and deployment tools for the Meritium project.
 
+> ## ⚠️ 2026-12-06 — the docker path below has never produced a block
+>
+> `make setup-devnet` / `make dev-up` fabricate validator keys with `openssl` and a
+> genesis file with `printf`'d addresses, then start containers. It has never
+> produced a block: the consensus layer needs real BLS/secp identities with signed
+> name records, and the execution layer needs the C++ engine attached to a
+> statesync socket. Keep this guide for the compose/monitoring topology, but if you
+> want a chain that actually advances blocks and pays the emission schedule, use
+> [`deploy/scripts/devnet.sh`](deploy/scripts/devnet.sh) (Linux x86-64 + AVX2
+> only). Reproduction steps and expected output: [README → 本地跑一条链](README.md#本地跑一条链唯一能出块的路径).
+
 ## Quick Start
 
 ### Prerequisites

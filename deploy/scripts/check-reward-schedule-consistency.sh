@@ -33,6 +33,7 @@ CPP_TEST = pathlib.Path(
 CHAIN_HPP = pathlib.Path(
     "monad-fork/monad/category/execution/monad/chain/monad_chain.hpp"
 )
+DEVNET_SH = pathlib.Path("deploy/scripts/devnet.sh")
 
 problems = []
 checks = 0
@@ -112,10 +113,42 @@ def cpp_u64(text, name):
     return int(match.group(1).replace("'", ""))
 
 
+def sh_int(text, name):
+    """Top-level `NAME=1234` assignment in a bash script."""
+    match = re.search(rf"(?m)^{re.escape(name)}=(\d+)\s*$", text)
+    if not match:
+        print(f"[FAIL] cannot locate {name} in devnet.sh")
+        sys.exit(1)
+    return int(match.group(1))
+
+
+def sh_default_int(text, name):
+    """`NAME="${NAME:-1234}"` — an overridable integer default in a bash script."""
+    match = re.search(rf'(?m)^{re.escape(name)}="\$\{{{re.escape(name)}:-(\d+)\}}"', text)
+    if not match:
+        print(f"[FAIL] cannot locate overridable {name} default in devnet.sh")
+        sys.exit(1)
+    return int(match.group(1))
+
+
+def sh_wallet_list(text, name, count):
+    match = re.search(rf"(?m)^{re.escape(name)}=\(\s*((?:\s*0x[0-9a-fA-F]{{40}}\s*)+)\)", text)
+    if not match:
+        print(f"[FAIL] cannot locate {name} in devnet.sh")
+        sys.exit(1)
+    wallets = [w.lower() for w in re.findall(r"0x([0-9a-fA-F]{40})", match.group(1))]
+    if len(wallets) != count:
+        print(f"[FAIL] {name}: expected {count} wallets, parsed {len(wallets)}")
+        sys.exit(1)
+    return wallets
+
+
 rust = read(RUST)
 rust_chain_ids = read(RUST_CHAIN_IDS)
 cpp = read(CPP)
 cpp_test = read(CPP_TEST)
+devnet_sh = read(DEVNET_SH)
+chain = read(CHAIN_HPP)
 
 # --- payees ---------------------------------------------------------------
 rust_agents = rust_wallet_list(rust, "MERITIUM_DEFAULT_AGENT_WALLETS", 5)
@@ -153,6 +186,50 @@ check(
     "protocol fund wallet: Rust == C++ tests",
     rust_fund.group(1).lower(),
     cpp_bytes_to_hex(test_fund.group(1)),
+)
+
+# The one-command devnet prints a by-hand verification report against hard-coded
+# numbers. If those drift from the protocol the report lies: it would call a
+# wrong chain correct, or fail a correct one. Pin them to the Rust definition.
+check(
+    "devnet.sh agent wallets: == Rust payees",
+    rust_agents,
+    sh_wallet_list(devnet_sh, "AGENT_WALLETS", 5),
+)
+devnet_fund = re.search(r"(?m)^FUND_WALLET=0x([0-9a-fA-F]{40})\s*$", devnet_sh)
+if not devnet_fund:
+    print("[FAIL] cannot locate FUND_WALLET in devnet.sh")
+    sys.exit(1)
+check(
+    "devnet.sh fund wallet: == Rust",
+    rust_fund.group(1).lower(),
+    devnet_fund.group(1).lower(),
+)
+check(
+    "devnet.sh per-agent wei: == Rust",
+    rust_u128(rust, "MERITIUM_PER_AGENT_REWARD_WEI"),
+    sh_int(devnet_sh, "PER_AGENT_WEI"),
+)
+check(
+    "devnet.sh fund wei: == Rust",
+    rust_u128(rust, "MERITIUM_PROTOCOL_FEE_WEI"),
+    sh_int(devnet_sh, "FUND_WEI"),
+)
+check(
+    "devnet.sh total wei: == 3 MTC",
+    3 * 10**18,
+    sh_int(devnet_sh, "TOTAL_WEI"),
+)
+# The devnet chain id is not the Rust "devnet" constant: `--chain monad_devnet`
+# (what init_chain/start_node pass to the execution engine) has chain id
+# 20260401, which is the same number as the Rust testnet constant. Both route to
+# the 2,000,000-block halving interval, so the strict emission schedule applies
+# either way; what matters here is that node.toml and the execution engine agree,
+# or the node refuses to start with "wrong chain id".
+check(
+    "devnet.sh default chain id: == C++ monad_devnet chain id",
+    cpp_u64(chain, "MERITIUM_DEVNET_CHAIN_ID"),
+    sh_default_int(devnet_sh, "CHAIN_ID"),
 )
 
 # --- amounts --------------------------------------------------------------
@@ -207,7 +284,6 @@ testnet = rust_u64(rust_chain_ids, "MERITIUM_TESTNET_CHAIN_ID")
 devnet = rust_u64(rust_chain_ids, "MERITIUM_DEVNET_CHAIN_ID")
 mainnet = rust_u64(rust_chain_ids, "MERITIUM_MAINNET_CHAIN_ID")
 
-chain = read(CHAIN_HPP)
 check(
     "mainnet chain id: Rust == C++ schedule == C++ chain == C++ tests",
     [mainnet] * 3,

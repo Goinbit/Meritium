@@ -52,8 +52,11 @@ what it is evidence *of*:
 - 132 = 3 × 44. The total is not read from a config file; it is the sum of six
   account balances at a fixed block height.
 - The download contains `monad-node.log`, `monad-exec.log`, `monad-rpc.log` and
-  `smoke.log`. The `monad-exec.log` is the C++ side accepting each block, which
-  is the part that could have rejected them.
+  `smoke.log`. **`monad-exec.log` being empty is the success case**: the engine is
+  started at `--log-level ERROR`, so it says nothing while it accepts blocks. When
+  it rejects one, the reason lands there — that is how the third attempt failed,
+  with `tx 0 … to=0x…1001 validation failed: bad sender`. Grep it for `failed`
+  and `error`; an empty file is not a missing file.
 - It contains no key material. The validator keystores are not uploaded.
 
 ## B. Boot it on your own machine
@@ -176,5 +179,6 @@ evidence.
 | `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds` | you are starting the node without a system sender. `devnet.sh` supplies the throwaway devnet pair; a real network supplies the operator's key (see `deploy/config/devnet/README.md`) |
 | `validation failed: bad sender` | `MERITIUM_SYSTEM_SENDER_ADDRESS` and the signing key do not match. They must be set as a pair, never guessed |
 | `no eth_header found, can't propose` | the first proposal was rejected, usually a dirty forkpoint from an earlier run. `devnet.sh reset` |
+| `logs/monad-exec.log` is empty while blocks are clearly being produced | the engine runs at `--log-level ERROR`; silence is the success case. Rejections appear here |
 
 `deploy/README.md` has the longer troubleshooting table.

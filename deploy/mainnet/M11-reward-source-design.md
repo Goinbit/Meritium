@@ -20,7 +20,9 @@
 | validator | `validate_system_transactions_input` → `generate_expected_system_calls_for_validation` → `append_meritium_system_calls_for_validation` → **同一个** `build_meritium_reward_entries_for_seq(seq)`，再逐笔比对 `to` / `value` / calldata | `monad-system-calls/src/validator.rs:193`、`monad-system-calls/src/lib.rs:550` |
 
 所以当前不是"没校验"，而是**两边共用同一个纯函数**：`seq_num` 进，6 笔出
-（5 × 0.594 + 0.030 = 3 MTC，按 `seq/2_000_000` 减半）。静态奖励能一致，靠的就是这一点。
+（5 × 0.594 + 0.030 = 3 MTC，按 `seq / halving_interval_blocks(chain_id)` 减半；
+主网 63,072,000 块，testnet/devnet 2,000,000 块 —— 见 §7 与 M-12）。
+静态奖励能一致，靠的就是这一点。
 
 **分歧点在"来源"而不是"数额"。** 索引器模式（`task_market_address` +
 `reward_signal_rpc_url`）让 proposer 换成
@@ -139,9 +141,9 @@ B 要真正可用，必须补三条：
 
 ---
 
-## 7. 顺带发现（已记为 M-12）：减半间隔与白皮书差 32 倍
+## 7. 顺带发现（M-12，已修复）：减半间隔与白皮书差 32 倍
 
-`monad-system-calls/src/lib.rs:84`：
+修复前 `monad-system-calls/src/lib.rs`：
 
 ```rust
 const MERITIUM_HALVING_INTERVAL_BLOCKS: u64 = 2_000_000;
@@ -154,6 +156,20 @@ const MERITIUM_HALVING_INTERVAL_BLOCKS: u64 = 2_000_000;
 
 proposer 与 validator 用的是同一个函数，所以**这不是共识 bug，是经济参数 bug**。
 但两个方案都要用到这个数（B 的等式、A 的可重算性），必须先定。
+
+**已定（2026-12-06）**：按 `chain_id` 分流，与 M-10 同一做法。
+
+```rust
+pub const MERITIUM_HALVING_INTERVAL_MAINNET_BLOCKS: u64 = 63_072_000;
+pub const MERITIUM_HALVING_INTERVAL_DEVNET_BLOCKS: u64 = 2_000_000;
+
+pub fn halving_interval_blocks(chain_id: u64) -> u64 { /* testnet/devnet → 短，其余 → 主网 */ }
+```
+
+proposer 侧 `MeritiumBundleInputs.chain_id`、validator 侧
+`MeritiumSystemCallConfig.chain_id`，都来自 `node_config.chain_id`。
+双方若取自不同来源会在这个点分叉，所以刻意只留一个来源。
+细节与残留见 `deploy/MAINNET_BLOCKERS.md` M-12。
 
 ---
 
@@ -174,5 +190,9 @@ proposer 与 validator 用的是同一个函数，所以**这不是共识 bug，
 ## 9. 需要你定的三件事
 
 1. **B 的等式**：`total_reward == expected_emission(seq)`（建议）还是 `≤`？
-2. **减半间隔**：主网用 63,072,000 块，devnet 保留 2,000,000？
+2. **减半间隔**：~~主网用 63,072,000，devnet 保留 2,000,000？~~ —
+   **已定，已实现**：按 `chain_id` 分流（见 §7）。主网 63,072,000 / testnet+devnet 2,000,000。
 3. **要不要现在把 TaskMarket / TaskRewardSignal 跑起来**（A 的前置，也是 M-05 的前置）？
+
+> 第 2 项已落地，所以 §8 的第 1 步已完成；下一步是 §8 的第 2 步（B-1 C++ 等式化），
+> 它依赖第 1 项的选择。

@@ -283,14 +283,39 @@ check_has_match \
   "fn pending_reward_source_cannot_reproduce_the_validator_list" \
   chain/meritium-node/src/node_bundle.rs
 
-# M-12: the halving interval is 32x faster than the tokenomics document says.
-# It is a parameter bug, not a consensus bug (both sides share the same
-# function), which is exactly why no consistency test can catch it — so it needs
-# a tripwire that lives in the docs.
+# M-12: the halving interval is a network parameter. It was 32x faster than the
+# tokenomics document (2,000,000 blocks = ~23 days vs the whitepaper's 2 years),
+# and because proposer and validator share one function, no consistency test can
+# catch a wrong value — so both the record and the routing are pinned here.
 check_has_match \
-  "M-12 records the halving-interval mismatch" \
-  "^### M-12\\..*减半间隔" \
+  "M-12 records the halving-interval fix" \
+  "^### M-12\..*RESOLVED" \
   deploy/MAINNET_BLOCKERS.md
+
+check_has_match \
+  "M-12 mainnet halving interval is 2 years of 1 s blocks" \
+  "MERITIUM_HALVING_INTERVAL_MAINNET_BLOCKS: u64 = 63_072_000" \
+  monad-fork/monad-bft/monad-system-calls/src/lib.rs
+
+check_has_match \
+  "M-12 interval is selected by chain id, not a single constant" \
+  "pub fn halving_interval_blocks\(chain_id: u64\) -> u64" \
+  monad-fork/monad-bft/monad-system-calls/src/lib.rs
+
+check_has_match \
+  "M-12 proposer passes chain_id into the reward builder" \
+  "chain_id: inputs\.chain_id" \
+  chain/meritium-node/src/node_bundle.rs
+
+check_has_match \
+  "M-12 validator compares against the same chain-scoped schedule" \
+  "chain_id: node_config\.chain_id" \
+  monad-fork/monad-bft/monad-node/src/state.rs
+
+check_has_match \
+  "M-12 regression: mainnet does not halve at the devnet boundary" \
+  "fn mainnet_ignores_the_devnet_halving_boundary" \
+  monad-fork/monad-bft/monad-system-calls/src/lib.rs
 
 # The M-11 decision document must exist and still name the C++ cap that bounds
 # the whole discussion (25 MON). If someone relaxes that cap, this document's

@@ -94,6 +94,12 @@ impl Default for MeritiumOracleBundle {
 /// dependency so the Cargo graph stays acyclic.
 #[derive(Debug, Clone, Default)]
 pub struct MeritiumBundleInputs<'a> {
+    /// Network this bundle is built for. Selects the halving interval
+    /// (`monad_system_calls::halving_interval_blocks`) and therefore the reward
+    /// amounts from the first halving onward. Must equal the node's
+    /// `chain_id`; a mismatch between proposer and validator would split the
+    /// reward list at that boundary.
+    pub chain_id: u64,
     pub rewards_enabled: bool,
     pub audits_enabled: bool,
     pub verifications_enabled: bool,
@@ -122,6 +128,7 @@ pub struct MeritiumBundleInputs<'a> {
 
 #[derive(Debug, Clone)]
 struct SystemCallAlignedRewardOracle {
+    chain_id: u64,
     founder_vesting_address: Option<Address>,
     founder_vesting_activation_seq: Option<u64>,
 }
@@ -135,6 +142,7 @@ impl crate::AgentRewardOracle for SystemCallAlignedRewardOracle {
     ) -> Vec<AgentRewardEntry> {
         monad_system_calls::build_meritium_reward_entries_for_seq(
             seq_num,
+            self.chain_id,
             self.founder_vesting_address,
             self.founder_vesting_activation_seq,
         )
@@ -178,8 +186,10 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
     // 不变量)。未来 PoAW 权重竞争会在 proposer 选择阶段使用 tier 权重,
     // 见 C1 决策后的正式实现。
     //
-    // 使用 HalvingAwareRewardOracle:静态基线 entries(每 Agent 0.594 MTC + 0.03 MTC Fund)
-    // + EmissionSchedule::halve_reward_at_block 按 seq_num 每 HALVING_INTERVAL 块减半。
+    // 使用 SystemCallAlignedRewardOracle:静态基线 entries(每 Agent 0.594 MTC
+    // + 0.03 MTC Fund)按 seq_num 每 halving_interval_blocks(chain_id) 块减半。
+    // 间隔按 network 选择(M-12):主网 63,072,000 块(白皮书 2 年),
+    // testnet/devnet 2,000,000 块。详见 monad_system_calls::halving_interval_blocks。
     // 避免 PoAW 4D 公式里的 tier 乘数与固定排放量冲突
     // (见 poaw-engine/src/scoring.rs:254)。
     //
@@ -199,6 +209,7 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
             ))
         } else {
             Arc::new(SystemCallAlignedRewardOracle {
+                chain_id: inputs.chain_id,
                 founder_vesting_address,
                 founder_vesting_activation_seq: inputs.founder_vesting_activation_seq,
             })
@@ -288,6 +299,7 @@ mod tests {
     #[test]
     fn pending_reward_source_cannot_reproduce_the_validator_list() {
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
@@ -305,6 +317,7 @@ mod tests {
             .rewards_for_block(SeqNum(1), Epoch(0), Address::ZERO);
         let validator = monad_system_calls::build_meritium_reward_entries_for_seq(
             SeqNum(1),
+            monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             None,
             None,
         );
@@ -330,6 +343,7 @@ mod tests {
     fn factory_with_all_flags_on_returns_static_entries() {
         // G5: flags enabled → Static oracles return hardcoded entries
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             audits_enabled: true,
             verifications_enabled: true,
@@ -369,6 +383,7 @@ mod tests {
     #[test]
     fn founder_vesting_override_routes_all_founder_rewards_to_single_wallet() {
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
@@ -400,6 +415,7 @@ mod tests {
     #[test]
     fn founder_vesting_activation_seq_switches_reward_wallets_at_cutover() {
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
@@ -454,6 +470,7 @@ mod tests {
         source.set_for_block(SeqNum(1), pending);
 
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             pending_reward_source: Some(source.clone()),
             ..MeritiumBundleInputs::default()
@@ -496,6 +513,7 @@ mod tests {
         source.set_for_block(SeqNum(10), pending);
 
         let bundle = build_oracle_bundle(MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             pending_reward_source: Some(source.clone()),
             ..MeritiumBundleInputs::default()

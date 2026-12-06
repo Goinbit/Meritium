@@ -20,6 +20,7 @@ fn author() -> Address {
 
 fn base_inputs<'a>() -> MeritiumBundleInputs<'a> {
     MeritiumBundleInputs {
+        chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
         rewards_enabled: true,
         audits_enabled: false,
         verifications_enabled: false,
@@ -80,6 +81,31 @@ fn bundle_founder_vesting_cutover_is_deterministic_at_boundary() {
         assert_eq!(ra, rb, "cutover reward mismatch at seq={}", seq.0);
         assert_eq!(ra.len(), 6, "expected 5 agent + 1 fund entries");
     }
+}
+
+#[test]
+fn bundle_reward_halving_follows_the_inputs_chain_id() {
+    // M-12: the interval is selected by chain id, and the bundle must read it
+    // from its inputs — not from a crate-level constant.
+    let mut mainnet = base_inputs();
+    mainnet.chain_id = monad_chain_config::MERITIUM_MAINNET_CHAIN_ID;
+    let mut devnet = base_inputs();
+    devnet.chain_id = monad_chain_config::MERITIUM_DEVNET_CHAIN_ID;
+
+    let at_devnet_boundary = SeqNum(2_000_000);
+    let mainnet_rewards = build_oracle_bundle(mainnet)
+        .rewards
+        .rewards_for_block(at_devnet_boundary, Epoch(1), author());
+    let devnet_rewards = build_oracle_bundle(devnet)
+        .rewards
+        .rewards_for_block(at_devnet_boundary, Epoch(1), author());
+
+    assert_eq!(mainnet_rewards.len(), devnet_rewards.len());
+    assert_eq!(
+        mainnet_rewards[0].reward_amount,
+        devnet_rewards[0].reward_amount * alloy_primitives::U256::from(2u8),
+        "mainnet must still pay the un-halved amount at the devnet boundary"
+    );
 }
 
 #[test]

@@ -278,8 +278,8 @@
   当前 release 走的是 (1) 的静态特例（`build_meritium_reward_entries_for_seq` 确定性），
   所以两条路都还没真正落地 PoAW 动态奖励 —— 这与 M-05（PoAW 真实评分未上链）是同一件事的两面。
 
-### M-12. 减半间隔 `2_000_000` 块与白皮书差 32 倍 🟡 OPEN (发现于 2026-12-05)
-- **事实**: `monad-system-calls/src/lib.rs:84` 是
+### M-12. 减半间隔 `2_000_000` 块与白皮书差 32 倍 ✅ RESOLVED (发现 2026-12-05, 修复 2026-12-06)
+- **事实（修复前）**: `monad-system-calls/src/lib.rs` 是
   `const MERITIUM_HALVING_INTERVAL_BLOCKS: u64 = 2_000_000;`，而白皮书写的减半周期是
   **2 年**。按 1 秒块算 2 年 = 63,072,000 块；2,000,000 块 ≈ **23 天**
   （2026-04 实测 2.15 块/秒时约 **10.8 天**）。
@@ -291,8 +291,25 @@
 - **为什么不是共识 bug**: proposer 与 validator 都调用同一个
   `build_meritium_reward_entries_for_seq`（减半在函数内部完成），所以两条路径永远一致，
   不会分叉。这是纯经济参数错误，正因如此它不会被任何一致性测试发现。
-- **未做（需要决策）**: 主网用 63,072,000，devnet 保留 2,000,000（按 chain_id 分流，
-  与 M-10 同一做法）；改常量前先确认已发出的 devnet 数据不作为经济证据引用。
+- **修复（按 chain_id 分流，与 M-10 同一做法）**:
+  - `MERITIUM_HALVING_INTERVAL_MAINNET_BLOCKS = 63_072_000`（2 年 × 365 天 × 86_400 秒）；
+  - `MERITIUM_HALVING_INTERVAL_DEVNET_BLOCKS = 2_000_000`（保留原值：devnet 若按两年才减半
+    就永远测不到减半，而已发出的 testnet 数据要保持它当时的含义）；
+  - `halving_interval_blocks(chain_id)` 是唯一选择点：testnet / devnet 取短间隔，
+    **其余（含主网与任何未识别 chain id）取主网间隔** —— 未识别时宁可少发，
+    多发是不可回收的通胀；
+  - chain_id 在两个方向都显式传递：validator 侧 `MeritiumSystemCallConfig.chain_id`，
+    proposer 侧 `MeritiumBundleInputs.chain_id`，两者都来自 `node_config.chain_id`
+    （`monad-node/src/state.rs`）。proposer 与 validator 的 chain_id 若不一致，
+    只会在第一个减半点分叉——所以两侧都从同一个配置字段取，不另设参数；
+  - 钉子测试：`mainnet_ignores_the_devnet_halving_boundary`、
+    `reward_entries_apply_halving_at_mainnet_boundary`、
+    `halving_interval_routing_is_explicit_per_network`（unit）+
+    `bundle_reward_halving_follows_the_inputs_chain_id`（bundle 层，验证 chain_id
+    真的从输入传到了 oracle）。
+- **残留（不属于 M-12，已记在别处）**: 间隔正确 ≠ 排放曲线被链上强制执行。C++ 侧仍
+  只校验 `25 * staking::MON` 的累计上限，不读排放计划表（M-11 的 B-1 要修的正是这个），
+  且 `EmissionSchedule` 仍未接入 proposer 排放路径（差距清单 #11）。
 - **耦合**: M-11 的两个方案都要用到"该块应发额"（B 的等式、A 的可重算性），
   所以这个数必须先定，否则改两次。分析与推荐见
   `deploy/mainnet/M11-reward-source-design.md`。

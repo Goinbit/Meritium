@@ -106,8 +106,20 @@ fn reward_sequence_replay_is_deterministic_across_rebuilds() {
     ];
 
     for (seq, vesting, activation) in cases {
-        let entries_a = build_meritium_reward_entries_for_seq(seq, vesting, activation);
-        let entries_b = build_meritium_reward_entries_for_seq(seq, vesting, activation);
+        // Emissions use the devnet interval so the 2M/4M cases below actually
+        // cross halving boundaries; the signing chain id is independent.
+        let entries_a = build_meritium_reward_entries_for_seq(
+            seq,
+            monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
+            vesting,
+            activation,
+        );
+        let entries_b = build_meritium_reward_entries_for_seq(
+            seq,
+            monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
+            vesting,
+            activation,
+        );
         assert_eq!(entries_a, entries_b, "entry list mismatch at seq={}", seq.0);
 
         // Encode as a deterministic nonce-ordered system-tx batch (replay/index stability).

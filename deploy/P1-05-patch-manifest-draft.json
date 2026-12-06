@@ -1,13 +1,13 @@
 {
   "version": "1.0.0-draft",
   "description": "P1-05 monad-fork patch manifest — commit-level provenance for Meritium patches",
-  "generated": "2026-12-01",
+  "generated": "2026-12-06",
   "submodules": {
     "monad": {
       "path": "monad-fork/monad",
       "upstream": "category-labs/monad",
       "meritium_branch": "meritium/main",
-      "current_commit": "7a8a97e",
+      "current_commit": "b2555b0",
       "patches": [
         {
           "id": "M-03",
@@ -30,7 +30,13 @@
         {
           "id": "PHASE-A",
           "files": ["category/execution/monad/validate_monad_block.cpp"],
-          "purpose": "Multi-reward cumulative cap (allow arbitrary reward txs per block)",
+          "purpose": "Multi-reward support (5 founder Agents + protocol fund); its cumulative 25 MON cap is superseded by M-11",
+          "status": "merged"
+        },
+        {
+          "id": "M-11",
+          "files": ["category/execution/monad/validate_monad_block.cpp", "category/execution/monad/validate_monad_block.hpp", "category/execution/monad/validate_monad_block_test.cpp", "cmd/monad/runloop_monad.cpp", "cmd/monad/runloop_monad_ethblocks.cpp"],
+          "purpose": "Execution-layer equality check against the emission schedule (amount, 0x1001-only, payee set, count, zero-amount slots, per-network halving); upstream chain ids unchanged",
           "status": "merged"
         },
         {
@@ -51,7 +57,7 @@
       "path": "monad-fork/monad-bft",
       "upstream": "category-labs/monad-bft",
       "meritium_branch": "meritium/chain-id-888-rust",
-      "current_commit": "e0955c3",
+      "current_commit": "449aeb84",
       "patches": [
         {
           "id": "M-01",
@@ -93,6 +99,12 @@
           "id": "TEST-KEY",
           "files": ["monad-system-calls/Cargo.toml", "monad-system-calls/src/lib.rs"],
           "purpose": "test-system-sender-key feature for downstream test builds",
+          "status": "merged"
+        },
+        {
+          "id": "M-12",
+          "files": ["monad-system-calls/src/lib.rs", "monad-node-config/src/meritium.rs", "monad-node/src/state.rs"],
+          "purpose": "Halving interval selected by chain_id (mainnet 63,072,000 / testnet+devnet 2,000,000 / unrecognised ids get mainnet); proposer and validator share node_config.chain_id",
           "status": "merged"
         }
       ]

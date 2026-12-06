@@ -22,7 +22,8 @@
 | **M-03** | `agent_state.cpp/hpp`, `precompiles_agent.cpp` | Agent state table scoped context | ✅ |
 | **M-04** | `execute_system_transaction.cpp`, `execute_transaction.cpp` | M5 write path persistence | ✅ |
 | **M-05** | `validate_monad_block.cpp`, `validate_system_transaction.cpp` | 1% protocol fee validation | ✅ |
-| **Phase A** | `validate_monad_block.cpp` | Multi-reward cumulative cap | ✅ |
+| **Phase A** | `validate_monad_block.cpp` | Multi-reward support (superseded by M-11) | ✅ |
+| **M-11** | `validate_monad_block.cpp/hpp`, `validate_monad_block_test.cpp`, `runloop_monad*.cpp` | Execution-layer equality against the emission schedule | ✅ |
 | **Compat** | `strlcpy_compat.h`, `align.h`, `event_ring*.c` | GCC 15/Ubuntu 22.04 build | ✅ |
 | **Chain ID** | `monad_chain.hpp` | Meritium devnet/mainnet chain IDs | ✅ |
 
@@ -35,6 +36,7 @@
 | **B1** | `monad-node-config/meritium.rs`, `monad-system-calls/agent_*_contract.rs` | Meritium config + contract modules | ✅ |
 | **B5** | `monad-chain-config/`, `monad-node/` | Emission halving integration | ✅ |
 | **C4** | `monad-updaters/`, `monad-node/` | Validator registry read path | ✅ |
+| **M-12** | `monad-system-calls/`, `monad-node-config/`, `monad-node/` | Halving interval by `chain_id` | ✅ |
 | **Test key** | `monad-system-calls/Cargo.toml` | `test-system-sender-key` feature | ✅ |
 
 ## 3. Patch Manifest
@@ -57,6 +59,19 @@ inventory with commit hashes and file lists.
 |-----------|--------|--------|-------------|
 | monad | `d82ac11` | `meritium/main` | Rotated `SYSTEM_SENDER` + execution fixtures |
 | monad-bft | `cd3ca1a` | `meritium/chain-id-888-rust` | Key↔address fail-closed validation, address-based revoked denylist, test/release address split |
+
+### 2026-12-06 — M-11 (C++) and M-12 (Rust)
+
+| Submodule | Commit | Branch | Key Changes |
+|-----------|--------|--------|-------------|
+| monad | `b2555b0` | `meritium/main` | Execution layer checks every reward against the schedule (`(chain_id, block_number)` → 5 × 0.594 + 0.030, halved); `static_validate_monad_body` takes `chain_id`/`block_number` |
+| monad-bft | `449aeb84` | `meritium/chain-id-888-rust` | Halving interval routed by `chain_id` (mainnet 63,072,000 / testnet+devnet 2,000,000); `MeritiumBundleInputs` lost its `Default` |
+
+The two sides compute the same schedule in different languages, so the pair is
+pinned by `deploy/scripts/check-reward-schedule-consistency.sh` (17 assertions,
+run by `check-mainnet-blockers.sh`): payees, amounts, both intervals, all three
+chain ids, and the 99:1 / 3 MTC arithmetic. Treat an edit to either side as an
+edit to both, in the same pair of commits.
 
 Address history: `deploy/mainnet/system-sender-history.txt`.
 History note: `meritium/chain-id-888-rust` was rewritten on 2026-12-04 to drop

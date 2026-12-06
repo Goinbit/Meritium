@@ -7,7 +7,7 @@
 > ## ⚠️ 状态横幅 · 2026-11-25（发出前必读，请勿删除）
 >
 > 本文的链上数字测于 **2026-04 ~ 11 的测试网**（chain 20260401）。2026-11-25 实测：RPC `43.103.2.62:8545`、浏览器 `goinmax.com:3000`、监控 `goinmax.com:3002` **全部 HTTP 502**，`47.82.156.191` 连接超时 ⇒ 文中「你现在就能查 / 打开 MetaMask 就能看到」类表述**已当场失效**。
-> 另有三条与本文口径冲突的事实：主网未上线；未签约任何第三方审计（准备包仍是 Draft、未冻结 commit）；`Goinbit/Meritium` 仓库当前为 **PRIVATE**（「代码已开源」不成立）。
+> 另有与本文口径冲突的事实：主网未上线；未签约任何第三方审计（准备包仍是 Draft、未冻结 commit）。**已消解一条（2026-12-06）**：`Goinbit/Meritium` 仓库已转为 **PUBLIC**，原「代码已开源不成立」不再成立；其余两条仍在。
 > 逐条失实/待修正清单：[`fundraising-claims-audit.md`](../reports/audit/2026-11-25/fundraising-claims-audit.md)；可复现核验命令与结果：[`evidence-baseline.md`](../reports/audit/2026-11-25/evidence-baseline.md)。
 > 本横幅**只标注事实与证据状态，未改动正文任何叙述**；对外最终措辞由创始人本人决定。已导出的 `deck/*.pdf|html` 与 `pdf/*.pdf` 仍是旧内容，发出前必须重生成。
 

@@ -36,9 +36,13 @@
 >   `Goinbit/monad-bft` 分支 `meritium/chain-id-888-rust` 的 `lib.rs:57` 明文可读
 >   (对应地址 `0x6f49a8F6…DC9e`)。历史清除属 owner 决策,未擅动。
 >   → **2026-12-04 更新:密钥/地址已轮换,旧密钥变为启动即拒绝的绊线;仅剩 git 历史清除与重新出包,见下方 M-01。**
-> - **仓库可见性与对外口径相反**:`Goinbit/Meritium` = **PRIVATE**,而两个 fork
+> - **仓库可见性(2026-12-06 已消解)**:当时 `Goinbit/Meritium` = **PRIVATE**,而两个 fork
 >   `Goinbit/monad` / `Goinbit/monad-bft` = **PUBLIC** ⇒ 融资材料"代码 100% 开源"
 >   不成立(证据见 `reports/audit/2026-11-25/evidence-baseline.md` §2.6)。
+>   **现已转为 PUBLIC**——转公开同时解决了私有仓库 Actions 分钟用尽、Linux 构建无法验证的问题。
+>   转公开前对**全部 2,354 个 blob**(含 `git filter-repo` 重写前的历史)做过密钥扫描:
+>   PEM 私钥 / AWS / GitHub / OpenAI / Slack / Google API key / JWT 命中数均为 0;
+>   仅剩 anvil-hardhat 公开测试私钥、全零占位符与 `test ... junk` 标准测试助记词。
 > - **可复现事实基线已建立**:`reports/audit/2026-11-25/evidence-baseline.md`
 >   (每条附复现命令)+ `reports/audit/2026-11-25/fundraising-claims-audit.md`
 >   (对外材料逐条失实/待修正清单,已逐行核对 file:line)。

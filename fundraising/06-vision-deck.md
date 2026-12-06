@@ -439,7 +439,7 @@ github.com/goinbit/Meritium
 
 - 本文链上数字测于 **2026-04 ~ 11 testnet**（chain 20260401）。2026-11-25 实测 RPC `43.103.2.62:8545`、explorer `goinmax.com:3000`、Grafana `:3002` **全部 HTTP 502**，`47.82.156.191` 超时。
 - Therefore: block height, minted MTC, agent balances, conservation error and uptime **cannot be independently re-verified by a third party today**.
-- 另三条冲突事实：主网未上线 · 未签约第三方审计（`reports/audit/2026-11-11/P1-08-audit-prep-checklist.md` 仍 Draft，commit/tag 未冻结）· `Goinbit/Meritium` 仓库为 **PRIVATE**。
+- 冲突事实：主网未上线 · 未签约第三方审计（`reports/audit/2026-11-11/P1-08-audit-prep-checklist.md` 仍 Draft，commit/tag 未冻结）。**已消解（2026-12-06）**：`Goinbit/Meritium` 仓库已转为 **PUBLIC**。
 - 逐条清单 `reports/audit/2026-11-25/fundraising-claims-audit.md`；复现命令 `.../evidence-baseline.md`。本横幅未改动后续任何叙述；`deck/*.html|pdf`、`pdf/*.pdf` 为旧内容，须重生成后再发。
 
 ---

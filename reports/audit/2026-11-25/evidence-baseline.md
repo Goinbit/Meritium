@@ -182,6 +182,9 @@ cat deploy/deployments/founder-vesting.20260523T050822Z.json
 
 ### 2.6 F-7 — "代码 100% 开源"不成立（仓库是 PRIVATE）
 
+> **2026-12-06 更新:本条已消解。** `Goinbit/Meritium` 已转为 **PUBLIC**,
+> 下方命令现在会返回 `PUBLIC`。保留原文作为 2026-11-25 的事实快照。
+
 ```bash
 gh repo view Goinbit/Meritium  --json visibility -q '.visibility'   # → PRIVATE
 gh repo view Goinbit/monad     --json visibility -q '.visibility'   # → PUBLIC

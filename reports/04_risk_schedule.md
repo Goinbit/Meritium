@@ -4,7 +4,7 @@
 > 作者：风险与排期分析师
 > 视角：以项目负责人（Goinbit / Goinmax）第一人称可立即执行
 > 阅读时间：~15 分钟
-> 关联文件：`MAINNET_BLOCKERS.md` · `CLAUDE.md` · `03-personal-guarantee-letter.md` · `04-faq.md`
+> 关联文件：`MAINNET_BLOCKERS.md` · `CLAUDE.md` · `fundraising/04-faq.md`（`03-personal-guarantee-letter.md` 已于 2026-12-06 删除，该募资方案已放弃）
 
 ---
 

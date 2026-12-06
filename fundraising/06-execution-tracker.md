@@ -34,7 +34,7 @@
 | **开源代码** | ✅ GPL-3.0,完整可审计 | https://github.com/Goinbit/Meritium |
 | 01 项目介绍 PDF | ⚠️ 需更新数据 | `pdf/01-project-brief.pdf` |
 | 02 验证者招募 PDF | ✅ | `pdf/02-seed-validator-recruitment.pdf` |
-| 03 担保信 PDF | ⚠️ 模板(每份签前手填) | `pdf/03-personal-guarantee-letter.pdf` |
+| 03 担保信 PDF | ❌ **已删除（2026-12-06，方案放弃）** | — |
 | 04 FAQ PDF | ⚠️ 需更新技术数据 | `pdf/04-faq.pdf` |
 | 05 微信话术 PDF | ✅ v2.0 | `pdf/05-outreach-templates.pdf` |
 

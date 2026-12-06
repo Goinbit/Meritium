@@ -39,6 +39,10 @@ otherwise, and Apple Silicon cannot run the result. GitHub Actions
 # Cross-layer system-sender agreement.
 ./deploy/scripts/check-system-sender-consistency.sh
 
+# Cross-language emission schedule (Rust definition vs the C++ binary's
+# execution-layer check). A drift here is a consensus split, not a warning.
+./deploy/scripts/check-reward-schedule-consistency.sh
+
 # Checksums must match the shipped SHA256SUMS.txt.
 cd path/to/artifact && sha256sum -c SHA256SUMS.txt
 ```

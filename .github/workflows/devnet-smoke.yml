@@ -273,6 +273,11 @@ jobs:
       - name: Boot the devnet and verify the emission schedule
         run: |
           set -euo pipefail
+          # `inputs.min_blocks` is empty for the scheduled run; the script would
+          # then fall back to its local default of 10, which is a weaker check
+          # than this workflow intends. Pin it.
+          export MIN_BLOCKS="${MIN_BLOCKS:-30}"
+          echo "MIN_BLOCKS=$MIN_BLOCKS"
           # monad mlocks its huge pages; the runner user's RLIMIT_MEMLOCK is
           # 64 MiB, below the 1 GiB the engine maps. Children inherit the raise.
           sudo prlimit --pid $$ --memlock=unlimited:unlimited

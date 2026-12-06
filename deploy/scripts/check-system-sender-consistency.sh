@@ -213,7 +213,56 @@ fi
 
 # --- 10. No call site may keep using the compile-time constant --------------
 # system_sender.hpp still exports SYSTEM_SENDER as the default, so a missed call
-# site would compile and silently ignore the override.
+# site would compile and silently ignore the override. That is not hypothetical:
+# the first devnet boot failed here — validate_system_transaction.cpp compared
+# the sender against the constant and rejected block 1 with "bad sender" while
+# every other site honoured the override. So the scan is tree-wide, not a list
+# of files someone remembered to add.
+leftover_cpp="$(
+  grep -rn --include='*.cpp' --include='*.hpp' \
+    -E '(==|!=)[[:space:]]*SYSTEM_SENDER\b|,[[:space:]]*SYSTEM_SENDER\)' \
+    monad-fork/monad/category/execution/monad 2>/dev/null \
+    | grep -vE '_test\.cpp:' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\#)' || true
+)"
+if [[ -z "$leftover_cpp" ]]; then
+  pass "no C++ call site compares against the compile-time SYSTEM_SENDER"
+else
+  fail "C++ call sites still compare against the compile-time SYSTEM_SENDER (they ignore the override):"
+  printf '%s\n' "$leftover_cpp" | sed -n '1,20p'
+fi
+
+# The accessor lives in monad-system-calls; its own module and its unit tests
+# legitimately name the constant, so those two files get positive checks
+# instead of the negative scan (which would otherwise trip over `mod tests`).
+for pair in \
+  "monad-system-calls/src/validator.rs|address == system_sender_eth_address()" \
+  "monad-eth-txpool/src/pool/transaction.rs|authority == system_sender_eth_address()" \
+  "monad-eth-txpool/src/pool/mod.rs|monad_system_calls::system_sender_eth_address()" \
+  "monad-eth-block-validator/src/lib.rs|authority == system_sender_eth_address()"
+do
+  file="${pair%%|*}"
+  needle="${pair##*|}"
+  if [[ -f "monad-fork/monad-bft/$file" ]] && grep -qF "$needle" "monad-fork/monad-bft/$file"; then
+    pass "Rust: $file compares via system_sender_eth_address()"
+  else
+    fail "Rust: monad-fork/monad-bft/$file does not contain '$needle'"
+  fi
+done
+
+leftover_rust="$(
+  grep -rn --include='*.rs' -E '(==|!=)[[:space:]]*SYSTEM_SENDER_ETH_ADDRESS' monad-fork/monad-bft 2>/dev/null \
+    --exclude-dir=target --exclude-dir=monad-execution \
+    | grep -v 'monad-system-calls/src/lib.rs:' \
+    | grep -v 'monad-system-calls/src/validator.rs:' || true
+)"
+if [[ -z "$leftover_rust" ]]; then
+  pass "no other Rust file compares against SYSTEM_SENDER_ETH_ADDRESS"
+else
+  fail "Rust call sites still compare against SYSTEM_SENDER_ETH_ADDRESS:"
+  printf '%s\n' "$leftover_rust" | sed -n '1,20p'
+fi
+
 DISPATCH="monad-fork/monad/category/execution/monad/dispatch_transaction.cpp"
 VALIDATE="monad-fork/monad/category/execution/monad/validate_monad_block.cpp"
 for f in "$DISPATCH" "$VALIDATE"; do
@@ -221,10 +270,10 @@ for f in "$DISPATCH" "$VALIDATE"; do
     fail "missing file: $f"
     continue
   fi
-  if grep -nE '(==|,)[[:space:]]*SYSTEM_SENDER\b' "$f" >/dev/null 2>&1; then
-    fail "$f compares against the compile-time SYSTEM_SENDER instead of system_sender_address()"
-  else
+  if grep -q 'system_sender_address()' "$f"; then
     pass "$(basename "$f") routes through system_sender_address()"
+  else
+    fail "$f does not call system_sender_address()"
   fi
 done
 

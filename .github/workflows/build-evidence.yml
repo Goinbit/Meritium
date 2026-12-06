@@ -70,7 +70,11 @@ jobs:
           grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' category/execution/ethereum/precompiles_agent.hpp
           grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' category/execution/ethereum/precompiles_agent.hpp
           grep -q 'ADDR_B_TRIE_FIXTURE' cmake/test_resource_data.h.in
-          echo 'M-09 C++ fixes present in checked-out submodule revision'
+          # M-11 B-1: the execution layer enforces the emission schedule. A
+          # fork without these still mints up to 25 MON per block.
+          grep -q 'meritium_expected_reward' category/execution/monad/validate_monad_block.cpp
+          grep -q 'MERITIUM_HALVING_MAINNET_BLOCKS' category/execution/monad/validate_monad_block.cpp
+          echo 'M-09 C++ fixes, M-01 sender and M-11 emission check present'
 
       - name: Show CPU capabilities
         run: |
@@ -375,7 +379,14 @@ jobs:
             echo "ERROR: C++ fork still carries the revoked M-01 system sender address" >&2
             exit 1
           fi
-          echo 'M-09 selectors and rotated system sender present in checked-out fork'
+          # M-11 B-1: refuse to package a binary whose execution layer still
+          # caps rewards at 25 MON instead of checking the schedule.
+          grep -q 'meritium_expected_reward' category/execution/monad/validate_monad_block.cpp
+          if grep -q 'total_reward > MAXIMUM_BLOCK_REWARD' category/execution/monad/validate_monad_block.cpp; then
+            echo "ERROR: execution layer still uses the loose cumulative reward cap" >&2
+            exit 1
+          fi
+          echo 'M-09 selectors, rotated system sender and M-11 emission check present in checked-out fork'
 
       - name: Show CPU capabilities
         run: |

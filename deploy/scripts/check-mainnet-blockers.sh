@@ -324,6 +324,50 @@ check_no_match \
   "MeritiumBundleInputs::default" \
   chain/meritium-node/src chain/meritium-node/tests
 
+# M-11 B-1: the execution layer enforces the schedule itself. These pins say
+# "Meritium chains are routed to the schedule", "the schedule check is still
+# there", and "upstream chain ids keep upstream behaviour" — the three edits
+# that would silently reopen the inflation window or break `--chain
+# monad_mainnet`.
+check_has_match \
+  "M-11 B-1: C++ routes Meritium chain ids to the emission schedule" \
+  "is_meritium_chain" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+check_has_match \
+  "M-11 B-1: non-Meritium chain ids keep the upstream reward rule" \
+  "MultipleRewardTransactions" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+check_has_match \
+  "M-11 B-1: C++ checks the block against the scheduled emission" \
+  "meritium_expected_reward" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+check_has_match \
+  "M-11 B-1: C++ rejects value on non-reward system contracts" \
+  "Only 0x1001 may carry value" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+check_has_match \
+  "M-11 B-1: C++ restricts the reward payee set" \
+  "MERITIUM_FOUNDER_WALLETS" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+check_has_match \
+  "M-11 B-1: C++ caps the reward transaction count" \
+  "MERITIUM_AGENT_REWARD_SLOTS" \
+  monad-fork/monad/category/execution/monad/validate_monad_block.cpp
+
+# The C++ copy of the schedule is only safe if it equals the Rust definition.
+# A drift here is a consensus split with no compile error — see M-12.
+if ./deploy/scripts/check-reward-schedule-consistency.sh >/tmp/meritium-reward-schedule.out 2>&1; then
+  pass "reward schedule is identical in Rust, C++ and the C++ tests"
+else
+  fail "reward schedule drifts between Rust and C++"
+  sed -n '1,20p' /tmp/meritium-reward-schedule.out
+fi
+
 # The M-11 decision document must exist and still name the C++ cap that bounds
 # the whole discussion (25 MON). If someone relaxes that cap, this document's
 # central arithmetic stops being true.

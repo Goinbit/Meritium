@@ -19,7 +19,11 @@ on:
         # targets guard the fixture split: executable-contract tests use
         # ADDR_B=0x0201, while load_db()/statesync retain ADDR_B_TRIE_FIXTURE=
         # 0x0101 so their historical state root stays byte-for-byte unchanged.
-        default: 'test_agent_precompile test_agent_sync test_call_trace test_db monad_executor_test test_statesync'
+        # validate_monad_block_test is the M-11 B-1 gate: the execution layer
+        # now enforces the emission schedule itself, and these are the only
+        # tests that exercise the boundary arithmetic (halving, zero-amount
+        # slots, payee set). It is C++-only, so no macOS run covers it.
+        default: 'test_agent_precompile test_agent_sync test_call_trace test_db monad_executor_test test_statesync validate_monad_block_test'
       build_type:
         description: 'CMake build type'
         required: false

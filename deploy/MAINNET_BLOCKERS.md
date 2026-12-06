@@ -241,7 +241,7 @@
 - **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网走 `TriedbReader::try_new`，链上验证者集为空就是空（启动日志打印 `mainnet: no triedb validator-set fallback; relying on on-chain ValidatorRegistry only`）。这样本地文件不可能在主网静默顶替链上验证者集。
 - **仍未完成（C4）**: `try_new_with_meritium` + ValidatorRegistry 存储读取的 valset_fn 仍未接线（补丁里已有函数、从未被调用）。主网目前是"严格但无链上数据源"——C4 落地前主网无法从链上得到验证者集，因此该项仍是主网阻塞。
 
-### M-11. 打开 reward-signal 索引器会让链在第一个块停住 🟡 GUARDED (发现于 2026-12-05)
+### M-11. 打开 reward-signal 索引器会让链在第一个块停住 🟡 GUARDED / B-1 ✅ DONE (发现于 2026-12-05, B-1 完成 2026-12-06)
 - **触发条件**: `[meritium]` 里同时设置 `task_market_address` + `reward_signal_rpc_url`
   （`reward_signal_indexing_enabled()` 为真）。这两个字段出现在
   `deploy/config/node-config.meritium.example.toml` 的示例段落里，看起来是一个"可选项"。
@@ -278,6 +278,32 @@
   当前 release 走的是 (1) 的静态特例（`build_meritium_reward_entries_for_seq` 确定性），
   所以两条路都还没真正落地 PoAW 动态奖励 —— 这与 M-05（PoAW 真实评分未上链）是同一件事的两面。
 
+- **决策 + B-1 落地（2026-12-06）**: 用户选定"先不搭 TaskMarket，走 B-1 + 文档"，且 B-1 的
+  金额检查用**等式**（`== 该块应发额`），不用上限。已实现：
+  - `monad/category/execution/monad/validate_monad_block.cpp` 现在按
+    `(chain_id, block_number)` 自己算应发额：5 × 0.594 MTC + 0.030 MTC，按
+    `halving_interval_blocks` 减半，与 Rust 同一公式。旧规则"累计 ≤ 25 × MON"
+    （真实排放的 8.3 倍）在 Meritium 链上被删除。
+  - 每一笔带 value 的系统交易必须满足：目的地址只能是 `0x1001`；金额必须**恰好**等于该槽位的
+    应发额（不是 ≤）；5 个 Agent 槽 + 1 个基金槽的上限；收款地址集合必须是 5 个创世钱包
+    各一次（或 H-04 归属期下的单一地址 ×5）；`poaw_score`/calldata 身份仍由 Rust validator 比对。
+  - `0.03 MTC` (1%) 比 per-agent 的 `0.594` 小 20 倍，会比 Agent 奖励早 5 次减半归零；
+    Rust builder 在金额归零时**不发**该槽位，C++ 侧同样按"零额槽位必须缺席"校验，
+    否则第 55 次减半起两侧会永久分叉。
+  - 非 Meritium chain id（`--chain monad_mainnet`/`monad_testnet` 的上游 id）保持上游规则
+    原样（单笔 ≤ 25 MON），避免这个 fork 静默改掉它不拥有的链的语义。
+  - 跨语言一致性由新脚本 `deploy/scripts/check-reward-schedule-consistency.sh` 钉住：
+    收款地址、两个金额、两个减半间隔、三个 chain id、99:1 比例、3 MTC 总量，
+    Rust / C++ 校验器 / C++ 测试 / `monad_chain.hpp` 四份拷贝必须逐字相等（17 项）。
+    `check-mainnet-blockers.sh` 调它，本地 `PASS=54 FAIL=0`。
+  - C++ 测试 `validate_monad_block_test` 重写：等式（多 1 wei / 少 1 wei 都拒）、
+    错地址、错地址集合、多一笔、缺基金、上游 chain id 保持旧规则、主网/devnet 各自减半点、
+    以及"基金槽先归零"的边界，共 20 个 typed test。
+- **B-1 仍不能替代 A**: 它让"金额"不可伪造，但奖励**来源**仍是确定性的静态 table
+  （`build_meritium_reward_entries_for_seq`），不是真实 PoAW 结果。要开放动态奖励仍需
+  方案 1 或 2，即 M-05。守卫（`MeritiumConfig::validate()` 拒绝索引器配置）因此保留：
+  现在放开它仍然会让 proposer 发 0 笔、validator 期望 6 笔 → 链停。
+
 ### M-12. 减半间隔 `2_000_000` 块与白皮书差 32 倍 ✅ RESOLVED (发现 2026-12-05, 修复 2026-12-06)
 - **事实（修复前）**: `monad-system-calls/src/lib.rs` 是
   `const MERITIUM_HALVING_INTERVAL_BLOCKS: u64 = 2_000_000;`，而白皮书写的减半周期是
@@ -312,9 +338,10 @@
   - `chain/poaw-engine` 还有一份 `HALVING_INTERVAL = 2_000_000`（早于本次拆分）。
     它不在出块路径上，但新增测试把这份常量钉在 devnet 值上，并断言它与主网不同，
     这样以后把 `EmissionSchedule` 接进 proposer 时不会悄悄把 32 倍短间隔带回来。
-- **残留（不属于 M-12，已记在别处）**: 间隔正确 ≠ 排放曲线被链上强制执行。C++ 侧仍
-  只校验 `25 * staking::MON` 的累计上限，不读排放计划表（M-11 的 B-1 要修的正是这个），
-  且 `EmissionSchedule` 仍未接入 proposer 排放路径（差距清单 #11）。
+- **残留（不属于 M-12，已记在别处）**: 间隔正确 ≠ 排放曲线被链上强制执行。C++ 侧原先
+  只校验 `25 * staking::MON` 的累计上限；**该点已由 M-11 B-1 于 2026-12-06 修掉**
+  （执行层现在按 `(chain_id, block_number)` 校验等式）。仍未完成的是
+  `EmissionSchedule` 未接入 proposer 排放路径（差距清单 #11）与 PoAW 动态奖励（M-05/M-11 A）。
 - **耦合**: M-11 的两个方案都要用到"该块应发额"（B 的等式、A 的可重算性），
   所以这个数必须先定，否则改两次。分析与推荐见
   `deploy/mainnet/M11-reward-source-design.md`。

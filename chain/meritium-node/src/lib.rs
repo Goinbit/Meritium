@@ -147,8 +147,15 @@ impl AgentRewardOracle for StaticAgentRewardOracle {
 ///
 /// Determinism contract: given identical `seq_num`, all validators must
 /// derive identical halving factor and identical scaled `reward_amount`.
-/// We satisfy this by depending only on `seq_num.0` and the chain-wide
-/// `HALVING_INTERVAL` constant from `meritium_poaw_engine::EmissionSchedule`.
+/// We satisfy this by depending only on `seq_num.0` and the halving interval
+/// taken from `meritium_poaw_engine::EmissionSchedule`, which is the **devnet**
+/// interval (2,000,000 blocks).
+///
+/// ⚠️ This oracle therefore encodes the devnet schedule. Do not wire it into a
+/// mainnet proposer as-is: mainnet halves every
+/// `monad_system_calls::halving_interval_blocks(chain_id)` blocks
+/// (63,072,000, see M-12). The live path uses `SystemCallAlignedRewardOracle`,
+/// which takes the interval from the chain id.
 ///
 /// # When does an entry get dropped?
 ///

@@ -24,8 +24,23 @@ fn make_signal(task_byte: u8, agent_byte: u8, reward_wei: u128) -> TaskRewardSig
     }
 }
 
+/// All flags off on the devnet network. `MeritiumBundleInputs` has no
+/// `Default` on purpose (M-12): the halving schedule depends on `chain_id`, so
+/// every construction must name its network.
 fn make_bundle() -> meritium_node::MeritiumOracleBundle {
-    build_oracle_bundle(MeritiumBundleInputs::default())
+    build_oracle_bundle(MeritiumBundleInputs {
+        chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
+        rewards_enabled: false,
+        audits_enabled: false,
+        verifications_enabled: false,
+        vrf_seed: None,
+        founder_vesting_address: None,
+        founder_vesting_activation_seq: None,
+        pending_reward_source: None,
+        threshold_m: 0,
+        threshold_n: 0,
+        poaw_endpoint: None,
+    })
 }
 
 #[test]
@@ -105,6 +120,30 @@ fn n_block_pending_batch_accumulates_and_prunes_deterministically() {
             assert_eq!(b1.entries.len(), 1, "block {block}: should survive prune");
         }
     }
+}
+
+#[test]
+fn poaw_engine_halving_const_matches_the_devnet_schedule() {
+    // M-12 tripwire. `meritium-poaw-engine` predates the chain-scoped interval
+    // and carries its own `2_000_000` constant (devnet-era). Nothing on the
+    // block path reads it today — `SystemCallAlignedRewardOracle` uses
+    // `monad_system_calls::halving_interval_blocks` — but if it ever drifts from
+    // the devnet value, wiring `EmissionSchedule` into the proposer would
+    // silently re-introduce the 32x-short halving.
+    assert_eq!(
+        EmissionSchedule::halving_interval_blocks_const(),
+        monad_system_calls::halving_interval_blocks(
+            monad_chain_config::MERITIUM_DEVNET_CHAIN_ID
+        ),
+        "poaw-engine models the devnet schedule; update it with monad-system-calls"
+    );
+    assert_ne!(
+        EmissionSchedule::halving_interval_blocks_const(),
+        monad_system_calls::halving_interval_blocks(
+            monad_chain_config::MERITIUM_MAINNET_CHAIN_ID
+        ),
+        "poaw-engine must not be reused for mainnet emission as-is"
+    );
 }
 
 #[test]

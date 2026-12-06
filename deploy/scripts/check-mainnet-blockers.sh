@@ -317,6 +317,13 @@ check_has_match \
   "fn mainnet_ignores_the_devnet_halving_boundary" \
   monad-fork/monad-bft/monad-system-calls/src/lib.rs
 
+# M-12 follow-on: `MeritiumBundleInputs` must not regrow a `Default`. A default
+# chain id is how a caller silently inherits the wrong halving schedule.
+check_no_match \
+  "M-12 bundle inputs have no silent default chain id" \
+  "MeritiumBundleInputs::default" \
+  chain/meritium-node/src chain/meritium-node/tests
+
 # The M-11 decision document must exist and still name the C++ cap that bounds
 # the whole discussion (25 MON). If someone relaxes that cap, this document's
 # central arithmetic stops being true.

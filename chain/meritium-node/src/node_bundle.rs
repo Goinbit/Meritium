@@ -92,7 +92,10 @@ impl Default for MeritiumOracleBundle {
 /// Plain-data view of `monad_node_config::MeritiumConfig` used by the
 /// factory. Keeps `meritium-node` free of a `monad-node-config`
 /// dependency so the Cargo graph stays acyclic.
-#[derive(Debug, Clone, Default)]
+// No `Default`: `chain_id` has no safe default. A struct update that omits it
+// would silently pick one network's halving schedule, which is the M-12 bug.
+// Callers must name the network.
+#[derive(Debug, Clone)]
 pub struct MeritiumBundleInputs<'a> {
     /// Network this bundle is built for. Selects the halving interval
     /// (`monad_system_calls::halving_interval_blocks`) and therefore the reward
@@ -256,6 +259,24 @@ mod tests {
 
     use super::*;
 
+    /// All flags off, devnet network. Replaces the former `Default` impl; the
+    /// point of dropping `Default` is that tests must say which chain they mean.
+    fn all_off() -> MeritiumBundleInputs<'static> {
+        MeritiumBundleInputs {
+            chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
+            rewards_enabled: false,
+            audits_enabled: false,
+            verifications_enabled: false,
+            vrf_seed: None,
+            founder_vesting_address: None,
+            founder_vesting_activation_seq: None,
+            pending_reward_source: None,
+            threshold_m: 0,
+            threshold_n: 0,
+            poaw_endpoint: None,
+        }
+    }
+
     #[test]
     fn noop_bundle_yields_empty_lists() {
         let bundle = MeritiumOracleBundle::noop();
@@ -276,7 +297,7 @@ mod tests {
 
     #[test]
     fn factory_with_all_flags_off_matches_noop() {
-        let bundle = build_oracle_bundle(MeritiumBundleInputs::default());
+        let bundle = build_oracle_bundle(all_off());
         let author = Address::ZERO;
         assert!(bundle
             .rewards
@@ -473,7 +494,7 @@ mod tests {
             chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             pending_reward_source: Some(source.clone()),
-            ..MeritiumBundleInputs::default()
+            ..all_off()
         });
 
         assert!(bundle.pending_rewards.is_some());
@@ -516,7 +537,7 @@ mod tests {
             chain_id: monad_chain_config::MERITIUM_DEVNET_CHAIN_ID,
             rewards_enabled: true,
             pending_reward_source: Some(source.clone()),
-            ..MeritiumBundleInputs::default()
+            ..all_off()
         });
 
         assert!(bundle

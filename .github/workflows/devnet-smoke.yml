@@ -278,7 +278,21 @@ jobs:
 
       - name: Status after the run
         if: always()
-        run: ./deploy/scripts/devnet.sh status || true
+        run: |
+          set -uo pipefail
+          ./deploy/scripts/devnet.sh status || true
+          # `status` reports "not running" for a process whose command line the
+          # pidfile check did not recognise. That is not cosmetic: `down` then
+          # kills it as a straggler instead of shutting it down, and a reader
+          # cannot tell a dead chain from a broken check. Run 47619359865 hit
+          # exactly this (monad-rpc takes --triedb-path, not --ledger-path), so
+          # the smoke run now fails if any of the three is reported missing.
+          running="$(./deploy/scripts/devnet.sh status | grep -c ': running' || true)"
+          echo "processes reported running: $running/3"
+          if [[ "$running" != "3" ]]; then
+            echo "::error::devnet.sh status did not see all three processes"
+            exit 1
+          fi
 
       - name: Upload devnet logs
         if: always()

@@ -307,6 +307,16 @@
   （`build_meritium_reward_entries_for_seq`），不是真实 PoAW 结果。要开放动态奖励仍需
   方案 1 或 2，即 M-05。守卫（`MeritiumConfig::validate()` 拒绝索引器配置）因此保留：
   现在放开它仍然会让 proposer 发 0 笔、validator 期望 6 笔 → 链停。
+- **验证（Linux x86-64 / gcc-15，本地无法复现）**:
+  - [Build Evidence run 47606979944](https://github.com/Goinbit/Meritium/actions/runs/47606979944)
+    四个 job 全绿；`validate_monad_block_test` **220/220**（20 个 typed test × 11 个
+    trait revision）。首次编译失败于 GCC 的 `-Werror=return-type`——重写函数体时漏掉了
+    末尾 `return outcome::success()`，已修（`d3a1149`）。
+  - 该 run 产出 `monad` sha256 `e84d20a0…`，是**第一个执行层按计划表校验的二进制**；
+    旧的 `7b8d2acf…` 仍是 25 MON 逻辑，已在 `deploy/RELEASE.md` 标为不可部署。
+  - 工作流本身也加了门：两个产出证据的 job 都断言 fork 含 `meritium_expected_reward`，
+    打包 job 在 `total_reward > MAXIMUM_BLOCK_REWARD` 回潮时报错——submodule 指针
+    停在旧提交不可能悄悄发出能铸 25 MON 的二进制。
 
 ### M-12. 减半间隔 `2_000_000` 块与白皮书差 32 倍 ✅ RESOLVED (发现 2026-12-05, 修复 2026-12-06)
 - **事实（修复前）**: `monad-system-calls/src/lib.rs` 是

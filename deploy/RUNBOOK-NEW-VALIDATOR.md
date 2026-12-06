@@ -323,6 +323,11 @@ cast call $REGISTRY_ADDRESS "validators(address)((bytes32,bytes,bytes,uint128,ui
 
 或用 forge script(参考 `contracts/script/RegisterValidator47.s.sol` 模板)。
 
+> **不要设置 `MERITIUM_SYSTEM_SENDER_ADDRESS`。** 这个变量只给 devnet 用
+> （`deploy/scripts/devnet.sh` 用它把系统发送者指到仓库里那把公开测试密钥）。
+> 真实节点必须用编译进二进制的网络地址；主网（chain id 888）上设置了它会让节点
+> **拒绝启动**，测试网/预发上设置了会让你的节点拒收其他节点产出的区块。
+
 ### 8. 协调 cutover
 
 **重要:** 在你的 validator 真正可用前,先告诉 founder node 把你加入 fullnode peers,这样它会广播 blocks 给你。

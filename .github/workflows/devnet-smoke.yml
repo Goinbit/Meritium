@@ -79,7 +79,12 @@ jobs:
           if grep -q 'total_reward > MAXIMUM_BLOCK_REWARD' category/execution/monad/validate_monad_block.cpp; then
             echo "::error::execution layer still uses the loose cumulative reward cap"; exit 1
           fi
-          echo 'M-09 selectors, rotated sender and M-11 emission check present'
+          # The devnet has no network system-sender key, so it runs the chain on
+          # an override. If the fork predates that, `up` panics at the first
+          # proposal and the log looks like a consensus bug.
+          grep -q 'MERITIUM_SYSTEM_SENDER_ADDRESS' category/execution/monad/system_sender.hpp
+          grep -q 'system_sender_address()' category/execution/monad/dispatch_transaction.cpp
+          echo 'M-09 selectors, rotated sender, M-11 emission check and the devnet sender override present'
 
       - name: Show CPU capabilities
         run: |

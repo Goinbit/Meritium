@@ -34,6 +34,13 @@
 # monad-fork/monad-bft/docker/devnet/monad/config. They are public test keys in
 # a public upstream repository. They are for this devnet and nothing else.
 #
+# The *system sender* — the account that signs the per-block reward
+# transactions — is different: its key for a real network is the operator's and
+# is deliberately absent (M-01). Both the Rust node and the C++ engine therefore
+# read MERITIUM_SYSTEM_SENDER_ADDRESS, and this script points them at a
+# throwaway pair committed under deploy/config/devnet/ so that neither process
+# has to be rebuilt to run a local chain.
+#
 # Consequence worth stating plainly: this chain has **no security of any kind**.
 # Anyone who can read this repository can sign as its only validator, and the
 # keystores carry no passphrase. That is fine for a local devnet and is exactly
@@ -71,6 +78,14 @@ AGENT_WALLETS=(
   0xB1157CC5c703577d40262370f1FC30C2797f4D58
 )
 FUND_WALLET=0x3Ca55197a258FBC3ABFDB3F3d870D7Cca8b52DEC
+
+# Both the Rust node and the C++ engine validate every system transaction
+# against one address: the *network* system sender, whose key belongs to the
+# operator (M-01) and is not in this repository. A fresh chain cannot use it
+# without that key, so both layers read MERITIUM_SYSTEM_SENDER_ADDRESS and this
+# script points them at a throwaway pair. See deploy/config/devnet/README.md.
+DEVNET_SYSTEM_SENDER_KEY_FILE="$ROOT/deploy/config/devnet/system-sender.key"
+DEVNET_SYSTEM_SENDER_ADDRESS=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
 
 # 0.594 MTC per agent slot, 0.03 MTC to the fund, 3 MTC total. These are the
 # same numbers the C++ execution layer enforces (M-11 B-1) and the Rust
@@ -442,6 +457,39 @@ wait_for_blocks() {
   die "no block #${min} after ${WAIT_SECONDS}s (height=${height:-unknown})"
 }
 
+# The system sender signs every reward transaction. Both layers need the same
+# address *and* the matching key; the network pair is not available here, so a
+# devnet either uses an operator-provided pair or the public fixture.
+configure_system_sender() {
+  if [[ -n "${MERITIUM_SYSTEM_SENDER_PRIV_KEY:-}" ]]; then
+    [[ -n "${MERITIUM_SYSTEM_SENDER_ADDRESS:-}" ]] || die \
+"MERITIUM_SYSTEM_SENDER_PRIV_KEY is set but MERITIUM_SYSTEM_SENDER_ADDRESS is not.
+Both layers compare against that address; without it the node refuses to sign
+(it will not guess from the key, because a wrong guess on a real network splits
+consensus). Set it to the address the key derives to, or unset both to use the
+devnet fixture."
+    log "system sender: ${MERITIUM_SYSTEM_SENDER_ADDRESS} (from the environment)"
+    export MERITIUM_SYSTEM_SENDER_ADDRESS
+    return
+  fi
+
+  [[ -f "$DEVNET_SYSTEM_SENDER_KEY_FILE" ]] || die \
+"devnet system-sender key missing: $DEVNET_SYSTEM_SENDER_KEY_FILE
+It is committed on purpose (deploy/config/devnet/README.md). Restore it, or set
+MERITIUM_SYSTEM_SENDER_PRIV_KEY and MERITIUM_SYSTEM_SENDER_ADDRESS yourself."
+
+  local key
+  key="$(tr -d '[:space:]' < "$DEVNET_SYSTEM_SENDER_KEY_FILE")"
+  [[ "$key" =~ ^(0[xX])?[0-9a-fA-F]{64}$ ]] || die \
+"$DEVNET_SYSTEM_SENDER_KEY_FILE does not contain one 32-byte hex key (${#key} characters after stripping whitespace).
+Refusing to start a chain whose system sender cannot sign."
+
+  MERITIUM_SYSTEM_SENDER_PRIV_KEY="$key"
+  MERITIUM_SYSTEM_SENDER_ADDRESS="$DEVNET_SYSTEM_SENDER_ADDRESS"
+  export MERITIUM_SYSTEM_SENDER_PRIV_KEY MERITIUM_SYSTEM_SENDER_ADDRESS
+  log "system sender: $MERITIUM_SYSTEM_SENDER_ADDRESS (public devnet key, see deploy/config/devnet/README.md)"
+}
+
 cmd_seed() {
   # Config-only: useful for inspecting what the devnet will run with, and for
   # checking the patch logic on a machine that cannot run the binaries (there
@@ -475,6 +523,7 @@ ${strays:+Leftover processes with no pidfile (pids $strays) are holding the port
   fi
   configure_host
   ensure_shared_libs
+  configure_system_sender
   seed_config
   init_chain
   start_node
@@ -562,6 +611,7 @@ except Exception:
   echo "  chain id     : $chain_id"
   echo "  data dir     : $DEVNET_DIR"
   echo "  RPC          : http://${RPC_ADDR}:${RPC_PORT}"
+  echo "  system sender: ${MERITIUM_SYSTEM_SENDER_ADDRESS:-$DEVNET_SYSTEM_SENDER_ADDRESS} (signs the reward txs)"
   echo
   local p
   for p in monad-node monad-exec monad-rpc; do

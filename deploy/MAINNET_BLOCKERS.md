@@ -97,6 +97,22 @@
 - **已重新出 release（2026-12-05）**: run `47266850088`（`1525017`）四个 job 全绿，
   `monad` sha256 `7b8d2acf…e18d062`。独立复核：revoked 地址原始字节命中 0、rotated 地址命中 6、
   revoked 私钥命中 0、M-09 选择器门禁通过。记录见 `deploy/RELEASE.md`。
+- **2026-12-06 补充：系统发送者地址改为可运行时覆盖（仅 devnet/testnet）**
+  - **动机**：`deploy/scripts/devnet.sh` 第一次真机起链时，`monad-node` 在出第一个 proposal 时 panic：
+    `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds`。给 devnet 用网络密钥是错的
+    （那正是 M-01 要杜绝的），所以只能让「系统发送者地址」像 chain id 一样成为部署参数。
+  - **实现**：Rust (`monad-system-calls::system_sender_eth_address()`) 与 C++ (`system_sender_address()`)
+    都读取同一个环境变量 `MERITIUM_SYSTEM_SENDER_ADDRESS`，缺省仍是编译进二进制的网络地址
+    `0xc2d0…d915`。所有调用点（txpool 生成、txpool 校验、block-validator 的 EIP-7702 授权检查、
+    C++ dispatch/`static_validate_monad_body`）都改走访问器，不再直接比较常量。
+  - **主网拒绝**：`ensure_system_sender_override_allowed()` 在 `chain_id == 888` 且变量存在时启动即失败。
+    理由：地址不一致只会让该节点拒收全网区块（自孤立），拖到出块停滞再排查代价太大。
+  - **devnet 用一次性的公开密钥对**：`deploy/config/devnet/system-sender.key`（Anvil 第一把公开测试密钥，
+    地址 `0xf39F…2266`）。它与网络地址、吊销地址都不同，由
+    `check-system-sender-consistency.sh` 强制（现 **PASS=17**）。密钥与地址必须成对匹配，
+    节点启动时用 `classify_system_sender_address()` 复核，不匹配就拒绝启动。
+  - **安全边界**：这个覆盖不增加任何伪造能力——想签系统交易仍然需要私钥，而私钥从未离开操作者环境。
+    最坏情况是配置错误导致节点自孤立（fail-stop）。
 - **仍未关闭（阻塞主网，不阻塞测试网）**:
   1. **主网前的密钥托管**：新私钥当前只在开发机 env 文件，主网前需进硬件钱包/密钥管理，
      见 `deploy/mainnet/H02-key-isolation-runbook.md`。

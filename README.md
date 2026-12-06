@@ -93,6 +93,12 @@ PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
 按 [`deploy/RUNBOOK-NEW-VALIDATOR.md`](deploy/RUNBOOK-NEW-VALIDATOR.md) 本地生成
 密钥并用 `meritium-restart.sh` 管理。
 
+签名每块奖励交易的「系统发送者」也一样:真实网络用操作者自己保管的密钥(M-01),
+仓库里没有;devnet 用 `deploy/config/devnet/system-sender.key` 里那把公开的测试密钥,
+并通过 `MERITIUM_SYSTEM_SENDER_ADDRESS` 同时告诉 Rust 节点和 C++ 引擎。
+这个变量在 chain id 888(主网)上会被启动检查直接拒绝——主网不允许覆盖。
+细节见 [`deploy/config/devnet/README.md`](deploy/config/devnet/README.md)。
+
 `status` / `logs` / `reset` / `seed` 见脚本头部。
 
 `monad-fork/` 下的两个子模块是 GPL-3.0 的 Monad fork,在此之上是 Meritium 的补丁

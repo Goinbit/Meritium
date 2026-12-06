@@ -33,6 +33,11 @@
 已经处理好了。数据落在 `~/.meritium/devnet`（仓库之外）。读下面的手动版有助于理解
 每一步为什么必须按这个顺序，但日常用脚本。
 
+脚本还会把系统发送者（签每块 6 笔奖励交易的那个地址）指到
+`config/devnet/system-sender.key` 里的公开测试密钥，见
+[`config/devnet/README.md`](config/devnet/README.md)。真实网络用的是操作者自己保管的
+密钥，仓库里没有；`MERITIUM_SYSTEM_SENDER_ADDRESS` 在 chain id 888 上会被拒绝启动。
+
 ## 快速启动（远端 x86-64 服务器）
 
 ### 1. 安装依赖

@@ -193,6 +193,74 @@ if [[ -f "$CPP_TEST" && -n "$cpp_addr" ]]; then
   fi
 fi
 
+# --- 9. The devnet override must exist in both layers, with the same name ----
+# A devnet cannot use the network key (M-01 kept it out of the tree), so the
+# address is overridable at runtime. If only one layer honoured the variable the
+# other would reject every block, and the failure would look like a consensus
+# bug rather than a configuration one.
+ENV_NAME="MERITIUM_SYSTEM_SENDER_ADDRESS"
+if [[ -n "$cpp_addr" ]] && grep -q "$ENV_NAME" "$CPP_HPP" \
+   && grep -q 'system_sender_address()' "$CPP_HPP"; then
+  pass "C++ resolves the system sender through $ENV_NAME (default 0x$cpp_addr)"
+else
+  fail "C++ does not read $ENV_NAME in $CPP_HPP"
+fi
+if grep -q "std::env::var(\"$ENV_NAME\")" "$RUST_LIB"; then
+  pass "Rust reads the same $ENV_NAME variable"
+else
+  fail "Rust does not read $ENV_NAME in $RUST_LIB"
+fi
+
+# --- 10. No call site may keep using the compile-time constant --------------
+# system_sender.hpp still exports SYSTEM_SENDER as the default, so a missed call
+# site would compile and silently ignore the override.
+DISPATCH="monad-fork/monad/category/execution/monad/dispatch_transaction.cpp"
+VALIDATE="monad-fork/monad/category/execution/monad/validate_monad_block.cpp"
+for f in "$DISPATCH" "$VALIDATE"; do
+  if [[ ! -f "$f" ]]; then
+    fail "missing file: $f"
+    continue
+  fi
+  if grep -nE '(==|,)[[:space:]]*SYSTEM_SENDER\b' "$f" >/dev/null 2>&1; then
+    fail "$f compares against the compile-time SYSTEM_SENDER instead of system_sender_address()"
+  else
+    pass "$(basename "$f") routes through system_sender_address()"
+  fi
+done
+
+# --- 11. The devnet fixture is a throwaway pair, not the network pair -------
+DEVNET_KEY="deploy/config/devnet/system-sender.key"
+DEVNET_SCRIPT="deploy/scripts/devnet.sh"
+if [[ -f "$DEVNET_KEY" ]]; then
+  key_len="$(tr -d '[:space:]' < "$DEVNET_KEY" | sed 's/^0[xX]//' | wc -c | tr -d ' ')"
+  if [[ "$key_len" == "64" ]]; then
+    pass "devnet system-sender fixture holds one 32-byte key"
+  else
+    fail "$DEVNET_KEY is not one 32-byte hex key (got $key_len hex characters)"
+  fi
+else
+  fail "missing $DEVNET_KEY (devnet.sh cannot sign rewards without it)"
+fi
+
+devnet_addr="$(
+  sed -n 's/^DEVNET_SYSTEM_SENDER_ADDRESS=0x\([0-9a-fA-F]\{40\}\)$/\1/p' "$DEVNET_SCRIPT" | head -1
+)"
+if [[ -z "$devnet_addr" ]]; then
+  fail "could not parse DEVNET_SYSTEM_SENDER_ADDRESS from $DEVNET_SCRIPT"
+elif [[ "$devnet_addr" == "$REVOKED_ADDR" ]]; then
+  fail "devnet uses the revoked M-01 address as its system sender"
+elif [[ -n "$cpp_addr" && "$devnet_addr" == "$cpp_addr" ]]; then
+  fail "devnet uses the live network system sender (0x$devnet_addr); the point of the override is not to"
+else
+  pass "devnet system sender (0x$devnet_addr) is neither the live nor the revoked address"
+fi
+
+if grep -q 'export MERITIUM_SYSTEM_SENDER_PRIV_KEY MERITIUM_SYSTEM_SENDER_ADDRESS' "$DEVNET_SCRIPT"; then
+  pass "devnet.sh exports the key and the address together"
+else
+  fail "devnet.sh does not export both system-sender variables"
+fi
+
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then
   exit 1

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Meritium fundraising — markdown to PDF via Chrome headless.
 
+ARCHIVED 2026-12-06: the plan was abandoned and the generated pdf/ exports were
+deleted with it. Kept as a record of how they were produced; do not send output.
+
 Reads *.md, wraps in HTML with Chinese-friendly CSS, then hands off to Chrome.
 
 Usage:

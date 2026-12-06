@@ -3,7 +3,7 @@
 > 范围：`fundraising/` 全部 9 个 markdown + 已导出的 deck/PDF。
 > 本文**只做一件事**：把"哪些句子当场可被证伪 / 哪些数字口径互斥 / 哪些格子还是空的"标出来，每条给 file:line。
 > **2026-12-06 注**：被审计的 `fundraising/03-personal-guarantee-letter.md` 已删除（该募资方案放弃）。
-> 本文对它的 file:line 引用现在指向历史，核对方式：
+> 本文对它的 file:line 引用现在指向历史；`fundraising/deck/` 与 `fundraising/pdf/` 导出件同时删除。核对方式：
 > `git show 4a4a877:fundraising/03-personal-guarantee-letter.md`（删除前的最后一个版本）。
 > 我不代拟对外法律或融资措辞——`03-personal-guarantee-letter.md` 与 `01` 的退款承诺属创始人个人意思表示，
 > 怎么改由本人决定；这里只标注其技术前提的事实状态。

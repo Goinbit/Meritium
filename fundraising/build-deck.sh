@@ -1,5 +1,9 @@
 #!/bin/bash
 # Build Meritium vision deck — PDF + PPTX + HTML
+#
+# ARCHIVED 2026-12-06: the fundraising plan this deck belongs to was abandoned,
+# and the generated deck/ exports were deleted with it. This script is kept only
+# as a record of how they were produced. Do not send its output to anyone.
 # Run from anywhere: bash ~/Desktop/Claude/Meritium/fundraising/build-deck.sh
 
 set -euo pipefail

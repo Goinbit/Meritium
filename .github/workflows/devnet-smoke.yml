@@ -1,0 +1,281 @@
+name: Devnet Smoke (boot a chain, read the balances)
+
+# Proves deploy/scripts/devnet.sh end to end on real hardware: compile the C++
+# execution engine and the Rust consensus node, start a single-validator chain,
+# wait for blocks, then check that each wallet holds exactly what the emission
+# schedule says it should at that height.
+#
+# Why this exists as its own workflow: nothing else in CI ever runs the chain.
+# Every claim of the form "the emission schedule is enforced at runtime" rests
+# on either a test binary or a script that has never been executed. This is the
+# job that turns that into an observation.
+#
+# Manual-only on purpose. A cold run is 45-60 minutes, it asserts on live block
+# production (so it is timing-sensitive in a way unit tests are not), and it
+# should not gate ordinary commits.
+#
+# The machine requirements are real, not ceremonial:
+#   - x86-64 with AVX2        keccak_impl.S refuses to build or run otherwise
+#   - 2 MiB huge pages        HugeMem hard-asserts without them
+#   - a 512 GiB sparse file   the triedb is created at that logical size
+# A GitHub-hosted ubuntu-24.04 runner satisfies all three; a laptop may not.
+
+on:
+  workflow_dispatch:
+    inputs:
+      min_blocks:
+        description: 'Blocks to wait for before verifying'
+        required: false
+        default: '30'
+      wait_seconds:
+        description: 'How long to wait for those blocks'
+        required: false
+        default: '300'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  boot:
+    name: Single-validator devnet + emission check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      MIN_BLOCKS: ${{ inputs.min_blocks || '30' }}
+      WAIT_SECONDS: ${{ inputs.wait_seconds || '300' }}
+      # 5 s of sampling for the "is it still producing" check in `verify`.
+      SAMPLE_SECONDS: '5'
+      RPC_ADDR: 127.0.0.1
+      RPC_PORT: '8545'
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Init the C++ fork and the Rust crates
+        run: |
+          git submodule update --init --recursive --depth 1 monad-fork/monad
+          git submodule update --init --depth 1 monad-fork/monad-bft
+
+      # Never boot a fork that would not have failed the gates. Each grep here
+      # corresponds to a bug that shipped once already: fabricated selectors
+      # (M-09), the revoked system sender (M-01), and an execution layer that
+      # accepted any reward total under 25 MON (M-11 before B-1).
+      - name: Verify the checked-out fork carries the Meritium fixes
+        working-directory: monad-fork/monad
+        run: |
+          set -euo pipefail
+          grep -q 'AGENT_PRECOMPILE_ADDRESS = 0x0101' category/execution/ethereum/precompiles_agent.hpp
+          grep -q 'SELECTOR_VERIFY_AGENT.*0xd7f64027' category/execution/ethereum/precompiles_agent.hpp
+          if grep -q '0x6f49a8F621353f12378d0046E7d7e4b9B249DC9e' category/execution/monad/system_sender.hpp; then
+            echo "::error::fork still carries the revoked M-01 system sender"; exit 1
+          fi
+          grep -q 'meritium_expected_reward' category/execution/monad/validate_monad_block.cpp
+          if grep -q 'total_reward > MAXIMUM_BLOCK_REWARD' category/execution/monad/validate_monad_block.cpp; then
+            echo "::error::execution layer still uses the loose cumulative reward cap"; exit 1
+          fi
+          echo 'M-09 selectors, rotated sender and M-11 emission check present'
+
+      - name: Show CPU capabilities
+        run: |
+          lscpu | grep -E 'Model name' | head -1
+          grep -c avx2 /proc/cpuinfo || { echo "::error::no AVX2 — the execution engine cannot run here"; exit 1; }
+
+      - name: Install toolchain
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config git software-properties-common wget lsb-release \
+            libboost-all-dev libcap-dev liburing-dev libarchive-dev \
+            libzstd-dev libgmp-dev libbrotli-dev libcrypto++-dev libtbb-dev \
+            libssl-dev zlib1g-dev libgtest-dev libgmock-dev \
+            libcli11-dev libhugetlbfs-dev
+          # bindgen parses monad-event-ring's headers with `-x c -std=c23`, which
+          # noble's clang 18 rejects; clang 19 comes from apt.llvm.org.
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /etc/apt/trusted.gpg.d/llvm.asc > /dev/null
+          echo "deb http://apt.llvm.org/$(lsb_release -cs)/ llvm-toolchain-$(lsb_release -cs)-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list > /dev/null
+          # Both mirrors flake. Retry with backoff rather than failing the whole
+          # run on infrastructure.
+          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test || true
+          installed=0
+          for attempt in 1 2 3 4 5 6; do
+            if sudo apt-get update && sudo apt-get install -y -f gcc-15 g++-15 clang-19 libclang-19-dev; then
+              installed=1; break
+            fi
+            wait_s=$((attempt * 15))
+            echo "::warning::toolchain install attempt ${attempt} failed; retrying in ${wait_s}s"
+            sleep "$wait_s"
+          done
+          [ "$installed" = 1 ] || { echo "::error::could not install gcc-15/clang-19 (mirror outage, not a code failure)"; exit 1; }
+          gcc-15 --version | head -1
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+
+      - name: Cache cargo build
+        uses: actions/cache@v4
+        with:
+          path: |
+            monad-fork/monad-bft/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-devnet-${{ hashFiles('monad-fork/monad-bft/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-devnet-
+            ${{ runner.os }}-monadbft-
+
+      # monad-bft resolves `monad-triedb` through monad-execution/rust/crates, and
+      # the submodule is deliberately left uninitialised so the Meritium fork is
+      # the only C++ source in play.
+      - name: Overlay the Meritium C++ execution source
+        run: |
+          test -d monad-fork/monad/category
+          rm -rf monad-fork/monad-bft/monad-execution
+          ln -s ../monad monad-fork/monad-bft/monad-execution
+          readlink -f monad-fork/monad-bft/monad-execution
+          test -d monad-fork/monad-bft/monad-execution/rust/crates/monad-triedb
+
+      # Reserve huge pages *before* the build: gcc/ld fragment physical memory,
+      # and afterwards the kernel may not be able to hand back a contiguous
+      # 2 MiB block. devnet.sh also tries (best effort), but late attempts on a
+      # fragmented runner are exactly how this fails in a confusing way.
+      - name: Reserve 2 MiB huge pages
+        run: |
+          set -euo pipefail
+          sudo sync
+          echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
+          echo 1 | sudo tee /proc/sys/vm/compact_memory >/dev/null 2>&1 || true
+          sudo sysctl -w vm.nr_hugepages=1024 >/dev/null
+          grep -E 'HugePages_(Total|Free)' /proc/meminfo
+          pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
+          if [ "${pages:-0}" -lt 512 ]; then
+            echo "::error::only ${pages:-0} huge pages (need >=512); runner memory fragmentation, not a code failure — re-run"
+            exit 1
+          fi
+
+      # Both the C++ engine build and the Rust release build write several GB;
+      # the stock root volume is ~14 GB and this job does two C++ compiles.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/lib/android-sdk /usr/local/lib/android /opt/ghc 2>/dev/null || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Configure (AVX2 toolchain)
+        working-directory: monad-fork/monad
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=category/core/toolchains/gcc-avx2.cmake \
+            -DCMAKE_C_COMPILER=gcc-15 \
+            -DCMAKE_CXX_COMPILER=g++-15 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build monad + monad-mpt
+        working-directory: monad-fork/monad
+        run: |
+          cmake --build build --parallel 3 -- monad monad-mpt
+
+      # devnet.sh's defaults point at target/release, which is what a reader
+      # following the README gets. Build exactly that, with the settings the
+      # project uses to avoid OOM on a small box.
+      - name: Build monad-node + monad-rpc (release)
+        working-directory: monad-fork/monad-bft
+        env:
+          TRIEDB_TARGET: triedb_driver
+          CC: gcc-15
+          CXX: g++-15
+          CFLAGS: -march=haswell -g0
+          CXXFLAGS: -march=haswell -g0
+          ASMFLAGS: -march=haswell
+          RUSTFLAGS: -C linker=gcc-15
+          CARGO_PROFILE_RELEASE_DEBUG: false
+          CARGO_PROFILE_RELEASE_LTO: false
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+          CARGO_BUILD_JOBS: 2
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: |
+          cargo build --release -p monad-node -p monad-rpc
+
+      - name: Locate binaries and pick a data directory
+        run: |
+          set -euo pipefail
+          find_bin() {
+            local name="$1" root="$2"
+            local p
+            p="$(find "$root" -type f -executable -name "$name" -print -quit)"
+            [ -n "$p" ] || { echo "::error::$name was not built under $root" >&2; exit 1; }
+            printf '%s' "$p"
+          }
+          monad_bin="$(find_bin monad "$PWD/monad-fork/monad/build")"
+          mpt_bin="$(find_bin monad-mpt "$PWD/monad-fork/monad/build")"
+          node_bin="$PWD/monad-fork/monad-bft/target/release/monad-node"
+          rpc_bin="$PWD/monad-fork/monad-bft/target/release/monad-rpc"
+          for b in "$node_bin" "$rpc_bin"; do
+            [ -x "$b" ] || { echo "::error::$b missing" >&2; exit 1; }
+          done
+          # The triedb is created at a 512 GiB logical size; the runner's /mnt
+          # volume has far more headroom than the root volume. Only use it if it
+          # is actually writable and has room, otherwise fall back.
+          data=""
+          if mkdir -p /mnt/meritium-devnet 2>/dev/null; then
+            avail_gb="$(df -BG --output=avail /mnt 2>/dev/null | tail -1 | tr -dc '0-9')"
+            if [ "${avail_gb:-0}" -ge 20 ]; then
+              data=/mnt/meritium-devnet
+            else
+              echo "::notice::/mnt has ${avail_gb:-?} GiB free, using the home directory instead"
+              rmdir /mnt/meritium-devnet 2>/dev/null || true
+            fi
+          fi
+          [ -n "$data" ] || data="$HOME/.meritium/devnet"
+          {
+            echo "MONAD_BIN=$monad_bin"
+            echo "MONAD_MPT_BIN=$mpt_bin"
+            echo "MONAD_NODE_BIN=$node_bin"
+            echo "MONAD_RPC_BIN=$rpc_bin"
+            echo "DEVNET_DIR=$data"
+          } >> "$GITHUB_ENV"
+          ls -lh "$monad_bin" "$mpt_bin" "$node_bin" "$rpc_bin"
+          df -h / /mnt 2>/dev/null || df -h /
+
+      - name: Boot the devnet and verify the emission schedule
+        run: |
+          set -euo pipefail
+          # monad mlocks its huge pages; the runner user's RLIMIT_MEMLOCK is
+          # 64 MiB, below the 1 GiB the engine maps. Children inherit the raise.
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
+          mkdir -p "$DEVNET_DIR/logs"
+          {
+            ./deploy/scripts/devnet.sh up
+            ./deploy/scripts/devnet.sh verify
+          } 2>&1 | tee "$DEVNET_DIR/logs/smoke.log"
+
+      - name: Status after the run
+        if: always()
+        run: ./deploy/scripts/devnet.sh status || true
+
+      - name: Upload devnet logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: devnet-smoke-logs
+          # Never the keystores: they are public fixtures, but uploading key
+          # material as a build artifact is a habit worth not forming.
+          path: |
+            ${{ env.DEVNET_DIR }}/logs/
+            ${{ env.DEVNET_DIR }}/config/node.toml
+          if-no-files-found: warn
+
+      - name: Stop the devnet
+        if: always()
+        run: ./deploy/scripts/devnet.sh down || true

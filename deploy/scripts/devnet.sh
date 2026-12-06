@@ -627,6 +627,19 @@ if failures:
     print()
     for f in failures:
         print(f"  FAIL {f}")
+    # Distinguish "one block was not paid" from "the amount is wrong", because
+    # the first is an off-by-one in the check and the second is a protocol bug.
+    # Express the shortfall in blocks: exact multiples mean a boundary problem.
+    print()
+    per_block_total = 5 * per_agent + fund
+    delta = minted - want_total
+    if per_block_total and delta % per_block_total == 0:
+        print(f"  Total is off by exactly {delta // per_block_total:+d} block(s) of 3 MTC:")
+        print("  the per-block amounts are right, the block range is not "
+              "(e.g. block 1 paid nothing, or the balance was read one block late).")
+    else:
+        print(f"  Total is off by {delta:+d} wei, which is not a whole number of "
+              "3 MTC blocks — the amounts themselves disagree with the schedule.")
     sys.exit(1)
 print()
 print("PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the")

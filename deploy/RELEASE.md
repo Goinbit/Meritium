@@ -66,6 +66,55 @@ The v1.1 `MANIFEST.txt` listed its own md5, which cannot be correct
 holding commit/ref/timestamp. Never re-edit a manifest after hashing; regenerate
 it instead.
 
+## Verified: a devnet boots and the emission schedule holds
+
+An artifact that *builds* is not an artifact that *runs*. On 2026-12-06 the
+one-command devnet booted a chain for the first time, on the same runner class
+that builds releases (`ubuntu-24.04`, x86-64, AVX2):
+
+| Field | Value |
+|---|---|
+| Workflow run | [47619359865](https://github.com/Goinbit/Meritium/actions/runs/47619359865) (`4fd824d8…`, `monad` submodule `53b9f4d`) |
+| Build Evidence at the same commit | [47619362539](https://github.com/Goinbit/Meritium/actions/runs/47619362539) — all four jobs green |
+| Chain | single validator, chain id 20260401, `rewards_enabled = true` |
+| Blocks produced | 44 (`31 -> 44` in a 5 s sample, ~2.5 blocks/s) |
+| `verify` result | every balance equals the scheduled amount, total `132.000000 MTC = 3 × 44` |
+
+```
+block 44, balances read at that height
+  Agent-1       26.136000 MTC  expected      26.136000  OK
+  Agent-2       26.136000 MTC  expected      26.136000  OK
+  Agent-3       26.136000 MTC  expected      26.136000  OK
+  Agent-4       26.136000 MTC  expected      26.136000  OK
+  Agent-5       26.136000 MTC  expected      26.136000  OK
+  Fund           1.320000 MTC  expected       1.320000  OK
+  Total        132.000000 MTC  expected     132.000000  OK
+
+PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
+      protocol fund, and the C++ execution layer accepted each block only
+      because the amounts matched the schedule it computed itself (M-11 B-1).
+```
+
+What this does and does not prove. It proves the producer (Rust) and the
+validator (C++) agree on the emission schedule down to the wei on a running
+chain, and that the 3 MTC split is paid as designed. It does **not** prove
+multi-validator BFT, and it is not an audit: the devnet runs on public upstream
+test keys and a throwaway system sender, so it has no security.
+
+Getting there took three runs, and each failure was a real defect rather than
+infrastructure noise, which is why the boot is worth recording:
+
+1. `libtriedb_driver.so: cannot open shared object file` — the C++ shared
+   libraries live under `target/*/build/`, which is not on the loader path.
+   `devnet.sh` now finds them itself and sets `LD_LIBRARY_PATH` (no root).
+2. `MERITIUM_SYSTEM_SENDER_PRIV_KEY is required in non-test builds` — a chain
+   cannot mint without signing, and the network key is not in the tree (M-01).
+   The system-sender address became a deployment parameter in both layers,
+   defaulting to the compiled-in network address and **refused on mainnet**.
+3. `tx 0 … to=0x…1001 validation failed: bad sender` — three C++ call sites
+   still compared against the compile-time constant. The consistency gate now
+   scans the execution tree instead of a hand-written file list.
+
 ## Verified artifacts
 
 Record every artifact that passed the gates, with the evidence needed to

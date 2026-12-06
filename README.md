@@ -38,6 +38,7 @@ All systems must assume that:
 |----|------|
 | 公网主网 | **没有**。chain id 888 的 genesis、合约、部署脚本已就绪,但没有对外提供 RPC。 |
 | 测试网 | **已退役**。2026-04 的测试网实例被回收,链上历史数据与快照均不可再取;文中所有块高/余额/守恒数字**无法由第三方复核**。 |
+| 一键 devnet | **已真机验证**(2026-12-06,run `47619359865`):单验证者链出块至 44,`verify` 逐笔对账 132 MTC = 3 × 44,精确到 wei。见下方「本地跑一条链」。 |
 | 第三方安全审计 | **未做**。内部多角色审计已完成,外部审计尚未签约。 |
 | 代码 | **可用**。可编译、可跑测试、可本地起 devnet。x86-64 + AVX2 是硬要求(`keccak_impl.S`),Apple Silicon 无法运行。 |
 | 主网剩余阻塞 | 见 [`deploy/MAINNET_BLOCKERS.md`](deploy/MAINNET_BLOCKERS.md),每条都附复现命令。 |
@@ -72,19 +73,30 @@ cargo build --release --manifest-path monad-fork/monad-bft/Cargo.toml -p monad-n
 ./deploy/scripts/devnet.sh down
 ```
 
-`verify` 通过时结尾长这样(数字随块高变化):
+`verify` 通过时结尾长这样(**2026-12-06 真机抓下来的原始输出**,run
+[`47619359865`](https://github.com/Goinbit/Meritium/actions/runs/47619359865),
+`ubuntu-24.04` / x86-64 / AVX2;数字随块高变化,行尾的 OK 与总额等式不变):
 
 ```
-block 137, balances read at that height
-  Agent-1       81.378000 MTC  expected      81.378000  OK
-  ...
-  Fund           4.110000 MTC  expected       4.110000  OK
-  Total        411.000000 MTC  expected     411.000000  OK
+block 44, balances read at that height
+  Agent-1       26.136000 MTC  expected      26.136000  OK
+  Agent-2       26.136000 MTC  expected      26.136000  OK
+  Agent-3       26.136000 MTC  expected      26.136000  OK
+  Agent-4       26.136000 MTC  expected      26.136000  OK
+  Agent-5       26.136000 MTC  expected      26.136000  OK
+  Fund           1.320000 MTC  expected       1.320000  OK
+  Total        132.000000 MTC  expected     132.000000  OK
 
 PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
       protocol fund, and the C++ execution layer accepted each block only
       because the amounts matched the schedule it computed itself (M-11 B-1).
+[devnet] block growth: 31 -> 44 over 5s
 ```
+
+这不是单元测试的汇总,是一条真链:44 个块、每块 6 笔系统交易、精确到 wei
+(5 × 0.594 + 0.03 = 3 MTC/块,132 = 3 × 44)。C++ 执行层只接受金额与它自己
+计算出的排放表完全相等的块(M-11 B-1),所以 `verify` 的 OK 同时证明了生成端与
+校验端一致。
 
 这条链**不是**主网,也不是 2026-04 那条已退役的测试网:数据默认落在
 `~/.meritium/devnet`(仓库之外),验证者密钥是 Monad 上游仓库里公开的 devnet

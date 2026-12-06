@@ -138,9 +138,16 @@ pid_of() {
   [[ -n "$pid" ]] || return 1
   kill -0 "$pid" 2>/dev/null || return 1
   # A stale pidfile plus a recycled PID would make `down` SIGTERM an unrelated
-  # process. Confirm the command line still points at this devnet's ledger.
+  # process. Confirm the command line still names one of this devnet's own paths.
+  #
+  # Both paths are checked because the processes do not all take the same
+  # arguments: monad-node and monad-exec get --ledger-path, monad-rpc gets only
+  # --triedb-path. Matching on the ledger alone reported monad-rpc as "not
+  # running" while it was answering RPC calls, and left `down` to clean it up
+  # with the straggler sweep instead of a graceful SIGTERM.
   [[ -r "/proc/$pid/cmdline" ]] || { printf '%s' "$pid"; return 0; }
-  tr '\0' '\n' < "/proc/$pid/cmdline" | grep -qxF -- "$DEVNET_DIR/data/ledger" \
+  tr '\0' '\n' < "/proc/$pid/cmdline" \
+    | grep -qxF -e "$DEVNET_DIR/data/ledger" -e "$DEVNET_DIR/triedb/" \
     || return 1
   printf '%s' "$pid"
 }
@@ -616,9 +623,9 @@ except Exception:
   local p
   for p in monad-node monad-exec monad-rpc; do
     if pid_of "$p" >/dev/null; then
-      printf '  %-11s: running (pid %s)\n' "$p" "$(pid_of "$p")"
+      printf '  %-10s: running (pid %s)\n' "$p" "$(pid_of "$p")"
     else
-      printf '  %-11s: not running\n' "$p"
+      printf '  %-10s: not running\n' "$p"
     fi
   done
   echo

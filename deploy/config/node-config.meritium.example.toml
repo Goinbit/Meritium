@@ -16,6 +16,13 @@
 # (unit-tested at cargo test -p monad-node-config --lib)
 
 # Required field inherited from upstream Monad.
+#
+# NOTE: chain_id also selects the emission halving interval (M-12):
+#   testnet 20260401 / devnet 20260402 → 2,000,000 blocks (≈23 days at 1 s)
+#   mainnet 888                        → 63,072,000 blocks (two years)
+# and any unrecognised id resolves to the mainnet interval. Proposer and
+# validators both read it from here, so a node config with the wrong chain_id
+# produces a different reward list from its peers at the first halving boundary.
 chain_id = 20260401
 # protocol-manifest: sha256=4a7e211e9aa8f1a768f5b99d8a305a28679a2f9cf337615949aae0cfd9fbe638 version=1.0.0
 

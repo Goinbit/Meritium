@@ -306,7 +306,12 @@
     `reward_entries_apply_halving_at_mainnet_boundary`、
     `halving_interval_routing_is_explicit_per_network`（unit）+
     `bundle_reward_halving_follows_the_inputs_chain_id`（bundle 层，验证 chain_id
-    真的从输入传到了 oracle）。
+    真的从输入传到了 oracle）；
+  - `MeritiumBundleInputs` 去掉了 `Default` —— 结构体更新语法漏写 `chain_id`
+    正是这次 bug 的形状（静默继承某个网络的间隔），现在漏写是编译错误；
+  - `chain/poaw-engine` 还有一份 `HALVING_INTERVAL = 2_000_000`（早于本次拆分）。
+    它不在出块路径上，但新增测试把这份常量钉在 devnet 值上，并断言它与主网不同，
+    这样以后把 `EmissionSchedule` 接进 proposer 时不会悄悄把 32 倍短间隔带回来。
 - **残留（不属于 M-12，已记在别处）**: 间隔正确 ≠ 排放曲线被链上强制执行。C++ 侧仍
   只校验 `25 * staking::MON` 的累计上限，不读排放计划表（M-11 的 B-1 要修的正是这个），
   且 `EmissionSchedule` 仍未接入 proposer 排放路径（差距清单 #11）。

@@ -44,6 +44,12 @@ PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
       because the amounts matched the schedule it computed itself (M-11 B-1).
 ```
 
+It has been repeated since: run
+[47622096400](https://github.com/Goinbit/Meritium/actions/runs/47622096400)
+at commit `fb53d691` reached 47 blocks with `141.000000 = 3 × 47`. Two runs
+agreeing is worth more than one succeeding — a single pass can be a coincidence
+of timing.
+
 Four things to note about that log, because a log is only evidence if you know
 what it is evidence *of*:
 

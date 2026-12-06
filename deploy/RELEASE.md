@@ -79,6 +79,7 @@ that builds releases (`ubuntu-24.04`, x86-64, AVX2):
 | Chain | single validator, chain id 20260401, `rewards_enabled = true` |
 | Blocks produced | 44 (`31 -> 44` in a 5 s sample, ~2.5 blocks/s) |
 | `verify` result | every balance equals the scheduled amount, total `132.000000 MTC = 3 × 44` |
+| Re-run at `fb53d691` | [47622096400](https://github.com/Goinbit/Meritium/actions/runs/47622096400) — 47 blocks, `141.000000 MTC = 3 × 47`, and `status` reported 3/3 processes |
 
 ```
 block 44, balances read at that height

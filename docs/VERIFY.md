@@ -59,6 +59,11 @@ what it is evidence *of*:
   and `error`; an empty file is not a missing file.
 - It contains no key material. The validator keystores are not uploaded.
 
+A copy of that output, with the commit hashes and the block-commit lines from
+`monad-node.log`, is committed at
+`docs/evidence/2026-12-06-devnet-boot.md` so the proof does not expire with the
+CI artifact.
+
 ## B. Boot it on your own machine
 
 Hard requirement: **native Linux x86-64 with AVX2**. `keccak_impl.S` refuses to

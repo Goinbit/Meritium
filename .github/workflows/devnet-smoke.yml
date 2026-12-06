@@ -10,9 +10,11 @@ name: Devnet Smoke (boot a chain, read the balances)
 # on either a test binary or a script that has never been executed. This is the
 # job that turns that into an observation.
 #
-# Manual-only on purpose. A cold run is 45-60 minutes, it asserts on live block
-# production (so it is timing-sensitive in a way unit tests are not), and it
-# should not gate ordinary commits.
+# Dispatch-only for triggering, plus a weekly run. The weekly run is what keeps
+# the claim honest: if the chain stops booting, the badge on README turns red
+# without anyone having to remember to look. A cold run is 45-60 minutes, it
+# asserts on live block production (so it is timing-sensitive in a way unit
+# tests are not), and it should not gate ordinary commits.
 #
 # The machine requirements are real, not ceremonial:
 #   - x86-64 with AVX2        keccak_impl.S refuses to build or run otherwise
@@ -31,6 +33,11 @@ on:
         description: 'How long to wait for those blocks'
         required: false
         default: '300'
+  schedule:
+    # Monday 03:00 UTC. Weekly, not nightly: this is a "does it still boot"
+    # canary, and a red run should mean something changed, not that the runner
+    # had a slow morning.
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read

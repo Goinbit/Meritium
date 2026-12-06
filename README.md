@@ -32,6 +32,11 @@ All systems must assume that:
 
 ## Status（2026-12-06）— 这是一份源码，不是一条正在运行的链
 
+[![Devnet Smoke](https://github.com/Goinbit/Meritium/actions/workflows/devnet-smoke.yml/badge.svg)](https://github.com/Goinbit/Meritium/actions/workflows/devnet-smoke.yml)
+
+这个徽章每周一自动跑一次:在一台原生 x86-64 机器上从这个仓库编译出引擎和节点、起链、
+再逐个钱包对账。**它红的时候,「本地能起链」这句话当天就不成立**——不用听我解释。
+
 本仓库在 2026-12-06 转为公开。为了不让"公开"被误读为"已上线",把边界一次说清:
 
 | 项 | 状态 |

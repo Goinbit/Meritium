@@ -71,7 +71,30 @@ it instead.
 Record every artifact that passed the gates, with the evidence needed to
 re-check it independently. Never list an artifact that was only built.
 
-### 2026-12-05 — `meritium-monad-release`, run 47266850088 (current)
+### 2026-12-06 — `meritium-monad-release`, run 47606979944 (current)
+
+This is the first artifact whose execution layer **enforces the emission
+schedule** (M-11 B-1). The previous one (`7b8d2acf…`, below) still accepted any
+set of reward transactions totalling at most 25 MON — 8.3x what the protocol
+emits — and never looked at the recipients. It must not be deployed.
+
+| Field | Value |
+|---|---|
+| Workflow run | [47606979944](https://github.com/Goinbit/Meritium/actions/runs/47606979944) (`dafab4ac…`, `monad` submodule `d3a1149`) |
+| `monad` sha256 | `e84d20a092519298ffc82d91307cc2448688d3a3a49d59827a036967460c322a` |
+| `monad` size | 207,843,088 bytes, ELF x86-64, `RelWithDebInfo`, gcc-15 `-march=haswell` |
+| `monad-mpt` sha256 | `1f435eaefaf4bef2abb78c0ab2851d94687ad31bd1919916205b7aec25828c92` (unchanged) |
+| M-09 selector gate | six real selectors present, six fabricated absent |
+| M-11 schedule gate | `meritium_expected_reward` present, `total_reward > MAXIMUM_BLOCK_REWARD` absent (both asserted by the workflow, not by hand) |
+| C++ execution tests | 220/220 — `validate_monad_block_test` is 20 typed tests × 11 trait revisions |
+| Consistency gate | `PASS=54 FAIL=0` locally (includes the 17-assertion reward-schedule script) |
+| Job results | release artifact ✅, C++ execution tests ✅, precompile mirror ✅, integrated `monad-node` build ✅ |
+
+The only code change since `d82ac11` is M-11 (plus the `return` GCC caught).
+`monad-mpt` hashes identically to every previous run; `monad` does not, for the
+reason already recorded below.
+
+### 2026-12-05 — `meritium-monad-release`, run 47266850088 (superseded)
 
 This artifact covers only the C++ binaries (`monad`, `monad-mpt`) built from the
 `monad-fork/monad` submodule (`d82ac11`). Later commits on `main` that touch
@@ -82,6 +105,10 @@ not the current tip.
 First artifact from a run where **all four jobs are green** — the release build,
 the C++ execution tests, the txpool/precompile crate checks, and the integrated
 `monad-node` + `monad-rpc` build against the Meritium C++ fork.
+
+> **Superseded on 2026-12-06 by `e84d20a0…`.** Do not deploy these bytes: this
+> build predates M-11, so its execution layer still caps rewards at 25 MON
+> instead of checking the schedule.
 
 | Field | Value |
 |---|---|

@@ -475,7 +475,7 @@ jobs:
             "toolchain": "gcc-15 / -march=haswell",
             "target": "linux/amd64 (x86-64-v3, AVX2 required)",
             "source": "monad-fork/monad (Goinbit/monad)",
-            "gates": ["M-09 selectors verified in binary", "M-01 system sender rotated"],
+            "gates": ["M-09 selectors verified in binary", "M-01 system sender rotated", "M-11 emission schedule enforced in the execution layer"],
             "notes": "No self-hash: SHA256SUMS.txt covers the binaries only. Ship SHA256SUMS.txt + MANIFEST.json unmodified."
           }
           JSON

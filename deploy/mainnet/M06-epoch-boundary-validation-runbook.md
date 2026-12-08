@@ -3,6 +3,7 @@
 - **Date**: 2026-11-13 (updated for D-008)
 - **Purpose**: Collect evidence to close M-06 after Option B code restore (`MERITIUM_MAINNET/TESTNET_CHAIN_CONFIG.epoch_length = 50_000` in `monad-fork/monad-bft/monad-chain-config/src/lib.rs`, D-008; M-06 waiver removed).
 - **Current state**: `CODE UPDATED / PENDING VALIDATION` (no epoch-boundary runtime evidence; do not mark RESOLVED without evidence). Blockers/protocol gates pass on config; **gates do not prove runtime boundary safety**.
+- **2026-12-08 — validator-set source now exists**: before this date a mainnet node had no on-chain validator set to transition *to* (the triedb FFI reads Monad's staking contract, which Meritium does not populate), so B-05 could not be meaningfully run. C4 now wires `ValidatorRegistry` storage into the BFT valset source (`monad-bft e6675191`). Running this matrix now requires `[meritium].validator_registry_address` in the node config — on `chain_id = 888` the node refuses to start without it. See `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` §0.
 - **Prereqs**: suitable x86_64 Linux environment (see O-001/M-08 constraints), built binaries/images from the **tested** commit/submodule state (including D-008), access to logs/RPC/metrics. Use `deploy/scripts/emit-release-metadata.sh` to bind manifest hash + commits.
 
 ## 1. Scope

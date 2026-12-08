@@ -22,6 +22,13 @@
 > 存 32 字节（去掉 prefix）会让链上无法判断是哪一个，而这个 bit 对没有私钥的
 > 节点无法从本地配置补回来 —— 等于验证者身份不可独立验证。合约与 Rust 两侧
 > 现在都保留完整 33 字节，`secpToOperator` 以 x 坐标为键防止一人占两席。
+>
+> 另一个容易踩的坑是 `StorageReader` 不带 `Send + Sync` 超 trait。BFT 的
+> `ValsetFn` 拿到的是 `&dyn ValsetTriedbAccess`，它背后的 `TriedbHandle` FFI
+> 指针既不是 `Send` 也不是 `Sync`；把 marker 放在 trait 上就必须给那个借用包装
+> 写 `unsafe impl Send`，等于让编译器停止检查。现在 marker 写在真正跨线程共享的
+> 位置（`Arc<dyn StorageReader + Send + Sync>` 与 oracle bundle），单次借用调用
+> 的 reader 直接实现 `StorageReader` 即可。
 
 ---
 

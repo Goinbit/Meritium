@@ -296,10 +296,10 @@ export FOUNDRY_PRIVATE_KEY=0x...你的私钥...    # 余额必须 ≥ 15K MTC + 
 export REGISTRY_ADDRESS=0xf99b129B2732753fD158eE60Ca622448d46Bd10b
 export RPC_URL=http://43.103.2.62:8545         # 或主网 RPC
 
-# secp pubkey 去 prefix(33-byte → 32-byte stripped)
+# secp pubkey —— 直接用完整 33 字节(0x02/0x03 ‖ x),不要去掉 prefix。
+# 合约要求 33 字节且首字节必须是 0x02/0x03;去掉 prefix 会被拒
+# (`VR: secp pubkey must be 33 bytes`)。完整形式就是 BFT 的 node_id。
 SECP_PUB_FULL="0x026fd...75cd"      # 你第 3 步的 secp pubkey
-SECP_PUB_STRIPPED="${SECP_PUB_FULL:4}"   # 去掉 0x02 / 0x03 前缀
-# bytes32 格式: 0x6fd7...75cd
 
 # NameRecord sig 去 recovery byte(65-byte → 64-byte)
 SIG_65BYTE="6b6ae144...0900"
@@ -309,14 +309,14 @@ SIG_64BYTE="${SIG_65BYTE:0:128}"    # 去掉最后 2 字符 (recovery byte)
 cast send --rpc-url $RPC_URL --legacy --private-key $FOUNDRY_PRIVATE_KEY \
     --value 15000ether \
     $REGISTRY_ADDRESS \
-    "register(bytes32,bytes,bytes,string)" \
-    0x${SECP_PUB_STRIPPED} \
+    "register(bytes,bytes,bytes,string)" \
+    $SECP_PUB_FULL \
     0x${BLS_PUB} \
     0x${SIG_64BYTE} \
     "47.82.156.191:8000"     # 你的 public ip:port
 
-# 验证
-cast call $REGISTRY_ADDRESS "validators(address)((bytes32,bytes,bytes,uint128,uint64,uint64,address,string))" \
+# 验证（注意 secpPubkey 是 bytes，不是 bytes32）
+cast call $REGISTRY_ADDRESS "validators(address)((bytes,bytes,bytes,uint128,uint64,uint64,address,string))" \
     $YOUR_OPERATOR_ADDR --rpc-url $RPC_URL
 # 应该看到 registeredAtEpoch = currentEpoch() + 1
 ```

@@ -161,7 +161,17 @@ impl std::error::Error for ValidatorOracleError {}
 ///
 /// Production impl reads from monad-triedb (`TriedbStorageReader` below).
 /// Tests use [`MockStorageReader`].
-pub trait StorageReader: Send + Sync {
+///
+/// There is deliberately no `Send + Sync` supertrait here. Callers that store
+/// the reader behind an `Arc` and share it across threads spell the markers out
+/// (`Arc<dyn StorageReader + Send + Sync>`), which keeps the concurrent use
+/// sites honest. Callers that only borrow a handle for the duration of one
+/// synchronous call must also be able to implement this trait: `monad-node`'s
+/// `ValsetFn` receives `&dyn ValsetTriedbAccess`, and the `TriedbHandle` FFI
+/// pointer behind it is neither `Send` nor `Sync`. A supertrait here would have
+/// forced an `unsafe impl Send` on that borrowed wrapper — i.e. a lie the
+/// compiler could no longer check.
+pub trait StorageReader {
     /// Read 32 bytes of storage at `(address, slot)`.
     fn read_storage_slot(&self, address: Address, slot: B256)
         -> Result<B256, ValidatorOracleError>;
@@ -177,11 +187,15 @@ pub struct MeritiumValidatorOracle {
     registry_address: Address,
 
     /// State storage backend.
-    storage: Arc<dyn StorageReader>,
+    ///
+    /// `Send + Sync` is required because the oracle is built once and kept
+    /// around; it is spelled on the `Arc` rather than on the trait so the
+    /// borrowed single-call readers can still implement `StorageReader`.
+    storage: Arc<dyn StorageReader + Send + Sync>,
 }
 
 impl MeritiumValidatorOracle {
-    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader>) -> Self {
+    pub fn new(registry_address: Address, storage: Arc<dyn StorageReader + Send + Sync>) -> Self {
         Self {
             registry_address,
             storage,

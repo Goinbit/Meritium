@@ -50,6 +50,15 @@ valset_fn)` is a superset of `try_new_with_fallback`.
 
 ### 2.2 `monad-node/src/main.rs`
 
+> **实施更正（2026-12-08）**：本节原计划的 `secp_pubkey_lookup`（用
+> validators.toml 把链上 32 字节 node_id 补回 33 字节）**已废弃**，原因有两个：
+> 一是主网不能读本地文件来补链上数据；二是补回来的那个 bit 无法从本地配置
+> 推出。实际做法是把链上字段改成完整 33 字节（见
+> `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` §0），于是不再需要查找表。
+> 实际接线：`monad-node/src/meritium_valset.rs::registry_valset_fn()`。
+>
+> 以下为原始设计，保留以便对照。
+
 * Builds `secp_pubkey_lookup: HashMap<[u8; 32], monad_secp::PubKey>`
   from validators.toml at boot — recovers full secp pubkey from the
   on-chain ValidatorRegistry's prefix-stripped 32-byte node_id.

@@ -40,7 +40,7 @@
 //!
 //! | Offset | Field | Type | Notes |
 //! |--------|-------|------|-------|
-//! | +0     | secpPubkey | bytes32 | 32-byte direct |
+//! | +0     | secpPubkey | bytes | dynamic, 33 bytes (0x02/0x03 ‖ x) |
 //! | +1     | blsPubkey | bytes | dynamic, see [`read_dynamic_bytes`] |
 //! | +2     | nameRecordSig | bytes | dynamic |
 //! | +3     | stake (lo 128) + registeredAtEpoch (next 64) + exitsAtEpoch (next 64) | packed | unpack by mask + shift |
@@ -81,9 +81,13 @@ use alloy_primitives::{Address, B256, U256};
 /// oracle before this type is constructed).
 #[derive(Debug, Clone)]
 pub struct ValidatorEntry {
-    /// secp256k1 compressed pubkey (32 bytes, prefix-stripped). Used as
-    /// `node_id` in monad-bft.
-    pub node_id: [u8; 32],
+    /// secp256k1 compressed pubkey, all 33 bytes (`0x02`/`0x03` ‖ x). This
+    /// is the BFT `node_id`. It used to be the 32 bytes without the prefix,
+    /// which is lossy: `(x, 02)` and `(x, 03)` are the two encodings of the
+    /// same key pair (k and n-k), so dropping the prefix makes the on-chain
+    /// set unable to distinguish them and unable to reconstruct the node_id
+    /// without external configuration.
+    pub node_id: [u8; 33],
 
     /// BLS12-381 pubkey (48 bytes). Used as `cert_pubkey` in monad-bft.
     pub cert_pubkey: Vec<u8>,
@@ -106,6 +110,10 @@ pub enum ValidatorOracleError {
     AbiDecode(String),
     InvalidBlsLength(usize),
     InvalidSigLength(usize),
+    /// secp256k1 pubkey was not the expected 33 bytes (0x02/0x03 ‖ x).
+    InvalidSecpLength(usize),
+    /// secp256k1 pubkey did not start with a compressed-point prefix.
+    InvalidSecpPrefix(u8),
     EmptyRegistry,
 }
 
@@ -124,6 +132,16 @@ impl std::fmt::Display for ValidatorOracleError {
             }
             Self::InvalidSigLength(n) => {
                 write!(f, "invalid sig length: expected 64, got {}", n)
+            }
+            Self::InvalidSecpLength(n) => {
+                write!(f, "invalid secp pubkey length: expected 33, got {}", n)
+            }
+            Self::InvalidSecpPrefix(b) => {
+                write!(
+                    f,
+                    "invalid secp pubkey prefix: expected 0x02/0x03, got 0x{:02x}",
+                    b
+                )
             }
             Self::EmptyRegistry => write!(
                 f,
@@ -183,37 +201,67 @@ impl MeritiumValidatorOracle {
         &self,
         current_epoch: u64,
     ) -> Result<Vec<ValidatorEntry>, ValidatorOracleError> {
-        let operators = self.read_active_operators()?;
+        read_validator_set(
+            self.registry_address,
+            self.storage.as_ref(),
+            current_epoch,
+        )
+    }
+}
 
-        // Use BTreeMap to ensure stable ordering across all validators.
-        let mut active: BTreeMap<[u8; 32], ValidatorEntry> = BTreeMap::new();
+/// Build the validator set from `ValidatorRegistry` storage at `storage`.
+///
+/// This is the same decode as [`MeritiumValidatorOracle::validator_set_at_epoch`]
+/// but over a borrowed [`StorageReader`], so callers that already own a triedb
+/// handle (e.g. `monad-node`'s `ValsetFn`) can read through it without
+/// allocating an `Arc<dyn StorageReader>` or opening a second handle — opening
+/// a second handle on the same thread aborts on `monad::async::AsyncIO`.
+pub fn read_validator_set(
+    registry_address: Address,
+    storage: &dyn StorageReader,
+    current_epoch: u64,
+) -> Result<Vec<ValidatorEntry>, ValidatorOracleError> {
+    let reader = RegistryReader {
+        registry_address,
+        storage,
+    };
+    let operators = reader.read_active_operators()?;
 
-        for operator in operators {
-            let raw = self.read_validator_struct(operator)?;
-            // Filter:已注册生效 + 未退出
-            if raw.registered_at_epoch <= current_epoch
-                && (raw.exits_at_epoch == 0 || raw.exits_at_epoch > current_epoch)
-            {
-                let mut node_id = [0u8; 32];
-                node_id.copy_from_slice(&raw.secp_pubkey.0);
-                active.insert(
+    // Use BTreeMap to ensure stable ordering across all validators.
+    let mut active: BTreeMap<[u8; 33], ValidatorEntry> = BTreeMap::new();
+
+    for operator in operators {
+        let raw = reader.read_validator_struct(operator)?;
+        // Filter:已注册生效 + 未退出
+        if raw.registered_at_epoch <= current_epoch
+            && (raw.exits_at_epoch == 0 || raw.exits_at_epoch > current_epoch)
+        {
+            let node_id = node_id_from_compressed(&raw.secp_pubkey)?;
+            active.insert(
+                node_id,
+                ValidatorEntry {
                     node_id,
-                    ValidatorEntry {
-                        node_id,
-                        cert_pubkey: raw.bls_pubkey,
-                        stake: raw.stake,
-                        ip_port: raw.ip_port,
-                    },
-                );
-            }
+                    cert_pubkey: raw.bls_pubkey,
+                    stake: raw.stake,
+                    ip_port: raw.ip_port,
+                },
+            );
         }
-
-        if active.is_empty() {
-            return Err(ValidatorOracleError::EmptyRegistry);
-        }
-        Ok(active.into_values().collect())
     }
 
+    if active.is_empty() {
+        return Err(ValidatorOracleError::EmptyRegistry);
+    }
+    Ok(active.into_values().collect())
+}
+
+/// Borrowed decode context shared by the oracle and [`read_validator_set`].
+struct RegistryReader<'a> {
+    registry_address: Address,
+    storage: &'a dyn StorageReader,
+}
+
+impl RegistryReader<'_> {
     // ------------------------------------------------------------------------
     // Internal storage read helpers
     // ------------------------------------------------------------------------
@@ -263,15 +311,23 @@ impl MeritiumValidatorOracle {
             }),
         );
 
-        // +0: secpPubkey (bytes32)
-        let secp_pubkey = self
-            .storage
-            .read_storage_slot(self.registry_address, base)?;
+        // +0: secpPubkey (dynamic bytes, 33 bytes: 0x02/0x03 ‖ x)
+        let secp_pubkey = read_dynamic_bytes(
+            self.storage,
+            self.registry_address,
+            base,
+        )?;
+        if secp_pubkey.len() != 33 {
+            return Err(ValidatorOracleError::InvalidSecpLength(secp_pubkey.len()));
+        }
+        if secp_pubkey[0] != 0x02 && secp_pubkey[0] != 0x03 {
+            return Err(ValidatorOracleError::InvalidSecpPrefix(secp_pubkey[0]));
+        }
 
         // +1: blsPubkey (dynamic bytes header)
         let bls_slot = u256_add_b256(base, 1);
         let bls_pubkey = read_dynamic_bytes(
-            self.storage.as_ref(),
+            self.storage,
             self.registry_address,
             B256::from(bls_slot),
         )?;
@@ -282,7 +338,7 @@ impl MeritiumValidatorOracle {
         // +2: nameRecordSig (dynamic bytes)
         let sig_slot = u256_add_b256(base, 2);
         let name_record_sig = read_dynamic_bytes(
-            self.storage.as_ref(),
+            self.storage,
             self.registry_address,
             B256::from(sig_slot),
         )?;
@@ -314,7 +370,7 @@ impl MeritiumValidatorOracle {
         // +5: ipPort (string)
         let ip_slot = u256_add_b256(base, 5);
         let ip_bytes = read_dynamic_bytes(
-            self.storage.as_ref(),
+            self.storage,
             self.registry_address,
             B256::from(ip_slot),
         )?;
@@ -334,12 +390,26 @@ impl MeritiumValidatorOracle {
 
 /// Internal raw decoded Validator struct (before active filter).
 struct RawValidator {
-    secp_pubkey: B256,
+    secp_pubkey: Vec<u8>,
     bls_pubkey: Vec<u8>,
     stake: u128,
     registered_at_epoch: u64,
     exits_at_epoch: u64,
     ip_port: String,
+}
+
+/// Validate and copy a 33-byte compressed secp256k1 pubkey into the BFT
+/// `node_id` form.
+fn node_id_from_compressed(key: &[u8]) -> Result<[u8; 33], ValidatorOracleError> {
+    if key.len() != 33 {
+        return Err(ValidatorOracleError::InvalidSecpLength(key.len()));
+    }
+    if key[0] != 0x02 && key[0] != 0x03 {
+        return Err(ValidatorOracleError::InvalidSecpPrefix(key[0]));
+    }
+    let mut out = [0u8; 33];
+    out.copy_from_slice(key);
+    Ok(out)
 }
 
 // ============================================================================
@@ -581,11 +651,212 @@ mod tests {
         // This is verified by the implementation choice — no actual storage test
         // needed since BTreeMap is by definition ordered.
         let mut map = BTreeMap::new();
-        map.insert([5u8; 32], "fifth");
-        map.insert([1u8; 32], "first");
-        map.insert([3u8; 32], "third");
+        map.insert([5u8; 33], "fifth");
+        map.insert([1u8; 33], "first");
+        map.insert([3u8; 33], "third");
         let order: Vec<&str> = map.values().copied().collect();
         assert_eq!(order, vec!["first", "third", "fifth"]);
+    }
+
+    #[test]
+    fn node_id_keeps_full_compressed_key() {
+        // 0x02 || x and 0x03 || x are the same key pair. Both must survive as
+        // distinct node_ids, which is only possible if the prefix is kept.
+        let mut even = [0x11u8; 33];
+        even[0] = 0x02;
+        let mut odd = [0x11u8; 33];
+        odd[0] = 0x03;
+
+        assert_eq!(node_id_from_compressed(&even).unwrap(), even);
+        assert_eq!(node_id_from_compressed(&odd).unwrap(), odd);
+        assert_ne!(
+            node_id_from_compressed(&even).unwrap(),
+            node_id_from_compressed(&odd).unwrap()
+        );
+    }
+
+    #[test]
+    fn node_id_rejects_wrong_length_and_prefix() {
+        assert!(matches!(
+            node_id_from_compressed(&[0x02u8; 32]),
+            Err(ValidatorOracleError::InvalidSecpLength(32))
+        ));
+        assert!(matches!(
+            node_id_from_compressed(&[0x04u8; 33]),
+            Err(ValidatorOracleError::InvalidSecpPrefix(0x04))
+        ));
+    }
+
+    #[test]
+    fn compressed_key_decodes_from_storage_as_dynamic_bytes() {
+        // 33 bytes > 31, so Solidity stores it in the long form — the exact
+        // storage shape `read_validator_struct` has to handle.
+        let storage = MockStorageReader::new();
+        let addr = registry_addr();
+
+        let mut key = [0u8; 33];
+        key[0] = 0x03;
+        key[1..].copy_from_slice(&[0x42u8; 32]);
+
+        let length = key.len();
+        let header_value = (length as u64) * 2 + 1;
+        let mut header_bytes = [0u8; 32];
+        header_bytes[24..].copy_from_slice(&header_value.to_be_bytes());
+        let header_slot = B256::from(U256::from(300u64));
+        storage.set(addr, header_slot, B256::from(header_bytes));
+
+        let data_base = U256::from_be_bytes(keccak256(&header_slot.0));
+        let mut chunk0 = [0u8; 32];
+        chunk0.copy_from_slice(&key[..32]);
+        storage.set(addr, B256::from(data_base), B256::from(chunk0));
+        let mut chunk1 = [0u8; 32];
+        chunk1[0] = key[32];
+        storage.set(
+            addr,
+            B256::from(u256_add(data_base, U256::from(1u64))),
+            B256::from(chunk1),
+        );
+
+        let decoded = read_dynamic_bytes(&storage, addr, header_slot).expect("read failed");
+        assert_eq!(decoded, key.to_vec());
+        assert_eq!(node_id_from_compressed(&decoded).unwrap(), key);
+    }
+
+    // ------------------------------------------------------------------
+    // Full registry decode: a validators[] entry written exactly as
+    // Solidity lays it out → one `ValidatorEntry` with the full 33-byte key.
+    // ------------------------------------------------------------------
+
+    fn b256(value: U256) -> B256 {
+        B256::from(value)
+    }
+
+    /// Write `data` as a Solidity dynamic `bytes` at `header_slot`
+    /// (always the long form; every field we store is > 31 bytes).
+    fn write_dynamic_bytes(
+        storage: &MockStorageReader,
+        addr: Address,
+        header_slot: U256,
+        data: &[u8],
+    ) {
+        let mut header = [0u8; 32];
+        let encoded_len = (data.len() as u64) * 2 + 1;
+        header[24..].copy_from_slice(&encoded_len.to_be_bytes());
+        storage.set(addr, b256(header_slot), B256::from(header));
+
+        let data_base = U256::from_be_bytes(keccak256(&b256(header_slot).0));
+        for (i, chunk) in data.chunks(32).enumerate() {
+            let mut word = [0u8; 32];
+            word[..chunk.len()].copy_from_slice(chunk);
+            storage.set(
+                addr,
+                b256(u256_add(data_base, U256::from(i as u64))),
+                B256::from(word),
+            );
+        }
+    }
+
+    #[test]
+    fn registry_decode_produces_one_validator_with_full_key() {
+        let storage = MockStorageReader::new();
+        let addr = registry_addr();
+        let operator = Address::from([0x11u8; 20]);
+
+        // activeOperators = [operator]
+        storage.set_u64(addr, SLOT_ACTIVE_OPERATORS, 1);
+        let mut operator_word = [0u8; 32];
+        operator_word[12..].copy_from_slice(operator.as_slice());
+        storage.set(
+            addr,
+            b256(keccak256_u256(SLOT_ACTIVE_OPERATORS)),
+            B256::from(operator_word),
+        );
+
+        // _validators[operator] base slot
+        let mut key = [0u8; 32];
+        key[12..].copy_from_slice(operator.as_slice());
+        let base = U256::from_be_bytes(mapping_slot(SLOT_VALIDATORS, B256::from(key)).0);
+
+        let mut secp = [0u8; 33];
+        secp[0] = 0x03;
+        secp[1..].copy_from_slice(&[0x5Au8; 32]);
+        let bls = [0x7Bu8; 48];
+        let sig = [0x9Cu8; 64];
+
+        write_dynamic_bytes(&storage, addr, base, &secp);
+        write_dynamic_bytes(&storage, addr, u256_add(base, U256::from(1u64)), &bls);
+        write_dynamic_bytes(&storage, addr, u256_add(base, U256::from(2u64)), &sig);
+
+        // +3: stake (lo 128) | registeredAtEpoch (bits 128..192) | exitsAtEpoch (192..)
+        let stake: u128 = 5_000_000_000_000_000_000_000; // 5,000 MTC
+        let packed = U256::from(stake)
+            | (U256::from(2u64) << 128)
+            | (U256::from(9u64) << 192);
+        storage.set(
+            addr,
+            b256(u256_add(base, U256::from(3u64))),
+            B256::from(packed),
+        );
+
+        // +5: ipPort, short/inline form
+        let ip_port = b"127.0.0.1:8000";
+        let mut ip_word = [0u8; 32];
+        ip_word[..ip_port.len()].copy_from_slice(ip_port);
+        ip_word[31] = (ip_port.len() * 2) as u8;
+        storage.set(
+            addr,
+            b256(u256_add(base, U256::from(5u64))),
+            B256::from(ip_word),
+        );
+
+        // registered at epoch 2 → visible from epoch 2 on
+        assert!(matches!(
+            read_validator_set(addr, &storage, 1),
+            Err(ValidatorOracleError::EmptyRegistry)
+        ));
+
+        let set = read_validator_set(addr, &storage, 5).expect("decode should succeed");
+        assert_eq!(set.len(), 1);
+        assert_eq!(set[0].node_id, secp, "full 33-byte key must survive");
+        assert_eq!(set[0].cert_pubkey, bls.to_vec());
+        assert_eq!(set[0].stake, stake);
+        assert_eq!(set[0].ip_port, "127.0.0.1:8000");
+
+        // Exit epoch 9 → no longer active at epoch 9.
+        assert!(matches!(
+            read_validator_set(addr, &storage, 9),
+            Err(ValidatorOracleError::EmptyRegistry)
+        ));
+    }
+
+    #[test]
+    fn registry_decode_rejects_32_byte_legacy_key() {
+        // The pre-C4 storage form (32 bytes without the 0x02/0x03 prefix) is
+        // no longer accepted: it cannot express which of the two encodings of
+        // the key pair the validator actually uses.
+        let storage = MockStorageReader::new();
+        let addr = registry_addr();
+        let operator = Address::from([0x22u8; 20]);
+
+        storage.set_u64(addr, SLOT_ACTIVE_OPERATORS, 1);
+        let mut operator_word = [0u8; 32];
+        operator_word[12..].copy_from_slice(operator.as_slice());
+        storage.set(
+            addr,
+            b256(keccak256_u256(SLOT_ACTIVE_OPERATORS)),
+            B256::from(operator_word),
+        );
+
+        let mut key = [0u8; 32];
+        key[12..].copy_from_slice(operator.as_slice());
+        let base = U256::from_be_bytes(mapping_slot(SLOT_VALIDATORS, B256::from(key)).0);
+
+        write_dynamic_bytes(&storage, addr, base, &[0x33u8; 32]);
+
+        assert!(matches!(
+            read_validator_set(addr, &storage, 10),
+            Err(ValidatorOracleError::InvalidSecpLength(32))
+        ));
     }
 }
 

@@ -85,6 +85,25 @@ threshold_n = 3
 # - lets stop/start recover missed TaskRewardSignal events without replaying
 #   already-indexed blocks
 
+# --- On-chain validator set (C4) ---
+# Address of the deployed ValidatorRegistry contract.
+#
+# When set, the BFT validator set at each epoch boundary is read from this
+# contract's storage instead of the legacy Monad staking contract. This is
+# the production path: `monad-node` passes a ValsetFn that decodes
+# `activeOperators` + each `Validator` struct through the triedb handle the
+# state backend already owns.
+#
+# On mainnet (chain_id 888) this field is REQUIRED: without it the epoch
+# boundary has no validator source and the node refuses to start rather than
+# halting later with EmptyValidatorSet.
+# On testnet/devnet it is optional; if unset, the node keeps the old behaviour
+# (triedb FFI, then the validators.toml boot fallback).
+#
+# A read failure or an empty registry at some block falls through to the
+# fallback path with a warning — it does not silently stop the chain.
+# validator_registry_address = "0x111122223333444455556666777788889999aaaa"
+
 # --- Founder vesting routing (optional) ---
 # If set, founder reward entries are routed to this single vesting contract
 # wallet instead of founder EOAs. Must be a non-zero 20-byte hex address.

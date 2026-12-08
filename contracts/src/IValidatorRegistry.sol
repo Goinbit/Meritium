@@ -36,7 +36,14 @@ interface IValidatorRegistry {
     /// @dev Solidity 没有 bytes48 / bytes64 类型,大于 32 字节的只能用 dynamic `bytes`
     ///      代价是每次读多花 ~2k gas,但只在 epoch boundary 读一次,可接受
     struct Validator {
-        bytes32 secpPubkey; // 33-byte compressed secp256k1 pubkey 去掉 prefix byte
+        // 33-byte compressed secp256k1 pubkey: 0x02/0x03 || x
+        //
+        // 这里曾经是 `bytes32 secpPubkey`(去掉 prefix 的 32 字节)。那是错的:
+        // BFT 的 node_id 就是这 33 字节(monad-secp 的序列化形式),去掉 prefix
+        // 等于丢掉 y 的奇偶位,链上就再也还原不出某个验证者到底是谁。恢复它需要
+        // 外部文件(validators.toml)或从 x 猜 prefix——主网不允许前者,后者约
+        // 一半验证者必错。
+        bytes secpPubkey;
         bytes blsPubkey; // 48-byte BLS12-381 pubkey
         bytes nameRecordSig; // 64-byte NameRecord signature
         uint128 stake;
@@ -49,15 +56,17 @@ interface IValidatorRegistry {
     /// @notice operator 地址 → validator 状态
     function validators(address operator) external view returns (Validator memory);
 
-    /// @notice secpPubkey → operator(防重复注册)
-    function secpToOperator(bytes32 secpPubkey) external view returns (address);
+    /// @notice secp pubkey 的 x 坐标 → operator(防重复注册)
+    /// @dev 以 x 为键而不是整把公钥:(x, 02) 与 (x, 03) 是同一把私钥的两个点
+    ///      (k 与 n-k),允许两个都注册等于让一个人占两个席位。
+    function secpToOperator(bytes32 xCoord) external view returns (address);
 
     // =========================================================================
     // Events
     // =========================================================================
 
     event ValidatorRegistered(
-        address indexed operator, bytes32 secpPubkey, uint128 stake, uint64 effectiveEpoch
+        address indexed operator, bytes secpPubkey, uint128 stake, uint64 effectiveEpoch
     );
     event ValidatorExitRequested(address indexed operator, uint64 exitsAtEpoch);
     event ValidatorExited(address indexed operator, uint128 stakeReturned);
@@ -69,12 +78,12 @@ interface IValidatorRegistry {
 
     /// @notice 注册成为 validator
     /// @dev 必须 attach msg.value >= MIN_STAKE。下个 epoch 生效。
-    /// @param secpPubkey 32-byte compressed secp256k1 pubkey
+    /// @param secpPubkey 33-byte compressed secp256k1 pubkey(0x02/0x03 || x),即 BFT node_id
     /// @param blsPubkey 48-byte BLS12-381 pubkey
     /// @param nameRecordSig 64-byte NameRecord signature(对 ipPort 签名)
     /// @param ipPort "host:port" 格式,P2P 入口
     function register(
-        bytes32 secpPubkey,
+        bytes calldata secpPubkey,
         bytes calldata blsPubkey,
         bytes calldata nameRecordSig,
         string calldata ipPort
@@ -96,7 +105,7 @@ interface IValidatorRegistry {
 
     /// @notice 当前活跃 validator 集合(用于 Rust epoch 边界 snapshot)
     /// @dev gas 消耗与 active validator 数线性。Rust 直接读 storage 不付 gas
-    /// @return secpPubkeys 用作 BFT node_id
+    /// @return secpPubkeys 用作 BFT node_id — 33 字节完整压缩公钥,不是 x 坐标
     /// @return blsPubkeys 用作 BFT cert_pubkey
     /// @return stakes 用作 BFT 投票权重
     /// @return ipPorts 用作 P2P bootstrap address
@@ -104,7 +113,7 @@ interface IValidatorRegistry {
         external
         view
         returns (
-            bytes32[] memory secpPubkeys,
+            bytes[] memory secpPubkeys,
             bytes[] memory blsPubkeys,
             uint128[] memory stakes,
             string[] memory ipPorts

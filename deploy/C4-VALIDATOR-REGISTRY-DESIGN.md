@@ -2,9 +2,26 @@
 
 > 替代 `epoch_length = 1_000_000` workaround 的正式架构方案
 >
-> 版本 1.0 · 2026-05-08
+> 版本 1.1 · 2026-12-08
 >
-> 状态: 设计阶段 · 待 review · 实施 ETA ~2 周
+> 状态: **链上路径已接线**（合约 + Rust 解码 + `monad-node` valset 源 +
+> 门禁检查）。仍需：epoch 边界运行证据（见 `deploy/MAINNET_BLOCKERS.md` M-06）。
+
+## 0. 实施状态（2026-12-08）
+
+| 层 | 位置 | 状态 |
+|----|------|------|
+| 合约 | `contracts/src/ValidatorRegistry.sol` | ✅ `bytes secpPubkey`（33 字节），`snapshot()` 返回 `bytes[]` |
+| Rust 解码 | `chain/meritium-node/src/validator_registry.rs` | ✅ `read_validator_set()`，`node_id: [u8; 33]` |
+| valset 源 | `monad-fork/monad-bft/monad-node/src/meritium_valset.rs` | ✅ `registry_valset_fn()` → `ValsetTriedbAccess`（复用现有 handle） |
+| 接线 | `monad-fork/monad-bft/monad-node/src/main.rs` | ✅ 配置了地址就走 `try_new_with_meritium` |
+| 主网启动门槛 | `monad-fork/monad-bft/monad-node/src/state.rs` | ✅ 主网缺 `validator_registry_address` 直接拒绝启动 |
+| 门禁 | `deploy/scripts/check-mainnet-blockers.sh` | ✅ 6 条 C4 断言（含"函数真的被调用"） |
+
+> 为什么强调 `bytes`：`0x02‖x` 与 `0x03‖x` 是同一私钥的两个点（k 与 n-k）。
+> 存 32 字节（去掉 prefix）会让链上无法判断是哪一个，而这个 bit 对没有私钥的
+> 节点无法从本地配置补回来 —— 等于验证者身份不可独立验证。合约与 Rust 两侧
+> 现在都保留完整 33 字节，`secpToOperator` 以 x 坐标为键防止一人占两席。
 
 ---
 
@@ -128,7 +145,11 @@ contract ValidatorRegistry {
     // ===== Storage =====
     /// @dev Solidity 没有 bytes48 / bytes64,> 32 字节的字段用 dynamic `bytes`
     struct Validator {
-        bytes32 secpPubkey;       // 32 bytes (compressed) — used as node_id
+        // 33 bytes: 0x02/0x03 ‖ x = BFT node_id 本身。
+        // 曾经是 `bytes32`(去掉 prefix),那是错的:0x02‖x 与 0x03‖x 是同一
+        // 私钥的两个点(k 与 n-k),去掉 prefix 后链上再也无法还原是哪一个,
+        // 而没有私钥的节点无法从本地配置补回来。
+        bytes secpPubkey;
         bytes blsPubkey;          // 48-byte BLS12-381,dynamic 存
         bytes nameRecordSig;      // 64-byte NameRecord 签名,dynamic 存
         uint128 stake;            // wei
@@ -138,12 +159,12 @@ contract ValidatorRegistry {
         string ipPort;            // "47.82.156.191:8000" 等
     }
 
-    mapping(address => Validator) public validators;  // operator → validator
-    mapping(bytes32 => address) public secpToOperator; // 防止 secpPubkey 重复
-    address[] public activeOperators;                 // 主索引,for snapshot()
+    mapping(address => Validator) internal _validators; // operator → validator
+    mapping(bytes32 => address) public secpToOperator;  // x 坐标 → operator(防重复)
+    address[] public activeOperators;                   // 主索引,for snapshot()
 
     // ===== Events =====
-    event ValidatorRegistered(address indexed operator, bytes32 secpPubkey, uint128 stake, uint64 effectiveEpoch);
+    event ValidatorRegistered(address indexed operator, bytes secpPubkey, uint128 stake, uint64 effectiveEpoch);
     event ValidatorExitRequested(address indexed operator, uint64 exitsAtEpoch);
     event ValidatorExited(address indexed operator, uint128 stakeReturned);
     event ValidatorSlashed(address indexed operator, uint128 amount, string reason);
@@ -156,19 +177,21 @@ contract ValidatorRegistry {
 /// 注册新 validator(任何持有 ≥ MIN_STAKE MTC 的人都可调用)
 /// 必须 attach >= MIN_STAKE wei 作为质押
 function register(
-    bytes32 secpPubkey,
+    bytes calldata secpPubkey,
     bytes calldata blsPubkey,
-    bytes32 nameRecordSig,
+    bytes calldata nameRecordSig,
     string calldata ipPort
 ) external payable {
     require(msg.value >= MIN_STAKE, "stake too low");
-    require(validators[msg.sender].secpPubkey == 0, "already registered");
-    require(secpToOperator[secpPubkey] == address(0), "secpPubkey collision");
+    require(_validators[msg.sender].secpPubkey.length == 0, "already registered");
+    require(secpPubkey.length == 33, "secp pubkey must be 33 bytes");
+    require(secpPubkey[0] == 0x02 || secpPubkey[0] == 0x03, "bad prefix");
+    require(secpToOperator[xCoord(secpPubkey)] == address(0), "secpPubkey collision");
     require(activeOperators.length < MAX_VALIDATORS, "full");
 
     uint64 effective = uint64(currentEpoch() + 1); // 下个 epoch 生效
 
-    validators[msg.sender] = Validator({
+    _validators[msg.sender] = Validator({
         secpPubkey: secpPubkey,
         blsPubkey: blsPubkey,
         nameRecordSig: nameRecordSig,
@@ -178,15 +201,15 @@ function register(
         operator: msg.sender,
         ipPort: ipPort
     });
-    secpToOperator[secpPubkey] = msg.sender;
+    secpToOperator[xCoord(secpPubkey)] = msg.sender;
     activeOperators.push(msg.sender);
     emit ValidatorRegistered(msg.sender, secpPubkey, uint128(msg.value), effective);
 }
 
 /// 申请退出(2 epoch 公告期后才可 claim)
 function requestExit() external {
-    Validator storage v = validators[msg.sender];
-    require(v.secpPubkey != 0, "not registered");
+    Validator storage v = _validators[msg.sender];
+    require(v.secpPubkey.length != 0, "not registered");
     require(v.exitsAtEpoch == 0, "already exiting");
     v.exitsAtEpoch = uint64(currentEpoch() + EXIT_NOTICE_EPOCHS);
     emit ValidatorExitRequested(msg.sender, v.exitsAtEpoch);
@@ -194,11 +217,12 @@ function requestExit() external {
 
 /// 公告期满后取回质押(stake - 任何已 slash 的部分)
 function claimExit() external {
-    Validator storage v = validators[msg.sender];
+    Validator storage v = _validators[msg.sender];
     require(v.exitsAtEpoch > 0 && currentEpoch() >= v.exitsAtEpoch, "not yet");
     uint128 amount = v.stake;
-    delete validators[msg.sender];
-    delete secpToOperator[v.secpPubkey];
+    bytes32 x = xCoord(v.secpPubkey);
+    delete _validators[msg.sender];
+    delete secpToOperator[x];
     _removeFromActive(msg.sender);
     (bool ok, ) = msg.sender.call{value: amount}("");
     require(ok, "transfer failed");
@@ -208,7 +232,7 @@ function claimExit() external {
 /// 关键:Rust 端在 epoch 边界调用,获取活跃 validator 集合
 /// 排除已请求退出且 exitsAtEpoch <= 当前 epoch 的
 function snapshot() external view returns (
-    bytes32[] memory secpPubkeys,
+    bytes[] memory secpPubkeys,
     bytes[] memory blsPubkeys,
     uint128[] memory stakes,
     string[] memory ipPorts
@@ -216,20 +240,20 @@ function snapshot() external view returns (
     uint256 cur = currentEpoch();
     uint256 active = 0;
     for (uint256 i = 0; i < activeOperators.length; i++) {
-        Validator storage v = validators[activeOperators[i]];
+        Validator storage v = _validators[activeOperators[i]];
         if (v.registeredAtEpoch <= cur && (v.exitsAtEpoch == 0 || v.exitsAtEpoch > cur)) {
             active++;
         }
     }
-    secpPubkeys = new bytes32[](active);
+    secpPubkeys = new bytes[](active);
     blsPubkeys = new bytes[](active);
     stakes = new uint128[](active);
     ipPorts = new string[](active);
     uint256 j = 0;
     for (uint256 i = 0; i < activeOperators.length; i++) {
-        Validator storage v = validators[activeOperators[i]];
+        Validator storage v = _validators[activeOperators[i]];
         if (v.registeredAtEpoch <= cur && (v.exitsAtEpoch == 0 || v.exitsAtEpoch > cur)) {
-            secpPubkeys[j] = v.secpPubkey;
+            secpPubkeys[j] = v.secpPubkey;   // 33 bytes，即 node_id
             blsPubkeys[j] = v.blsPubkey;
             stakes[j] = v.stake;
             ipPorts[j] = v.ipPort;

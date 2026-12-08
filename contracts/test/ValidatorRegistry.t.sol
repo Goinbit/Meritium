@@ -24,10 +24,16 @@ contract ValidatorRegistryTest is Test {
 
     uint256 constant EPOCH_LENGTH = 50_000;
 
-    // 简化测试 — 用伪造 32-byte secp pubkey,真实环境 33-byte 去 prefix 后 32 字节
-    bytes32 constant SECP_V1 = bytes32(uint256(0x1111));
-    bytes32 constant SECP_V2 = bytes32(uint256(0x2222));
-    bytes32 constant SECP_V3 = bytes32(uint256(0x3333));
+    // 33-byte compressed secp pubkey: 0x02/0x03 || x. This is the exact form the
+    // chain uses as the BFT node_id, so the fixture matches what a real
+    // validator registers (the old 32-byte form silently dropped the parity bit
+    // and could not be turned back into a node_id by a node that did not already
+    // have the key).
+    bytes constant SECP_V1 = hex"021111111111111111111111111111111111111111111111111111111111111111";
+    bytes constant SECP_V2 = hex"022222222222222222222222222222222222222222222222222222222222222222";
+    bytes constant SECP_V3 = hex"023333333333333333333333333333333333333333333333333333333333333333";
+    // Same x as V1, odd prefix: the other encoding of the same key pair.
+    bytes constant SECP_V1_ODD = hex"031111111111111111111111111111111111111111111111111111111111111111";
 
     bytes constant BLS_48 =
         hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f";
@@ -119,10 +125,39 @@ contract ValidatorRegistryTest is Test {
         registry.register{ value: minStake }(SECP_V1, BLS_48, SIG_64, IPPORT_V2);
     }
 
-    function test_register_rejects_zero_secp() public {
+    function test_register_rejects_wrong_length_secp() public {
         vm.prank(V1);
-        vm.expectRevert("VR: zero secp pubkey");
-        registry.register{ value: minStake }(bytes32(0), BLS_48, SIG_64, IPPORT_V1);
+        vm.expectRevert("VR: secp pubkey must be 33 bytes");
+        registry.register{ value: minStake }(hex"1111", BLS_48, SIG_64, IPPORT_V1);
+    }
+
+    function test_register_rejects_uncompressed_prefix() public {
+        // 0x04 is an uncompressed point marker, not a valid compressed key.
+        bytes memory bad = hex"041111111111111111111111111111111111111111111111111111111111111111";
+        vm.prank(V1);
+        vm.expectRevert("VR: secp prefix must be 0x02/0x03");
+        registry.register{ value: minStake }(bad, BLS_48, SIG_64, IPPORT_V1);
+    }
+
+    function test_register_rejects_same_x_other_parity() public {
+        // (x, 02) and (x, 03) are the same key pair: knowing k gives n-k, so
+        // one operator could register both if the uniqueness key were the whole
+        // 33-byte string.
+        vm.prank(V1);
+        registry.register{ value: minStake }(SECP_V1, BLS_48, SIG_64, IPPORT_V1);
+
+        vm.prank(V2);
+        vm.expectRevert("VR: secp pubkey collision");
+        registry.register{ value: minStake }(SECP_V1_ODD, BLS_48, SIG_64, IPPORT_V2);
+    }
+
+    function test_registered_key_is_returned_verbatim() public {
+        vm.prank(V1);
+        registry.register{ value: minStake }(SECP_V1_ODD, BLS_48, SIG_64, IPPORT_V1);
+
+        ValidatorRegistry.Validator memory v = registry.validators(V1);
+        assertEq(v.secpPubkey, SECP_V1_ODD, "33-byte key incl. prefix must survive storage");
+        assertEq(v.secpPubkey.length, 33);
     }
 
     function test_register_rejects_invalid_bls_length() public {
@@ -223,7 +258,7 @@ contract ValidatorRegistryTest is Test {
         _registerV2();
 
         vm.roll(EPOCH_LENGTH); // epoch 1, both active
-        (bytes32[] memory secps,,,) = registry.snapshot();
+        (bytes[] memory secps,,,) = registry.snapshot();
         assertEq(secps.length, 2);
 
         vm.prank(V1);
@@ -245,14 +280,14 @@ contract ValidatorRegistryTest is Test {
         _registerV2(); // V2 registers at epoch 1, effective epoch 2
         vm.roll(EPOCH_LENGTH * 2);
 
-        (bytes32[] memory secps,,,) = registry.snapshot();
+        (bytes[] memory secps,,,) = registry.snapshot();
         assertEq(secps.length, 2);
     }
 
     function test_snapshot_excludes_not_yet_effective() public {
         _registerV1();
         // Still at epoch 0 — V1 effective epoch is 1
-        (bytes32[] memory secps,,,) = registry.snapshot();
+        (bytes[] memory secps,,,) = registry.snapshot();
         assertEq(secps.length, 0);
     }
 
@@ -347,12 +382,7 @@ contract ValidatorRegistryTest is Test {
             vm.deal(op, 10_000 ether);
             vm.prank(op);
             registry.register{ value: minStake }(
-                bytes32(
-                    uint256(0xaaaa00000000000000000000000000000000000000000000000000000000) + i
-                ),
-                BLS_48,
-                SIG_64,
-                "filler:8000"
+                _key(i), BLS_48, SIG_64, "filler:8000"
             );
         }
         // 101st registration must fail
@@ -360,12 +390,7 @@ contract ValidatorRegistryTest is Test {
         vm.deal(op101, 10_000 ether);
         vm.prank(op101);
         vm.expectRevert("VR: registry full");
-        registry.register{ value: minStake }(
-            bytes32(uint256(0xaaaa00000000000000000000000000000000000000000000000000000000) + 101),
-            BLS_48,
-            SIG_64,
-            "filler:8000"
-        );
+        registry.register{ value: minStake }(_key(101), BLS_48, SIG_64, "filler:8000");
     }
 
     function test_full_lifecycle_register_serve_exit() public {
@@ -459,5 +484,10 @@ contract ValidatorRegistryTest is Test {
     function _registerV2() internal {
         vm.prank(V2);
         registry.register{ value: minStake }(SECP_V2, BLS_48, SIG_64, IPPORT_V2);
+    }
+
+    /// @dev A distinct 33-byte compressed key per seed (prefix 0x02 || x).
+    function _key(uint256 seed) internal pure returns (bytes memory) {
+        return abi.encodePacked(bytes1(0x02), bytes32(seed));
     }
 }

@@ -50,7 +50,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     /// @notice operator → validator 状态
     mapping(address => Validator) private _validators;
 
-    /// @notice secpPubkey → operator(防重复注册)
+    /// @notice secp pubkey 的 x 坐标 → operator(防重复注册)
     mapping(bytes32 => address) public override secpToOperator;
 
     /// @notice 主索引,for snapshot() — 含 active + pending exit
@@ -87,15 +87,23 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
 
     /// @inheritdoc IValidatorRegistry
     function register(
-        bytes32 secpPubkey,
+        bytes calldata secpPubkey,
         bytes calldata blsPubkey,
         bytes calldata nameRecordSig,
         string calldata ipPort
     ) external payable override nonReentrant {
         require(msg.value >= MIN_STAKE, "VR: stake below min");
-        require(_validators[msg.sender].secpPubkey == bytes32(0), "VR: already registered");
-        require(secpToOperator[secpPubkey] == address(0), "VR: secp pubkey collision");
-        require(secpPubkey != bytes32(0), "VR: zero secp pubkey");
+        require(_validators[msg.sender].secpPubkey.length == 0, "VR: already registered");
+        // 33-byte compressed secp256k1 pubkey: prefix 0x02/0x03 + 32-byte x.
+        // Storing all 33 bytes is what lets the chain recover the BFT node_id
+        // from the registry alone; a byte dropped here cannot be recovered by
+        // any amount of local configuration on a node that does not have it.
+        require(secpPubkey.length == 33, "VR: secp pubkey must be 33 bytes");
+        require(
+            secpPubkey[0] == 0x02 || secpPubkey[0] == 0x03, "VR: secp prefix must be 0x02/0x03"
+        );
+        bytes32 xCoord = _xCoord(secpPubkey);
+        require(secpToOperator[xCoord] == address(0), "VR: secp pubkey collision");
         require(blsPubkey.length == 48, "VR: bls pubkey must be 48 bytes");
         require(nameRecordSig.length == 64, "VR: sig must be 64 bytes");
         require(bytes(ipPort).length > 0 && bytes(ipPort).length <= 64, "VR: bad ipPort");
@@ -113,7 +121,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
             operator: msg.sender,
             ipPort: ipPort
         });
-        secpToOperator[secpPubkey] = msg.sender;
+        secpToOperator[xCoord] = msg.sender;
         activeOperators.push(msg.sender);
 
         emit ValidatorRegistered(msg.sender, secpPubkey, uint128(msg.value), effective);
@@ -122,7 +130,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     /// @inheritdoc IValidatorRegistry
     function requestExit() external override {
         Validator storage v = _validators[msg.sender];
-        require(v.secpPubkey != bytes32(0), "VR: not registered");
+        require(v.secpPubkey.length != 0, "VR: not registered");
         require(v.exitsAtEpoch == 0, "VR: already exiting");
 
         v.exitsAtEpoch = uint64(currentEpoch() + EXIT_NOTICE_EPOCHS);
@@ -132,16 +140,16 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
     /// @inheritdoc IValidatorRegistry
     function claimExit() external override nonReentrant {
         Validator storage v = _validators[msg.sender];
-        require(v.secpPubkey != bytes32(0), "VR: not registered");
+        require(v.secpPubkey.length != 0, "VR: not registered");
         require(v.exitsAtEpoch > 0, "VR: not requested exit");
         require(currentEpoch() >= v.exitsAtEpoch, "VR: notice period not over");
 
         uint128 amount = v.stake;
-        bytes32 secpPubkey = v.secpPubkey;
+        bytes32 xCoord = _xCoord(v.secpPubkey);
 
         // 删除存储 + 索引
         delete _validators[msg.sender];
-        delete secpToOperator[secpPubkey];
+        delete secpToOperator[xCoord];
         _removeFromActiveOperators(msg.sender);
 
         // 转 stake 给 operator(可能是 0,如果全被 slash 了)
@@ -159,7 +167,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
         onlySlashManager
     {
         Validator storage v = _validators[operator];
-        require(v.secpPubkey != bytes32(0), "VR: not registered");
+        require(v.secpPubkey.length != 0, "VR: not registered");
         require(amount > 0, "VR: zero slash");
 
         // 不允许 slash 超过当前 stake
@@ -190,7 +198,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
         view
         override
         returns (
-            bytes32[] memory secpPubkeys,
+            bytes[] memory secpPubkeys,
             bytes[] memory blsPubkeys,
             uint128[] memory stakes,
             string[] memory ipPorts
@@ -207,7 +215,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
             }
         }
 
-        secpPubkeys = new bytes32[](active);
+        secpPubkeys = new bytes[](active);
         blsPubkeys = new bytes[](active);
         stakes = new uint128[](active);
         ipPorts = new string[](active);
@@ -277,8 +285,26 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
 
     /// @dev validator 在指定 epoch 是否活跃(已注册生效 + 未退出)
     function _isActiveAt(Validator storage v, uint256 epoch) private view returns (bool) {
-        return v.secpPubkey != bytes32(0) && v.registeredAtEpoch <= epoch
+        return v.secpPubkey.length != 0 && v.registeredAtEpoch <= epoch
             && (v.exitsAtEpoch == 0 || v.exitsAtEpoch > epoch);
+    }
+
+    /// @dev The 32-byte x coordinate of a 33-byte compressed secp256k1 key.
+    ///      Used as the uniqueness key so that `(x, 02)` and `(x, 03)` — the two
+    ///      encodings of the same key pair, since knowing k gives you n-k —
+    ///      cannot occupy two registry slots.
+    function _xCoord(bytes calldata secpPubkey) private pure returns (bytes32 x) {
+        assembly {
+            x := calldataload(add(secpPubkey.offset, 1))
+        }
+    }
+
+    /// @dev Same, for a key already copied out of storage.
+    function _xCoord(bytes storage secpPubkey) private view returns (bytes32 x) {
+        bytes memory key = secpPubkey;
+        assembly {
+            x := mload(add(key, 33))
+        }
     }
 
     /// @dev 从 activeOperators 数组删除指定 operator(swap-and-pop O(N))

@@ -71,13 +71,24 @@ require(ok, "VR: transfer failed");
 
 ---
 
-#### 🔵 VR-L-01: `secpPubkey` 是 32-byte stripped 形式,无法独立反推 33-byte 完整 pubkey
+#### 🔵 VR-L-01: ~~`secpPubkey` 是 32-byte stripped 形式~~ ✅ RESOLVED 2026-12-08
 
-**位置:** Line 90
+**位置:** Line 90（旧版）
 
-**风险:** 链上只存 32 字节(去掉 0x02/0x03 prefix byte),Rust BFT 需要完整 33 字节做签名验证 → 需要 fallback `validators.toml` lookup(实测 V2 注册流程已确认这一依赖)。
+**问题:** 链上只存 32 字节(去掉 0x02/0x03 prefix byte),Rust BFT 需要完整 33 字节做签名验证 → 需要 fallback `validators.toml` lookup(实测 V2 注册流程已确认这一依赖)。
 
-**Audit 点:** 不是 vulnerability,但是 Y-parity 数据丢失的设计选择,审计应 confirm 主网 BFT 流程能可靠重建。
+**为什么这不是"设计选择"而是缺陷:** `(x, 02)` 与 `(x, 03)` 是同一私钥的两个点(k 与 n-k)。
+去掉 prefix 后,链上数据无法判断某个验证者用的是哪一个;而这个 bit 对**没有私钥**的节点
+无法从本地配置补回来——它只能来自验证者本人。等于验证者身份不可独立验证,主网只能靠
+本地文件凑合,而本地文件恰恰是主网不能用的东西。
+
+**修复:** `Validator.secpPubkey` 改为 `bytes`,强制 33 字节且 prefix 为 `0x02/0x03`;
+`secpToOperator` 改以 x 坐标为键(否则同一私钥的两个编码可占两个席位),
+`snapshot()` 返回 `bytes[]`。Rust 侧 `node_id` 同步为 `[u8; 33]`,解码时校验长度与前缀,
+32 字节旧格式直接报错而不是静默截断。`BootstrapValidators.s.sol` /
+`RegisterValidator47.s.sol` 的公钥常量也改为完整 33 字节。
+回归钉子:`test_registered_key_is_returned_verbatim`、`test_register_rejects_same_x_other_parity`、
+`registry_decode_produces_one_validator_with_full_key`。
 
 ---
 

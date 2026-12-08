@@ -80,9 +80,14 @@ lives in `lib.rs`.
 
 **M-10**: `TriedbReader::try_new_with_fallback` plus a chain-id gate in
 `main.rs`. Mainnet reads the validator set from the execution DB and refuses to
-start if it cannot; testnet/devnet may fall back to `validators.toml`. Mainnet
-has no on-chain valset source yet (`try_new_with_meritium` / ValidatorRegistry
-is still unwired — see M-06), so this is a fail-closed stopgap, not a fix.
+start if it cannot; testnet/devnet may fall back to `validators.toml`.
+
+**C4 (2026-12-08)**: the on-chain source is now wired. With
+`[meritium].validator_registry_address` set, `main.rs` calls
+`try_new_with_meritium` and the `ValsetFn` in `monad-node/src/meritium_valset.rs`
+decodes `ValidatorRegistry` storage through the handle the state backend
+already owns. Mainnet refuses to start without that address; the local
+`validators.toml` fallback stays compiled in only for non-mainnet chain ids.
 
 ### `monad-node/src/state.rs`, `monad-node-config/src/meritium.rs`
 

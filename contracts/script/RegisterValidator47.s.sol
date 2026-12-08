@@ -37,11 +37,11 @@ contract RegisterValidator47 is Script {
         registry = ValidatorRegistry(registryAddr);
     }
 
-    /// @dev 47-standby secp pubkey, prefix-stripped (0x02 dropped per BootstrapValidators
-    /// convention) 原 33B: 0x023994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91
-    /// 去 prefix: 0x3994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91
-    bytes32 internal constant V2_SECP =
-        0x3994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91;
+    /// @dev 47-standby secp pubkey — the full 33-byte compressed key, prefix included.
+    /// Stripping it used to be "the convention"; it silently cost the parity bit of
+    /// the BFT node_id.
+    bytes internal constant V2_SECP =
+        hex"023994a4b7c22fb7761564634d3a5dbcf211119e0da2fd71d11db8fae0743b6c91";
 
     /// @dev 47-standby BLS12-381 pubkey (48 bytes)
     bytes internal constant V2_BLS =

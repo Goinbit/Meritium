@@ -51,11 +51,12 @@ contract BootstrapValidators is Script {
     // NameRecord 用 sign-name-record 工具(见 monad-peer-discovery/examples)
     // =========================================================================
 
-    /// @dev validator-1 secp pubkey (33-byte compressed → 32-byte stripped of prefix 0x02/0x03)
-    /// 原始: 0x026fd7084518248779cea9c70c42da20d9f416c1918a519ac37fadb9eadf0175cd
-    /// 去 prefix 后: 0x6fd7084518248779cea9c70c42da20d9f416c1918a519ac37fadb9eadf0175cd
-    bytes32 internal constant V1_SECP =
-        0x6fd7084518248779cea9c70c42da20d9f416c1918a519ac37fadb9eadf0175cd;
+    /// @dev validator-1 secp pubkey — the full 33-byte compressed key.
+    /// The registry stores all 33 bytes because that is the BFT node_id;
+    /// stripping the 0x02/0x03 prefix loses the parity bit and no amount of
+    /// local configuration can put it back on a machine that lacks the key.
+    bytes internal constant V1_SECP =
+        hex"026fd7084518248779cea9c70c42da20d9f416c1918a519ac37fadb9eadf0175cd";
 
     /// @dev validator-1 BLS12-381 pubkey (48 bytes)
     bytes internal constant V1_BLS =

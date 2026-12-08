@@ -416,6 +416,47 @@ else
   sed -n '1,40p' /tmp/meritium-protocol-manifest.out || true
 fi
 
+# ---------------------------------------------------------------------------
+# C4 (M-06/M-10 tail): the validator set has to come from the chain.
+#
+# The failure mode these checks exist for is a scaffold that looks finished:
+# `try_new_with_meritium` and `validator_set_at_epoch` both existed for months
+# while nothing called them, so a mainnet node had no validator source at all
+# and would have halted at the first epoch boundary. Presence of the function is
+# not the property we care about; the call site is.
+# ---------------------------------------------------------------------------
+check_has_match \
+  "C4: monad-node actually opens the reader with the on-chain valset source" \
+  "try_new_with_meritium" \
+  monad-fork/monad-bft/monad-node/src/main.rs
+
+check_has_match \
+  "C4: mainnet config requires a ValidatorRegistry address" \
+  "validator_registry_address\.is_none\(\)" \
+  monad-fork/monad-bft/monad-node/src/state.rs
+
+check_has_match \
+  "C4: valset closure decodes ValidatorRegistry storage" \
+  "read_validator_set" \
+  monad-fork/monad-bft/monad-node/src/meritium_valset.rs
+
+# The full 33-byte compressed key must survive the round trip. A 32-byte key is
+# lossy (0x02||x and 0x03||x are the same key pair), so a regression here means
+# the chain cannot identify a validator that is registered on it.
+check_has_match \
+  "C4: registry stores 33-byte compressed secp keys" \
+  "require\(secpPubkey\.length == 33" \
+  contracts/src/ValidatorRegistry.sol
+
+check_has_match \
+  "C4: Rust valset decoder keeps 33 bytes" \
+  "pub node_id: \[u8; 33\]" \
+  chain/meritium-node/src/validator_registry.rs
+
+check_no_match \
+  "C4: no 32-byte prefix-stripped secp key left in the registry contract or scripts" \
+  "bytes32[[:space:]]+secpPubkey[[:space:]]*;|bytes32 internal constant V[12]_SECP" \
+  contracts/src/ValidatorRegistry.sol contracts/src/IValidatorRegistry.sol contracts/script contracts/test
 
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then

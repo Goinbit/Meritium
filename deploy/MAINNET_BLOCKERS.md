@@ -224,6 +224,8 @@
   - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs`（epoch 边界读取/验证者集切换路径需与实际配置联动验证）
 - **现状（2026-11-13，确认推进）**:
   - 已按 O-007 授权执行 **Option B 代码配置恢复**：移除 `1_000_000` workaround，mainnet/testnet 目标 epoch 恢复为 `50_000`；`deploy/mainnet/waivers/active.md` 中 M-06 waiver 已移除。
+  - 2026-12-08：C4 的链上验证者集来源已接线（`monad-node` → `ValidatorRegistry`，
+    见 M-10 的 "C4 已接线"）。episode 边界现在**有数据源**，不再是"读不到验证者集"。
   - **尚未形成闭环证据**：需在可用 testnet/devnet 环境完成 epoch-boundary 验证（ValidatorRegistry/epoch-end snapshot/validator-set transition、跨多 epoch、重启/恢复、与 H-05/H-07 联动场景）后方可标记 RESOLVED。
   - 在验证证据缺失前，不应宣称主网 epoch 语义已安全验证。
 - **验证（当前）**:
@@ -258,8 +260,24 @@
   - `main.rs` 补 `confirmation_depth_blocks: 0`，并在注释里写明"没有 `[meritium]` 配置项，改成别的值会静默改变奖励索引延迟"。
   - 镜像与已应用文件保持字节一致（`cp` 回去）。
 - **验证**: submodule commit `2a4cefd`；以 `Build Evidence` 的 rust job 变绿为准（`cargo check` 在 macOS arm64 上无法跑这几个 crate）。
-- **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网走 `TriedbReader::try_new`，链上验证者集为空就是空（启动日志打印 `mainnet: no triedb validator-set fallback; relying on on-chain ValidatorRegistry only`）。这样本地文件不可能在主网静默顶替链上验证者集。
-- **仍未完成（C4）**: `try_new_with_meritium` + ValidatorRegistry 存储读取的 valset_fn 仍未接线（补丁里已有函数、从未被调用）。主网目前是"严格但无链上数据源"——C4 落地前主网无法从链上得到验证者集，因此该项仍是主网阻塞。
+- **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网不读本地文件。这样本地文件不可能在主网静默顶替链上验证者集。
+- **C4 已接线（2026-12-08）**: 主网的验证者集来源落地，三级路径变成
+  `ValidatorRegistry` 存储 → triedb FFI → 空（主网无本地兜底）。
+  - `chain/meritium-node/src/validator_registry.rs`：新增 `read_validator_set(registry_address, &dyn StorageReader, epoch)`，
+    使调用方可以借用自己已持有的 triedb handle（`ValsetFn` 的 `ValsetTriedbAccess`），
+    不必打开第二个 `TriedbHandle`（同线程第二个 handle 会触发 `monad::async::AsyncIO` 断言）。
+  - `monad-fork/monad-bft/monad-node/src/meritium_valset.rs`（新建）：`registry_valset_fn(address)`，
+    解码失败/空注册表时返回 `None` 走既有兜底，而不是静默停链。
+  - `main.rs`：配置了 `[meritium].validator_registry_address` 就调 `TriedbReader::try_new_with_meritium`
+    （此前这个函数存在但从未被调用）。
+  - `state.rs`：**主网缺少该地址直接拒绝启动**（否则第一个 epoch 边界必然 `EmptyValidatorSet`）。
+  - 同时修正合约侧一个真实缺陷：`Validator.secpPubkey` 由 32 字节（去 prefix）改为完整
+    33 字节（`0x02/0x03 ‖ x`）。前者有损——`(x,02)` 与 `(x,03)` 是同一私钥的两个点，
+    去掉 prefix 后链上再也无法还原 node_id，而这个 bit 无法从本地配置补回来。
+    `secpToOperator` 改以 x 坐标为键，防止一人占两席。
+- **验证**: `forge test` 368/368；`cargo test --lib validator_registry::` 11/11（含完整存储布局
+  round-trip）；`check-mainnet-blockers.sh` 60/60，其中 6 条为 C4 断言，包含"`try_new_with_meritium`
+  真的被调用"。**仍未完成**：epoch 边界运行证据 —— 见 M-06。
 
 ### M-11. 打开 reward-signal 索引器会让链在第一个块停住 🟡 GUARDED / B-1 ✅ DONE (发现于 2026-12-05, B-1 完成 2026-12-06)
 - **触发条件**: `[meritium]` 里同时设置 `task_market_address` + `reward_signal_rpc_url`

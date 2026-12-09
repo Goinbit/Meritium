@@ -130,6 +130,27 @@ except Exception:
     pass' 2>/dev/null || true
 }
 
+# Is the pid in this devnet's pidfile still alive?
+#
+# Deliberately weaker than `pid_of`: no command-line check. The start loop must
+# not use the stronger one. `/proc/<pid>/cmdline` is empty between the fork and
+# the exec that fills it in, so a check made in the first milliseconds after
+# `&` can see "alive but nameless" and report a healthy process as dead. That
+# is not hypothetical: the 2026-12-07 scheduled smoke run died with
+# "monad-node exited before creating the statesync socket" in the same second
+# the node wrote its first log line — the script gave up before the exec had
+# landed. A fresh pidfile carries no stale-PID risk, so the name check buys
+# nothing here and costs a false negative.
+pid_alive() {
+  local f pid
+  f="$(sock_path "$1.pid")"
+  [[ -f "$f" ]] || return 1
+  pid="$(cat "$f" 2>/dev/null || true)"
+  [[ -n "$pid" ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  printf '%s' "$pid"
+}
+
 pid_of() {
   local f pid
   f="$(sock_path "$1.pid")"
@@ -414,8 +435,9 @@ start_node() {
   local i
   for i in $(seq 1 45); do
     [[ -S "$statesync" ]] && break
-    if ! pid_of monad-node >/dev/null; then
+    if ! pid_alive monad-node >/dev/null; then
       tail -n 40 "$DEVNET_DIR/logs/monad-node.log" >&2 || true
+      ps -o pid,ppid,stat,etime,cmd -p "$(cat "$(sock_path monad-node.pid)" 2>/dev/null)" >&2 2>/dev/null || true
       die "monad-node exited before creating the statesync socket"
     fi
     sleep 1

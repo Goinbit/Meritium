@@ -80,6 +80,7 @@ that builds releases (`ubuntu-24.04`, x86-64, AVX2):
 | Blocks produced | 44 (`31 -> 44` in a 5 s sample, ~2.5 blocks/s) |
 | `verify` result | every balance equals the scheduled amount, total `132.000000 MTC = 3 × 44` |
 | Re-run at `fb53d691` | [47622096400](https://github.com/Goinbit/Meritium/actions/runs/47622096400) — 47 blocks, `141.000000 MTC = 3 × 47`, and `status` reported 3/3 processes |
+| Re-run at `e888f63` (C4 wiring) | [48283749210](https://github.com/Goinbit/Meritium/actions/runs/48283749210) — 47 blocks, `141.000000 MTC = 3 × 47`, `status` 3/3; build evidence [48279604770](https://github.com/Goinbit/Meritium/actions/runs/48279604770) 4/4 |
 
 ```
 block 44, balances read at that height
@@ -199,6 +200,10 @@ rebuilding.
 
 Caveats that still apply to the current artifact: it carries the placeholder VRF
 (M-02) and the `epoch_length=1_000_000` workaround (M-06), it has no third-party
-security audit (see `deploy/MAINNET_BLOCKERS.md`), and mainnet still has no
-on-chain validator-set source (M-10 is a fail-closed stopgap). It is suitable
+security audit (see `deploy/MAINNET_BLOCKERS.md`), and it was built before C4
+wired the on-chain `ValidatorRegistry` into the BFT validator set (`e888f63`,
+2026-12-09; compile + devnet evidence in
+[`docs/evidence/2026-12-09-c4-wiring.md`](../docs/evidence/2026-12-09-c4-wiring.md)).
+The source tree now has that path; these artifact bytes do not. A mainnet
+artifact needs a rebuild from a C4 commit, on top of the audit. It is suitable
 for a devnet/seed-validator trial, **not** for mainnet value.

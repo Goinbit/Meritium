@@ -46,9 +46,21 @@ PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
 
 It has been repeated since: run
 [47622096400](https://github.com/Goinbit/Meritium/actions/runs/47622096400)
-at commit `fb53d691` reached 47 blocks with `141.000000 = 3 × 47`. Two runs
+at commit `fb53d691` reached 47 blocks with `141.000000 = 3 × 47`, and run
+[48283749210](https://github.com/Goinbit/Meritium/actions/runs/48283749210)
+at commit `e888f63` — the commit that wires the on-chain `ValidatorRegistry`
+into the validator set — reached the same 47 blocks and the same equality. Its
+build evidence is [48279604770](https://github.com/Goinbit/Meritium/actions/runs/48279604770)
+(4/4 green, and the only job that compiles `monad-node` at all). Two runs
 agreeing is worth more than one succeeding — a single pass can be a coincidence
 of timing.
+
+One caveat, because the badge is part of the evidence: the *scheduled* run on
+2026-12-07 failed while booting, not while verifying — `devnet.sh` declared a
+live `monad-node` dead because `/proc/<pid>/cmdline` is empty between fork and
+exec and the check greps it. The chain booted on both sides of that run. The
+fix and the reasoning are in
+[`docs/evidence/2026-12-09-c4-wiring.md`](evidence/2026-12-09-c4-wiring.md).
 
 Four things to note about that log, because a log is only evidence if you know
 what it is evidence *of*:
@@ -168,7 +180,8 @@ engine, not by a monitoring script.
 
 | Claim | Status |
 |---|---|
-| A chain boots from this source on Linux x86-64 and produces blocks | **proven** — run 47619359865, 44 blocks |
+| A chain boots from this source on Linux x86-64 and produces blocks | **proven** — run 47619359865, 44 blocks; again at the C4 commit `e888f63`, run 48283749210, 47 blocks |
+| `monad-node` compiles (the binary, not just its crates) | **proven** — Build Evidence 48279604770 (at the C4 commit) and 47619362539, both 4/4 green |
 | Every block pays exactly 3 MTC as 5 × 0.594 + 0.03 | **proven** on that run, to the wei |
 | The execution layer rejects blocks that pay something else | **proven** on the live chain (it accepted all 44) and by `validate_monad_block_test` — 20 typed cases × 11 trait revisions = 220, including `over_emission_by_one_wei_is_rejected`, `under_emission_by_one_wei_is_rejected`, `extra_reward_txn_is_rejected`, `missing_protocol_fund_is_rejected`, `reward_to_unknown_wallet_is_rejected`, `value_on_non_reward_system_contract_is_rejected` |
 | Multi-validator BFT under a faulty peer | **not proven** |

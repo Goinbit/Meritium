@@ -247,7 +247,7 @@
 
 ---
 
-### M-10. `monad-node` 二进制无法编译（B1 补丁从未落地）🟡 CODE FIXED / CI 验证中 (2026-12-04)
+### M-10. `monad-node` 二进制无法编译（B1 补丁从未落地）✅ RESOLVED (2026-12-09)
 - **发现方式**: `Build Evidence` 的 `monad-bft Rust crates + integrated node build` job（唯一会真正构建 `monad-node` / `monad-rpc` 的地方）报出两个硬错误：
   - `monad-node/src/main.rs:425`: `no function or associated item named 'try_new_with_fallback' found for struct 'TriedbReader'`
   - `monad-node/src/main.rs:187`: `missing field 'confirmation_depth_blocks' in initializer of 'TaskRewardSignalIndexPolicy'`
@@ -260,6 +260,14 @@
   - `main.rs` 补 `confirmation_depth_blocks: 0`，并在注释里写明"没有 `[meritium]` 配置项，改成别的值会静默改变奖励索引延迟"。
   - 镜像与已应用文件保持字节一致（`cp` 回去）。
 - **验证**: submodule commit `2a4cefd`；以 `Build Evidence` 的 rust job 变绿为准（`cargo check` 在 macOS arm64 上无法跑这几个 crate）。
+- **闭环（2026-12-09）**: `Build Evidence` run
+  [48279604770](https://github.com/Goinbit/Meritium/actions/runs/48279604770) 在
+  `e888f63` 上 4/4 全绿，其中 `monad-bft Rust crates + integrated node build`
+  真正构建出 `monad-node` / `monad-rpc`。同一 commit 的 `Devnet Smoke`
+  run [48283749210](https://github.com/Goinbit/Meritium/actions/runs/48283749210)
+  把链跑起来并逐笔对账（47 块，`141 MTC = 3 × 47`），证明二进制不仅编得过、还能出块。
+  细节与过程中修掉的两个失败见
+  [`docs/evidence/2026-12-09-c4-wiring.md`](../docs/evidence/2026-12-09-c4-wiring.md)。
 - **主网兜底策略（2026-12-04 决策：按 chain_id 分流）**: `main.rs` 只在 `chain_id != MERITIUM_MAINNET_CHAIN_ID(888)` 时构建并传入 `validators.toml` 兜底；主网不读本地文件。这样本地文件不可能在主网静默顶替链上验证者集。
 - **C4 已接线（2026-12-08）**: 主网的验证者集来源落地，三级路径变成
   `ValidatorRegistry` 存储 → triedb FFI → 空（主网无本地兜底）。

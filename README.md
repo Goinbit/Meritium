@@ -43,7 +43,7 @@ All systems must assume that:
 |----|------|
 | 公网主网 | **没有**。chain id 888 的 genesis、合约、部署脚本已就绪,但没有对外提供 RPC。 |
 | 测试网 | **已退役**。2026-04 的测试网实例被回收,链上历史数据与快照均不可再取;文中所有块高/余额/守恒数字**无法由第三方复核**。 |
-| 一键 devnet | **已真机验证**(2026-12-06,run `47622096400`):单验证者链出块至 47,`verify` 逐笔对账 141 MTC = 3 × 47,精确到 wei;周一自动重跑。见下方「本地跑一条链」。 |
+| 一键 devnet | **已真机验证**(最近一次 2026-12-09,run `48283749210`):单验证者链出块至 47,`verify` 逐笔对账 141 MTC = 3 × 47,精确到 wei;周一自动重跑。见下方「本地跑一条链」。 |
 | 第三方安全审计 | **未做**。内部多角色审计已完成,外部审计尚未签约。 |
 | 代码 | **可用**。可编译、可跑测试、可本地起 devnet。x86-64 + AVX2 是硬要求(`keccak_impl.S`),Apple Silicon 无法运行。 |
 | 主网剩余阻塞 | 见 [`deploy/MAINNET_BLOCKERS.md`](deploy/MAINNET_BLOCKERS.md),每条都附复现命令。 |
@@ -107,7 +107,10 @@ PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
 (5 × 0.594 + 0.03 = 3 MTC/块,141 = 3 × 47)。C++ 执行层只接受金额与它自己
 计算出的排放表完全相等的块(M-11 B-1),所以 `verify` 的 OK 同时证明了生成端与
 校验端一致。同一件事在 commit `4fd824d8` 上跑过一次(run `47619359865`,44 块),
-原始输出存于 [`docs/evidence/2026-12-06-devnet-boot.md`](docs/evidence/2026-12-06-devnet-boot.md)
+又在带 C4(链上 `ValidatorRegistry` → BFT 验证者集)的 commit `e888f63` 上跑过一次
+(run [`48283749210`](https://github.com/Goinbit/Meritium/actions/runs/48283749210),
+47 块、同样的 141 = 3 × 47),原始输出与两次的构建证据存于
+[`docs/evidence/2026-12-09-c4-wiring.md`](docs/evidence/2026-12-09-c4-wiring.md)
 ——**重复跑得出同样的等式,比单次成功值钱**。
 
 这条链**不是**主网,也不是 2026-04 那条已退役的测试网:数据默认落在

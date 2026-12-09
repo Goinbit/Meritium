@@ -290,6 +290,15 @@ jobs:
         run: |
           cargo test -p monad-node-config -p monad-system-calls -p monad-chain-config --lib
 
+      # The devnet epoch override is a TOML file read by `MonadChainConfig`,
+      # whose fields use `deny_unknown_fields` without `default`: a renamed
+      # field is a startup error that only a 30-minute devnet run would show.
+      # This parses the real file with the real type.
+      - name: Test devnet chain-config override parses
+        working-directory: monad-fork/monad-bft
+        run: |
+          cargo test -p monad-chain-config --test devnet_override
+
       - name: Check txpool crates
         working-directory: monad-fork/monad-bft
         run: |

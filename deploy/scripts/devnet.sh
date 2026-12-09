@@ -4,6 +4,9 @@
 #
 #   ./deploy/scripts/devnet.sh up        start a 1-validator chain with RPC
 #   ./deploy/scripts/devnet.sh verify    prove the emission schedule is running
+#   ./deploy/scripts/devnet.sh verify-epoch
+#                                        wait for 3 epoch boundaries and check
+#                                        the node crossed them without dying
 #   ./deploy/scripts/devnet.sh status    height + balances right now
 #   ./deploy/scripts/devnet.sh logs      tail the three process logs
 #   ./deploy/scripts/devnet.sh down      graceful stop
@@ -59,11 +62,24 @@ DEVNET_DIR="${DEVNET_DIR:-$HOME/.meritium/devnet}"
 RUN_DIR="${RUN_DIR:-${TMPDIR:-/tmp}/meritium-devnet-$(id -u)}"
 RPC_ADDR="${RPC_ADDR:-127.0.0.1}"
 RPC_PORT="${RPC_PORT:-8545}"
-CHAIN_ID="${CHAIN_ID:-20260401}"
+CHAIN_ID="${CHAIN_ID:-20260402}"
 BENEFICIARY="${BENEFICIARY:-0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA}"
 WAIT_SECONDS="${WAIT_SECONDS:-90}"
 MIN_BLOCKS="${MIN_BLOCKS:-10}"
 SAMPLE_SECONDS="${SAMPLE_SECONDS:-5}"
+# `verify-epoch` waits for 3 * epoch_length blocks. With the 64-block epoch in
+# the override file that is ~95 s of chain; the deadline is generous because a
+# cold CI runner spends its first seconds on huge pages and the C++ engine.
+EPOCH_WAIT_SECONDS="${EPOCH_WAIT_SECONDS:-300}"
+
+# Why the devnet has its own chain id: `monad-node --devnet-chain-config-override`
+# is only honoured for chain ids 20143 and 20260402, and only the latter is
+# Meritium's. Until 2026-12-09 the C++ `monad_devnet` reported 20260401 — the
+# same number as the Meritium *testnet* — so a devnet could never take an
+# override and its epoch length was stuck at 50,000 blocks. That is why
+# `epoch_length=1_000_000` (M-06) had no runtime evidence: waiting for one
+# boundary took hours, so nobody ever ran one.
+DEVNET_CHAIN_CONFIG="$ROOT/deploy/config/devnet/chain-config.override.toml"
 
 MONAD_BIN="${MONAD_BIN:-$MONAD_FORK/build/cmd/monad}"
 MONAD_MPT_BIN="${MONAD_MPT_BIN:-$MONAD_FORK/build/category/mpt/monad-mpt}"
@@ -307,6 +323,20 @@ seed_config() {
   cp "$FIXTURES/id-bls" "$DEVNET_DIR/config/id-bls"
   chmod 600 "$DEVNET_DIR/config/id-secp" "$DEVNET_DIR/config/id-bls"
 
+  # The epoch length is the whole point of the devnet's own chain id: mainnet
+  # and testnet run 50,000-block epochs (~6.5 h), so the boundary path — the one
+  # that asks the execution DB for the next validator set — cannot be exercised
+  # in a test. The override shortens it to 64 blocks. `monad-node` refuses the
+  # file for any chain id except the devnet's, so this cannot leak into a real
+  # network's epoch arithmetic.
+  if [[ "$CHAIN_ID" == "20260402" ]]; then
+    [[ -f "$DEVNET_CHAIN_CONFIG" ]] \
+      || die "missing $DEVNET_CHAIN_CONFIG (the devnet epoch-length override)"
+    cp "$DEVNET_CHAIN_CONFIG" "$DEVNET_DIR/config/chain-config.override.toml"
+  else
+    rm -f "$DEVNET_DIR/config/chain-config.override.toml"
+  fi
+
   # Patch only the fields a devnet needs to differ on. self_address /
   # self_auth_port / self_name_record_sig are left alone on purpose: the
   # signature is bound to the address and port, so editing either invalidates it
@@ -411,6 +441,22 @@ start_node() {
   control="$(sock_path control.ipc)"
   rm -f "$statesync" "$mempool" "$control"
 
+  # A data dir seeded for another chain id cannot be rescued by editing one
+  # field: the triedb's genesis, the forkpoint and the ledger were written for
+  # the old id. Say so here instead of letting `monad-node` fail with a chain-id
+  # mismatch three steps later.
+  local seeded_chain
+  seeded_chain="$(python3 -c 'import sys,tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["chain_id"])' "$cfg")"
+  [[ "$seeded_chain" == "$CHAIN_ID" ]] \
+    || die "node.toml says chain_id=$seeded_chain but this script is configured for $CHAIN_ID.
+The chain data in $DEVNET_DIR was created for the other id. Run '$0 reset' to start over."
+
+  local -a override_args=()
+  if [[ -f "$DEVNET_DIR/config/chain-config.override.toml" ]]; then
+    override_args=(--devnet-chain-config-override "$DEVNET_DIR/config/chain-config.override.toml")
+  fi
+
   : > "$DEVNET_DIR/logs/monad-node.log"
   : > "$DEVNET_DIR/logs/monad-exec.log"
   : > "$DEVNET_DIR/logs/monad-rpc.log"
@@ -429,6 +475,7 @@ start_node() {
       --control-panel-ipc-path "$control" \
       --statesync-ipc-path "$statesync" \
       --persisted-peers-path "$DEVNET_DIR/data/peers.json" \
+      "${override_args[@]}" \
       > "$DEVNET_DIR/logs/monad-node.log" 2>&1 &
   echo $! > "$(sock_path monad-node.pid)"
 
@@ -612,10 +659,14 @@ cmd_reset() {
   cmd_down
   log "wiping chain data in $DEVNET_DIR"
   rm -rf "$DEVNET_DIR/triedb" "$DEVNET_DIR/data" "$DEVNET_DIR/logs"
-  # config/ is kept: it holds the fixture keys and the patched node.toml. A
-  # wiped triedb means BFT must restart from the genesis forkpoint, which
+  # config/ is kept: it holds the fixture keys. The `.seeded` marker is removed
+  # so `seed_config` re-patches node.toml for this script's chain id; a dir
+  # seeded before the devnet had its own id would otherwise keep the old one and
+  # the node would refuse the epoch override.
+  rm -f "$DEVNET_DIR/config/.seeded"
+  # A wiped triedb means BFT must restart from the genesis forkpoint, which
   # forkpoint.genesis.toml already is — unless the node rewrote it while
-  # running, which is why it is re-copied from the fixtures here.
+  # running, which is why it is re-copied here.
   mkdir -p "$DEVNET_DIR/config" "$DEVNET_DIR/triedb"
   cp "$FIXTURES/forkpoint.genesis.toml" "$DEVNET_DIR/config/forkpoint.genesis.toml"
   cmd_up
@@ -692,25 +743,12 @@ for name, account in wallets:
 PY
 }
 
-cmd_verify() {
-  # Talks to the running chain over RPC only — deliberately not `preflight`,
-  # which would demand the four binaries at their default paths. Whoever started
-  # the devnet with MONAD_BIN=/elsewhere must still be able to check it.
-  preflight_platform
-  local height before after
-  height="$(block_number)"
-  [[ -n "$height" ]] || die "RPC unavailable at http://${RPC_ADDR}:${RPC_PORT} — is the devnet up?"
-  [[ "$height" -ge "$MIN_BLOCKS" ]] || die "only $height blocks so far, need at least ${MIN_BLOCKS} for a meaningful check (MIN_BLOCKS)"
-
-  # Prove it is still moving, not just that it moved.
-  before="$height"
-  sleep "$SAMPLE_SECONDS"
-  after="$(block_number)"
-  [[ -n "$after" && "$after" -gt "$before" ]] \
-    || die "block height did not advance in ${SAMPLE_SECONDS}s ($before -> ${after:-unknown})"
-
-  # Balances are read at one fixed block so the check is not racing the chain.
-  python3 - "$RPC_ADDR" "$RPC_PORT" "$after" "$PER_AGENT_WEI" "$FUND_WEI" "$TOTAL_WEI" <<'PY'
+# Reads every wallet at one fixed height and asserts exact equality with the
+# schedule (and the 3 MTC conservation identity). Exits non-zero on any
+# mismatch, so callers can use it as a gate.
+reconcile_emission() {
+  local height="$1"
+  python3 - "$RPC_ADDR" "$RPC_PORT" "$height" "$PER_AGENT_WEI" "$FUND_WEI" "$TOTAL_WEI" <<'PY'
 import json, sys, urllib.request
 
 addr, port, height = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
@@ -782,8 +820,125 @@ print("PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to 
 print("      protocol fund, and the C++ execution layer accepted each block only")
 print("      because the amounts matched the schedule it computed itself (M-11 B-1).")
 PY
+}
+
+cmd_verify() {
+  # Talks to the running chain over RPC only — deliberately not `preflight`,
+  # which would demand the four binaries at their default paths. Whoever started
+  # the devnet with MONAD_BIN=/elsewhere must still be able to check it.
+  preflight_platform
+  local height before after
+  height="$(block_number)"
+  [[ -n "$height" ]] || die "RPC unavailable at http://${RPC_ADDR}:${RPC_PORT} — is the devnet up?"
+  [[ "$height" -ge "$MIN_BLOCKS" ]] || die "only $height blocks so far, need at least ${MIN_BLOCKS} for a meaningful check (MIN_BLOCKS)"
+
+  # Prove it is still moving, not just that it moved.
+  before="$height"
+  sleep "$SAMPLE_SECONDS"
+  after="$(block_number)"
+  [[ -n "$after" && "$after" -gt "$before" ]] \
+    || die "block height did not advance in ${SAMPLE_SECONDS}s ($before -> ${after:-unknown})"
+
+  # Balances are read at one fixed block so the check is not racing the chain.
+  reconcile_emission "$after"
 
   log "block growth: $before -> $after over ${SAMPLE_SECONDS}s"
+}
+
+# M-06 evidence, devnet half: make the epoch boundary actually happen and show
+# the node survives it.
+#
+# What this proves: the boundary is detected on a live chain, the next epoch's
+# validator set is fetched and installed, and block production plus emissions
+# continue across it. That code path is where `EmptyValidatorSet` and
+# `todo!("handle non-existent validatorset…")` live, and until the devnet got
+# its own chain id no chain had ever executed it (M-06).
+#
+# What it does NOT prove: that the set came from the on-chain ValidatorRegistry.
+# A devnet has no registry deployed, so the read falls through to the boot-time
+# set — the log line it asserts is the fallback warning, and the run prints it
+# so nobody can mistake this for registry evidence. That half needs a deployed
+# registry and is tracked separately in deploy/MAINNET_BLOCKERS.md.
+cmd_verify_epoch() {
+  preflight_platform
+  local override epoch height wanted deadline reads fallback chain_id_hex node_log
+  override="$DEVNET_DIR/config/chain-config.override.toml"
+  [[ -f "$override" ]] || die "no epoch override at $override — run '$0 seed' (or '$0 up') first.
+Without it the chain runs 50,000-block epochs and no boundary can be observed."
+  epoch="$(python3 -c 'import sys,tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["epoch_length"])' "$override")"
+  [[ "$epoch" =~ ^[0-9]+$ && "$epoch" -gt 0 ]] || die "epoch_length in $override is not a positive integer: '$epoch'"
+
+  # Three boundaries, not one: a single crossing can be a coincidence of timing
+  # (e.g. the node happened to restart at the right height). The third shows the
+  # mechanism repeats.
+  wanted=$(( epoch * 3 ))
+  deadline=$(( $(date +%s) + EPOCH_WAIT_SECONDS ))
+
+  log "waiting for block ${wanted} (3 x epoch_length=${epoch}) — deadline ${EPOCH_WAIT_SECONDS}s"
+  while [[ $(date +%s) -lt $deadline ]]; do
+    height="$(block_number)"
+    if [[ -n "$height" && "$height" -ge "$wanted" ]]; then
+      break
+    fi
+    if ! pid_alive monad-node >/dev/null; then
+      tail -n 40 "$DEVNET_DIR/logs/monad-node.log" >&2 2>/dev/null || true
+      die "monad-node died before block ${wanted} (at ${height:-unknown}) — see the log above"
+    fi
+    sleep 2
+  done
+  height="$(block_number)"
+  [[ -n "$height" && "$height" -ge "$wanted" ]] \
+    || die "only reached block ${height:-unknown} in ${EPOCH_WAIT_SECONDS}s, need ${wanted} for 3 boundaries"
+
+  chain_id_hex="$(rpc eth_chainId '[]' 2>/dev/null \
+    | python3 -c 'import sys,json
+try:
+    print(int(json.load(sys.stdin)["result"], 16))
+except Exception:
+    pass' 2>/dev/null || true)"
+  [[ "$chain_id_hex" == "$CHAIN_ID" ]] \
+    || die "chain reports id '${chain_id_hex:-unknown}', expected ${CHAIN_ID}.
+The override is only honoured for the devnet id, so the epoch length in force is
+not the one this check assumes."
+
+  node_log="$DEVNET_DIR/logs/monad-node.log"
+  reads="$(grep -c 'read next validator set from triedb' "$node_log" 2>/dev/null || true)"
+  fallback="$(grep -c 'using boot-time fallback' "$node_log" 2>/dev/null || true)"
+
+  if [[ "${reads:-0}" -lt 3 ]]; then
+    echo "--- last 40 lines of monad-node.log ---" >&2
+    tail -n 40 "$node_log" >&2 || true
+    die "found ${reads:-0} epoch-boundary validator-set reads, expected at least 3 by block ${height}.
+If the log has no INFO lines at all, RUST_LOG was not 'info' (this script sets it by default)."
+  fi
+  [[ "${fallback:-0}" -ge 3 ]] \
+    || die "only ${fallback:-0} boot-time fallback reads — the boundary fetch and the fallback normally log together, so one of them did not happen"
+
+  if grep -q 'fallback_len=0' "$node_log"; then
+    die "the fallback validator set was empty (fallback_len=0); the chain will panic at the next boundary"
+  fi
+
+  # The boundary must not cost a block's emission: same equality as `verify`,
+  # read at the height that is already past three boundaries.
+  reconcile_emission "$height"
+
+  echo
+  echo "epoch boundary check"
+  echo "  epoch length       : ${epoch} blocks (deploy/config/devnet/chain-config.override.toml)"
+  echo "  block height       : ${height} (${height} / ${epoch} = $(( height / epoch )) boundaries crossed)"
+  echo "  valset reads       : ${reads} (expect >= 3, one per boundary)"
+  echo "  boot-time fallback : ${fallback} (devnet has no ValidatorRegistry — see the caveat below)"
+  echo "  processes          : $(pid_alive monad-node >/dev/null && printf 'monad-node ')$(pid_alive monad-exec >/dev/null && printf 'monad-exec ')$(pid_alive monad-rpc >/dev/null && printf 'monad-rpc')"
+  echo
+  echo "PASS: the chain crossed $(( height / epoch )) epoch boundaries and kept producing"
+  echo "      blocks with the exact emission equality. Boundary detection, validator-set"
+  echo "      fetch, validator-set install and the proposal path after it all executed"
+  echo "      without EmptyValidatorSet."
+  echo
+  echo "NOT proven here: that the set came from the on-chain ValidatorRegistry. This"
+  echo "      devnet has no registry deployed, so the read is served by the boot-time"
+  echo "      validators.toml fallback, exactly as the log says."
 }
 
 cmd_logs() {
@@ -799,6 +954,7 @@ case "${1:-}" in
   down)   cmd_down ;;
   status) cmd_status ;;
   verify) cmd_verify ;;
+  verify-epoch) cmd_verify_epoch ;;
   logs)   cmd_logs ;;
   reset)  cmd_reset ;;
   seed)   cmd_seed ;;

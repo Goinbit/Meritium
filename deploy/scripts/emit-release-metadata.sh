@@ -87,7 +87,7 @@ json=$(jq -n \
     protocol_manifest_version: $manifest_ver,
     protocol_manifest_sha256: $manifest_sha,
     networks: {
-      devnet: { chain_id: 20260401 },
+      devnet: { chain_id: 20260402 },
       testnet: { chain_id: 5067844 },
       mainnet: { chain_id: 888 }
     },

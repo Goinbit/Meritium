@@ -256,12 +256,28 @@ jobs:
           cfg = tomllib.loads((d / "config" / "node.toml").read_text())
           problems = []
 
-          if cfg["chain_id"] != 20260401:
-              problems.append(f'chain_id is {cfg["chain_id"]}, the C++ monad_devnet id is 20260401')
+          # 20260402, not 20260401: the devnet has its own id so that
+          # --devnet-chain-config-override is honoured at all (M-06).
+          if cfg["chain_id"] != 20260402:
+              problems.append(f'chain_id is {cfg["chain_id"]}, the C++ monad_devnet id is 20260402')
           if cfg.get("meritium", {}).get("rewards_enabled") is not True:
               problems.append("[meritium] rewards_enabled is not true — no emissions would be minted")
           if cfg["beneficiary"] == "0x" + "0" * 40:
               problems.append("beneficiary was left at the zero address")
+
+          # The epoch override is what makes a boundary reachable in a test.
+          # Without it the chain runs 50,000-block epochs and no run can ever
+          # assert the boundary path.
+          override_path = d / "config" / "chain-config.override.toml"
+          if not override_path.exists():
+              problems.append("chain-config.override.toml was not copied — the epoch stays at the default")
+          else:
+              override = tomllib.loads(override_path.read_text())
+              if override.get("chain_id") != cfg["chain_id"]:
+                  problems.append(
+                      f'override chain_id {override.get("chain_id")} != node chain_id {cfg["chain_id"]}')
+              if override.get("epoch_length") != 64:
+                  problems.append(f'override epoch_length is {override.get("epoch_length")}, expected 64')
 
           # The fixture keystores must be 0600: they are test keys, but a devnet
           # copy with 0644 would train people to accept world-readable keys.
@@ -284,7 +300,7 @@ jobs:
               for p in problems:
                   print(f"  - {p}")
               sys.exit(1)
-          print(f"devnet.sh seed OK: chain_id=20260401 rewards_enabled=true ({d})")
+          print(f"devnet.sh seed OK: chain_id=20260402 rewards_enabled=true epoch_length=64 ({d})")
           PY
 
   typescript-check:

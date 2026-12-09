@@ -220,12 +220,13 @@ check(
     3 * 10**18,
     sh_int(devnet_sh, "TOTAL_WEI"),
 )
-# The devnet chain id is not the Rust "devnet" constant: `--chain monad_devnet`
-# (what init_chain/start_node pass to the execution engine) has chain id
-# 20260401, which is the same number as the Rust testnet constant. Both route to
-# the 2,000,000-block halving interval, so the strict emission schedule applies
-# either way; what matters here is that node.toml and the execution engine agree,
-# or the node refuses to start with "wrong chain id".
+# The devnet chain id is now the Rust "devnet" constant: Meritium gave the
+# devnet its own id (20260402) precisely so `--devnet-chain-config-override`
+# could be used to shrink the epoch length for testing (M-06). Both the devnet
+# and the testnet ids route to the 2,000,000-block halving interval, so the
+# strict emission schedule applies either way; what matters here is that
+# node.toml and the execution engine agree, or the node refuses to start with
+# "wrong chain id".
 check(
     "devnet.sh default chain id: == C++ monad_devnet chain id",
     cpp_u64(chain, "MERITIUM_DEVNET_CHAIN_ID"),
@@ -302,13 +303,15 @@ check(
         cpp_u64(cpp_test, "MERITIUM_TESTNET_ID"),
     ],
 )
-# monad_chain.hpp still aliases its devnet constant to the testnet id, so only
-# compare the two ids the fork actually launches with.
+# monad_chain.hpp used to alias its devnet constant to the testnet id; since
+# 2026-12-09 the devnet has its own id (so it can take an epoch-length
+# override), and all three C++ copies must now say so.
 check(
-    "devnet chain id: Rust == C++ schedule == C++ tests",
-    [devnet] * 2,
+    "devnet chain id: Rust == C++ schedule == C++ chain == C++ tests",
+    [devnet] * 3,
     [
         cpp_u64(cpp, "MERITIUM_DEVNET_ID"),
+        cpp_u64(chain, "MERITIUM_DEVNET_CHAIN_ID"),
         cpp_u64(cpp_test, "MERITIUM_DEVNET_ID"),
     ],
 )

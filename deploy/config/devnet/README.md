@@ -36,6 +36,27 @@ this devnet overrides it with a key anyone may have.
 Running `devnet.sh` therefore tells you nothing about who controls a real
 network. Do not copy these files onto a node that matters.
 
+## `chain-config.override.toml`
+
+The devnet's epoch length. `monad-node` reads it through
+`--devnet-chain-config-override`, which is only honoured for the devnet's own
+chain id (20260402) — mainnet and testnet ignore the file, so it cannot change a
+real network's epoch arithmetic.
+
+It exists because an epoch boundary cannot otherwise be reached in a test:
+mainnet/testnet use 50,000-block epochs (~6.5 h), so the boundary path — fetch
+the next epoch's validator set, install it, keep proposing — has never run on a
+real chain. That path is where `EmptyValidatorSet` and the
+`todo!("handle non-existent validatorset…")` live, i.e. a node that stops
+producing blocks at the first boundary. `epoch_length = 64` puts a boundary
+every ~30 s and `deploy/scripts/devnet.sh verify-epoch` asserts the chain
+crosses three of them.
+
+`deploy/scripts/check-devnet-chain-config.sh` keeps the chain id identical
+across the C++ engine, the Rust chain config, `devnet.sh` and this file, and
+checks that the file's keys still match `MonadChainConfig` (which uses
+`deny_unknown_fields`, so a renamed field is a startup error).
+
 ## Not here
 
 Validator identity keys are **not** in this directory. The devnet uses the

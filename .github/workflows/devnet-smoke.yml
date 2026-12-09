@@ -288,6 +288,16 @@ jobs:
             ./deploy/scripts/devnet.sh verify
           } 2>&1 | tee "$DEVNET_DIR/logs/smoke.log"
 
+      # M-06, devnet half. `verify` shows emissions are right at one height;
+      # this shows the chain survives the epoch boundary three times, which is
+      # where EmptyValidatorSet and the missing-valset todos live. The devnet's
+      # own chain id (20260402) plus deploy/config/devnet/chain-config.override.toml
+      # bring the boundary to 64 blocks instead of 50,000.
+      - name: Cross three epoch boundaries
+        run: |
+          set -euo pipefail
+          ./deploy/scripts/devnet.sh verify-epoch 2>&1 | tee "$DEVNET_DIR/logs/epoch.log"
+
       - name: Status after the run
         if: always()
         run: |

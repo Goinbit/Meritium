@@ -368,6 +368,17 @@ else
   sed -n '1,20p' /tmp/meritium-reward-schedule.out
 fi
 
+# The devnet's chain id and the epoch-length override that makes an epoch
+# boundary reachable in a test (M-06). Four files, three languages; a drift is
+# not a compile error, it is a 30-minute devnet run that either refuses to boot
+# or waits hours for a boundary.
+if ./deploy/scripts/check-devnet-chain-config.sh >/tmp/meritium-devnet-chain-config.out 2>&1; then
+  pass "devnet chain id + epoch override agree across C++, Rust, script and config"
+else
+  fail "devnet chain id or epoch override drifts between C++, Rust, script and config"
+  sed -n '1,20p' /tmp/meritium-devnet-chain-config.out
+fi
+
 # The M-11 decision document must exist and still name the C++ cap that bounds
 # the whole discussion (25 MON). If someone relaxes that cap, this document's
 # central arithmetic stops being true.

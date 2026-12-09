@@ -1,0 +1,46 @@
+# Devnet chain-config override — the only way to make a boundary arrive in a test
+#
+# `monad-node` accepts this file through `--devnet-chain-config-override`, and
+# only for chain ids 20143 (upstream Monad devnet) and 20260402 (Meritium
+# devnet). Mainnet and testnet ignore it, so this file cannot quietly change
+# production epoch arithmetic. `check-devnet-chain-config.sh` keeps the chain id
+# here equal to the one in `deploy/scripts/devnet.sh` and to the constant the
+# node and the C++ engine are built with.
+#
+# Why it exists: mainnet/testnet run 50,000-block epochs (~6.5 h at 2 blocks/s),
+# so the epoch-boundary path — the one that asks the execution DB for the next
+# validator set and dies with `EmptyValidatorSet` or
+# `todo!("handle non-existent validatorset…")` when it gets nothing usable — has
+# never run on a real chain (M-06). `epoch_length = 64` crosses a boundary every
+# ~30 s, which is what `deploy/scripts/devnet.sh verify-epoch` asserts against.
+#
+# `epoch_start_delay` is in *rounds*, not blocks, and it exists so the new
+# epoch's validator set has time to be read from disk before rounds start using
+# it (ValSetUpdater reads asynchronously after the boundary block finalizes).
+# Monad's own value is 5,000 rounds against a 50,000-block epoch, which would
+# keep the round clock in epoch 1 for ~5,000 rounds — longer than this whole
+# test. 32 rounds is ~15 s of chain: far more than a disk read and finality
+# need, and short enough that the switch is observed inside the 3-boundary run.
+# Setting it to 0 or 1 would let the round clock enter the new epoch before the
+# set is installed, which is exactly the panic this field prevents.
+#
+# The remaining values mirror MERITIUM_DEVNET_CHAIN_CONFIG in
+# monad-chain-config/src/lib.rs. `staking_activation = u64::MAX` keeps Monad
+# native staking out (MERITIUM_STAKING_CONFIG), so emissions come only from the
+# Meritium reward oracle.
+chain_id = 20260402
+epoch_length = 64
+epoch_start_delay = 32
+
+v_0_7_0_activation = 0
+v_0_8_0_activation = 0
+v_0_10_0_activation = 0
+v_0_11_0_activation = 0
+
+execution_v_one_activation = 0
+execution_v_two_activation = 0
+execution_v_four_activation = 0
+
+[staking_config]
+staking_activation = 18446744073709551615
+block_reward_v_one = { block_reward_activation = 18446744073709551615, block_reward_mon = 0 }

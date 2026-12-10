@@ -75,8 +75,22 @@ The first registry run ([48441740437](https://github.com/Goinbit/Meritium/action
 proved the chain was still healthy at block 265 (three boundaries crossed,
 `verify-epoch` green) and died before changing any state: foundry's `cast` takes
 `--gas-limit` for an explicit gas limit; `--gas` is no longer an argument. Fixed
-in commit `9d87020`. The two steps that mattered for M-06 were not reached, so
-this run is not evidence either way about the registry path.
+in commit `9d87020`.
+
+The second ([48444975766](https://github.com/Goinbit/Meritium/actions/runs/48444975766))
+died at the same point, this time silently: `cast send --json` must deserialise
+the receipt into cast's own typed struct, which is stricter than monad-rpc's
+response. Commit `6f0251e` computes the CREATE address locally with
+`cast compute-address`, submits with `--async`, and polls `eth_getCode` and
+`activeOperators(0)` for the on-chain result instead of parsing a receipt.
+
+The third ([48449423695](https://github.com/Goinbit/Meritium/actions/runs/48449423695))
+failed in `verify-epoch`, before the registry step: at block 193 only two reads
+had completed, and the log showed `next valset not ready, sleeping` for the
+third — the boundary block is committed before the reader can read it. The
+check now polls for the read count rather than treating a guessed height as
+proof (commit `18c7c7a`). None of these three runs is evidence about the
+registry path; they are recorded so a red badge has an explanation.
 
 ## What this proves, and what it does not
 

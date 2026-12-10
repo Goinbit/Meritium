@@ -3,14 +3,18 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-11-26 (M-09 选择器/地址修复、ADDR_B 双夹具隔离、Linux C++ + 集成 node CI；P0-05 编译修复与本地回归通过)
+> 最后更新: 2026-12-10 (epoch 边界 devnet 运行证据：run `48295003630` 兜底路径、
+> run `48464997128` 链上 `ValidatorRegistry` 路径；C4 已接线，M-10 已 RESOLVED；
+> M-06 保持 PARTIAL)。**当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md)。**
+> 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
 >
 > **项目状态快照(2026-11-11 二次刷新):** 09-15 起的 6 周暂停已于 **11/04 结束**——
 > 11/04-11/05 两日 23 commits:六条 CI workflow 全修复(Rust/Solidity/TS 三线全绿)、
 > 主网 genesis 定稿(chain_id 888)、MainnetDeploy 首次实跑 + Anvil 冒烟 7/7、
 > MeritiumProxy constructor bug + 42-test 升级套件、8 包 lint 清零、SDK 重写对齐
 > 真实 MeritiumClient API(33/33)、fundraising 追踪表 v2.0"技术就绪"
-> (`fundraising/06-execution-tracker.md`)。
+> (`fundraising/06-execution-tracker.md`)。**该 fundraising 计划后来整体废弃，
+> 相关导出已删除，此行只保留历史，不再作为进度依据。**
 > **11/11 本日**:M-06 按实际代码复核回调为 🟡 PARTIAL/TRACKED(1M epoch workaround
 > 仍在 mainnet/testnet 配置中,勿误判已消除);`deploy/protocol/` protocol manifest
 > v1 草案落盘(跨层对齐门禁,P0 验证门前 draft)。

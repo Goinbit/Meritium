@@ -43,7 +43,8 @@ All systems must assume that:
 |----|------|
 | 公网主网 | **没有**。chain id 888 的 genesis、合约、部署脚本已就绪,但没有对外提供 RPC。 |
 | 测试网 | **已退役**。2026-04 的测试网实例被回收,链上历史数据与快照均不可再取;文中所有块高/余额/守恒数字**无法由第三方复核**。 |
-| 一键 devnet | **已真机验证**(最近一次 2026-12-09,run `48283749210`):单验证者链出块至 47,`verify` 逐笔对账 141 MTC = 3 × 47,精确到 wei;周一自动重跑。见下方「本地跑一条链」。 |
+| 一键 devnet | **已真机验证**(最近一次 2026-12-10,run `48464997128`):单验证者链出块至 335,`verify` 逐笔对账 1005 MTC = 3 × 335,精确到 wei;同一跑还在链上部署 `ValidatorRegistry`,在边界块 319 从合约存储读到验证者集。周一自动重跑。见下方「本地跑一条链」。 |
+| epoch 边界 | **devnet 已验证**:三次 64 块边界跨过且排放守恒(run `48295003630`);链上注册表路径在 run `48464997128` 跨过一次。**多验证者切换没有证据**,M-06 仍为 PARTIAL。 |
 | 第三方安全审计 | **未做**。内部多角色审计已完成,外部审计尚未签约。 |
 | 代码 | **可用**。可编译、可跑测试、可本地起 devnet。x86-64 + AVX2 是硬要求(`keccak_impl.S`),Apple Silicon 无法运行。 |
 | 主网剩余阻塞 | 见 [`deploy/MAINNET_BLOCKERS.md`](deploy/MAINNET_BLOCKERS.md),每条都附复现命令。 |
@@ -51,7 +52,7 @@ All systems must assume that:
 **想自己复核,而不是听我说?** → [`docs/VERIFY.md`](docs/VERIFY.md)。三条路径:
 读一次 CI 运行(2 分钟,不用装东西)、自己起一条链(30 分钟,Linux x86-64)、
 只做算术不相信脚本(5 分钟,`curl` + 手算)。同一份文档也列清了「证明了什么」和
-「没证明什么」。
+「没证明什么」。**当前进度的单页快照**见 [`docs/STATUS.md`](docs/STATUS.md)。
 
 今天能做的事:
 
@@ -78,6 +79,13 @@ cargo build --release --manifest-path monad-fork/monad-bft/Cargo.toml -p monad-n
 
 # 3) 对账 —— 不只看块高在涨,而是每个钱包余额 == 计划应发,且总额 == 3 MTC × 块高
 ./deploy/scripts/devnet.sh verify
+
+# 3b) 可选:把 epoch 缩到 64 块,等 3 个边界跨过再对账(devnet 自己的 chain id 20260402)
+./deploy/scripts/devnet.sh verify-epoch
+
+# 3c) 可选:部署链上 ValidatorRegistry,再跨一次从合约读验证者集的边界(需 foundry)
+sudo prlimit --pid $$ --memlock=unlimited:unlimited
+./deploy/scripts/devnet-registry.sh run
 
 # 4) 收工
 ./deploy/scripts/devnet.sh down
@@ -109,8 +117,12 @@ PASS: every block paid 0.594 MTC to five founder wallets and 0.03 MTC to the
 校验端一致。同一件事在 commit `4fd824d8` 上跑过一次(run `47619359865`,44 块),
 又在带 C4(链上 `ValidatorRegistry` → BFT 验证者集)的 commit `e888f63` 上跑过一次
 (run [`48283749210`](https://github.com/Goinbit/Meritium/actions/runs/48283749210),
-47 块、同样的 141 = 3 × 47),原始输出与两次的构建证据存于
-[`docs/evidence/2026-12-09-c4-wiring.md`](docs/evidence/2026-12-09-c4-wiring.md)
+47 块、同样的 141 = 3 × 47),又在带 epoch 边界与链上注册表的 commit `e680ab8` 上
+跑到 335 块(run [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128),
+`1005 = 3 × 335`)。原始输出与构建证据存于
+[`docs/evidence/2026-12-06-devnet-boot.md`](docs/evidence/2026-12-06-devnet-boot.md)、
+[`docs/evidence/2026-12-09-c4-wiring.md`](docs/evidence/2026-12-09-c4-wiring.md) 与
+[`docs/evidence/2026-12-10-epoch-boundary.md`](docs/evidence/2026-12-10-epoch-boundary.md)
 ——**重复跑得出同样的等式,比单次成功值钱**。
 
 这条链**不是**主网,也不是 2026-04 那条已退役的测试网:数据默认落在

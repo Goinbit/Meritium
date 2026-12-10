@@ -1,5 +1,8 @@
 # Verify Meritium yourself
 
+当前进度的单页快照（版本锚点、已验证结论、主网差距、不要这样说）在
+[`STATUS.md`](STATUS.md)；本文件只回答「怎么复核」。
+
 This repository makes very few claims. Almost all of them are about **one
 thing you can check in five minutes**: the chain pays a fixed schedule, and the
 execution layer refuses any block that pays something else. Everything else
@@ -105,6 +108,7 @@ cd ../..
 ./deploy/scripts/devnet.sh up       # writes genesis, starts node + engine + RPC
 ./deploy/scripts/devnet.sh verify   # reconciles every wallet against the schedule
 ./deploy/scripts/devnet.sh verify-epoch   # three epoch boundaries, then reconcile
+./deploy/scripts/devnet-registry.sh run   # deploy ValidatorRegistry, cross a registry-sourced boundary (needs foundry)
 ./deploy/scripts/devnet.sh down
 ```
 

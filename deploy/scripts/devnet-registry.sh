@@ -133,7 +133,7 @@ cmd_deploy() {
 
   receipt="$(cast send --rpc-url "$RPC" \
       --private-key "$(cat "$KEY_FILE")" \
-      --nonce "$nonce" --gas 5000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --nonce "$nonce" --gas-limit 5000000 --gas-price 1000000000 --priority-gas-price 0 \
       --create "${bytecode}${constructor}" --json)"
   address="$(printf '%s' "$receipt" | python3 -c 'import json,sys
 try:
@@ -158,7 +158,7 @@ except Exception as e:
   log "registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)"
   cast send --rpc-url "$RPC" \
       --private-key "$(cat "$KEY_FILE")" \
-      --nonce "$((nonce + 1))" --gas 2000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --nonce "$((nonce + 1))" --gas-limit 2000000 --gas-price 1000000000 --priority-gas-price 0 \
       --value "$REGISTER_STAKE" \
       "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" \
       >&2

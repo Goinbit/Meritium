@@ -116,7 +116,7 @@ cmd_deploy() {
   local artifact="$ROOT/contracts/out/ValidatorRegistry.sol/ValidatorRegistry.json"
   [[ -f "$artifact" ]] || die "forge build did not produce $artifact"
 
-  local epoch bytecode constructor nonce receipt address
+  local epoch bytecode constructor nonce address tx deadline
   epoch="$(epoch_length)"
   bytecode="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bytecode"]["object"])' "$artifact")"
   constructor="$(cast abi-encode 'constructor(uint256,address)' "$epoch" "$SENDER")"
@@ -129,45 +129,71 @@ cmd_deploy() {
   nonce="$(cast nonce --rpc-url "$RPC" "$SENDER" \
     | python3 -c 'import sys;print(int(sys.stdin.read().strip(), 0))')"
   nonce=$(( nonce + NONCE_OFFSET ))
-  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$SENDER) at nonce $nonce"
+  # CREATE's address is deterministic from (sender, nonce). Computing it here
+  # avoids parsing `cast send --json`: that receipt has to satisfy cast's typed
+  # deserializer, which is stricter than monad-rpc's JSON and was the first
+  # thing that broke in CI. `--async` likewise avoids waiting on a receipt: on
+  # this chain execution trails inclusion by a few blocks.
+  address="$(cast compute-address --nonce "$nonce" "$SENDER" | awk '{print $NF}')"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "bad computed contract address: '$address'"
+  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$SENDER) at nonce $nonce -> $address"
 
-  receipt="$(cast send --rpc-url "$RPC" \
+  if ! tx="$(cast send --rpc-url "$RPC" \
       --private-key "$(cat "$KEY_FILE")" \
       --nonce "$nonce" --gas-limit 5000000 --gas-price 1000000000 --priority-gas-price 0 \
-      --create "${bytecode}${constructor}" --json)"
-  address="$(printf '%s' "$receipt" | python3 -c 'import json,sys
-try:
-    print(json.load(sys.stdin)["contractAddress"])
-except Exception as e:
-    raise SystemExit(f"no contractAddress in cast receipt: {e}")')"
-  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "bad contract address from cast: '$address'"
+      --async --create "${bytecode}${constructor}" 2>&1)"; then
+    die "deployment submission failed: $tx"
+  fi
+  log "deployment tx $tx; waiting for code at $address"
 
-  local code
-  code="$(cast code --rpc-url "$RPC" "$address")"
-  [[ "$code" != "0x" && -n "$code" ]] || die "no code at $address — deployment did not land"
+  deadline=$(( $(date +%s) + 120 ))
+  while [[ $(date +%s) -lt $deadline ]]; do
+    local code
+    code="$(cast code --rpc-url "$RPC" "$address" 2>/dev/null || true)"
+    [[ "$code" != "0x" && -n "$code" ]] && break
+    sleep 2
+  done
+  [[ "$code" != "0x" && -n "$code" ]] \
+    || die "no code at $address after $tx — deployment did not land"
+  log "deployed (code ${#code} hex chars)"
 
   printf '%s\n' "$address" > "$(registry_file)"
   chmod 600 "$(registry_file)"
-  log "deployed at $address (code ${#code} hex chars)"
 
-  local secp bls sig
-  mapfile -t keys < <(fixture_keys)
+  local secp bls sig line
+  local -a keys=()
+  while IFS= read -r line; do keys+=("$line"); done < <(fixture_keys)
   [[ ${#keys[@]} -eq 3 ]] || die "could not read the fixture secp/BLS/name-record keys"
   secp="${keys[0]}"; bls="${keys[1]}"; sig="${keys[2]}"
 
   log "registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)"
-  cast send --rpc-url "$RPC" \
+  if ! tx="$(cast send --rpc-url "$RPC" \
       --private-key "$(cat "$KEY_FILE")" \
       --nonce "$((nonce + 1))" --gas-limit 2000000 --gas-price 1000000000 --priority-gas-price 0 \
-      --value "$REGISTER_STAKE" \
-      "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" \
-      >&2
+      --value "$REGISTER_STAKE" --async \
+      "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" 2>&1)"; then
+    die "registration submission failed: $tx"
+  fi
+  log "registration tx $tx; waiting for activeOperators[0] == $SENDER"
 
+  deadline=$(( $(date +%s) + 120 ))
+  while [[ $(date +%s) -lt $deadline ]]; do
+    local op
+    op="$(cast call --rpc-url "$RPC" "$address" 'activeOperators(uint256)(address)' 0 2>/dev/null || true)"
+    if printf '%s' "$op" | grep -qiFx "$SENDER"; then break; fi
+    sleep 2
+  done
+  if ! printf '%s' "${op:-}" | grep -qiFx "$SENDER"; then
+    die "activeOperators[0] is '${op:-empty}', expected $SENDER after $tx"
+  fi
+
+  # Informational only. The real proof is the oracle decoding the contract's
+  # storage at an epoch boundary; if this node's RPC cannot serve eth_call with
+  # cast's decode strictness, that must not mask the actual test.
   local snapshot
   snapshot="$(cast call --rpc-url "$RPC" "$address" \
-      'snapshot()(bytes[],bytes[],uint128[],string[])')"
-  [[ -n "$snapshot" ]] || die "snapshot() returned nothing"
-  log "snapshot() returned data; the contract is carrying the registered validator"
+      'snapshot()(bytes[],bytes[],uint128[],string[])' 2>/dev/null || true)"
+  log "snapshot() raw response: ${snapshot:0:66}"
 
   echo "address=$address"
   echo "epoch_length=$epoch"

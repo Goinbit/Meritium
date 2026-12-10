@@ -23,11 +23,21 @@
 ```bash
 ./deploy/scripts/devnet.sh up       # 起链（首次建 512GiB 稀疏 triedb + 写 genesis）
 ./deploy/scripts/devnet.sh verify   # 对账：每块 3 MTC 的 6 笔分账逐笔核对
+./deploy/scripts/devnet.sh verify-epoch
+                                    # 等 3 个 epoch 边界，验证跨边界后仍出块、仍守恒
 ./deploy/scripts/devnet.sh status   # 块高 + 7 个钱包余额
 ./deploy/scripts/devnet.sh logs     # 三个进程的日志
 ./deploy/scripts/devnet.sh down     # 停止
 ./deploy/scripts/devnet.sh reset    # 清链数据重来
 ```
+
+devnet 有自己的 chain id（`20260402`）和一份会把 epoch 缩到 64 块的
+[`config/devnet/chain-config.override.toml`](config/devnet/chain-config.override.toml)。
+原因不是洁癖：主网/测试网的 epoch 是 50,000 块（约 6.5 小时），
+epoch 边界那条路径（读下一 epoch 验证者集、安装、继续出块）因此在真链上从未跑过
+（M-06）。`verify-epoch` 就是让它跑三次并断言跨过去。devnet 上没有部署
+`ValidatorRegistry`，所以边界读到的验证者集来自 `validators.toml` 兜底——脚本的
+输出里会明写这一点，不会把它当成链上注册表的证据。
 
 它要做的事就是下面 1–6 节，只是顺序、等待 socket、pristine forkpoint 恢复这些坑
 已经处理好了。数据落在 `~/.meritium/devnet`（仓库之外）。读下面的手动版有助于理解

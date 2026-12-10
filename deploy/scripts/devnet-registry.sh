@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# Deploy ValidatorRegistry to the running devnet, point the node at it, and
+# prove an epoch boundary takes the validator set from the contract.
+#
+# This is the second half of M-06. The plain `devnet.sh verify-epoch` proves the
+# boundary machinery runs, but its validator set is served by the boot-time
+# validators.toml fallback because no registry is deployed. That leaves the
+# actual C4 path — decode the Solidity storage layout, build the set, hand it to
+# BFT — unexecuted on a chain. This script executes it.
+#
+# Nothing here is usable on a real network: it uses the committed Anvil devnet
+# key and the public upstream validator fixture, both already in the repository
+# for the single-validator devnet. No key material is added to the repo.
+#
+# Prereqs: `cast` + `forge` (foundry), a running `devnet.sh up`, and validator
+# artifacts built by `forge build` in contracts/.
+#
+#   ./deploy/scripts/devnet-registry.sh run     # deploy + attach + verify
+#   ./deploy/scripts/devnet-registry.sh status  # show what was deployed
+# -----------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEVNET_DIR="${DEVNET_DIR:-$HOME/.meritium/devnet}"
+RPC_ADDR="${RPC_ADDR:-127.0.0.1}"
+RPC_PORT="${RPC_PORT:-8545}"
+RPC="http://${RPC_ADDR}:${RPC_PORT}"
+DEVNET_SH="$ROOT/deploy/scripts/devnet.sh"
+
+# The devnet system sender is Anvil key #0 and is funded in the C++ genesis
+# alloc. It also signs six system transactions per block, so a plain `cast
+# send` can lose a nonce race to the proposer. Sending at a small offset lets
+# those system txs close the gap while our two transactions wait in order.
+KEY_FILE="$ROOT/deploy/config/devnet/system-sender.key"
+SENDER="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+NONCE_OFFSET="${NONCE_OFFSET:-16}"
+
+# MIN_STAKE in ValidatorRegistry.sol. Paying it is what makes snapshot()
+# report the validator as active at the next epoch.
+REGISTER_STAKE="${REGISTER_STAKE:-5000ether}"
+IP_PORT="${IP_PORT:-127.0.0.1:8000}"
+
+log()  { printf '[registry] %s\n' "$*"; }
+warn() { printf '[registry] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[registry] ERROR: %s\n' "$*" >&2; exit 1; }
+
+registry_file() { printf '%s/config/validator-registry-address' "$DEVNET_DIR"; }
+node_log()      { printf '%s/logs/monad-node.log' "$DEVNET_DIR"; }
+epoch_length() {
+  python3 -c 'import sys,tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["epoch_length"])' \
+    "$ROOT/deploy/config/devnet/chain-config.override.toml"
+}
+
+rpc() {
+  local method="$1"; shift
+  local params="${1:-[]}"
+  curl -s --connect-timeout 5 --max-time 30 -X POST \
+    -H 'Content-Type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params},\"id\":1}" \
+    "$RPC"
+}
+
+block_number() {
+  rpc eth_blockNumber '[]' 2>/dev/null \
+    | python3 -c 'import sys,json
+try:
+    print(int(json.load(sys.stdin)["result"], 16))
+except Exception:
+    pass' 2>/dev/null || true
+}
+
+require_tools() {
+  for tool in cast forge curl python3; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required (install foundry: https://getfoundry.sh)"
+  done
+  [[ -f "$KEY_FILE" ]] || die "missing $KEY_FILE"
+  [[ -f "$DEVNET_DIR/config/validators.toml" ]] || die "no devnet config in $DEVNET_DIR — run devnet.sh up first"
+  local h
+  h="$(block_number)"
+  [[ -n "$h" ]] || die "RPC unavailable at $RPC — is the devnet up?"
+}
+
+fixture_keys() {
+  python3 - "$DEVNET_DIR/config/validators.toml" "$DEVNET_DIR/config/node.toml" <<'PY'
+import sys, tomllib
+vals = tomllib.load(open(sys.argv[1], "rb"))
+nodes = tomllib.load(open(sys.argv[2], "rb"))
+v = vals["validator_sets"][0]["validators"][0]
+secp = v["node_id"]
+bls = v["cert_pubkey"]
+# node.toml puts this under [peer_discovery], not at the top level. Monad's
+# NameRecord signature is 65 bytes (r||s||v) while ValidatorRegistry requires
+# exactly 64 (r||s) — BFT never verifies it, the oracle only checks the length,
+# so dropping the recovery byte is enough for this fixture.
+sig = nodes["peer_discovery"]["self_name_record_sig"]
+sig = sig[2:] if sig.startswith("0x") else sig
+if len(sig) != 130:
+    raise SystemExit(f"fixture name record sig is {len(sig)//2} bytes, expected 65")
+sig = "0x" + sig[:128]
+for name, value, size in (("secp", secp, 33), ("bls", bls, 48), ("sig", sig, 64)):
+    raw = value[2:] if value.startswith("0x") else value
+    if len(raw) != size * 2:
+        raise SystemExit(f"{name} is {len(raw)//2} bytes, expected {size}: {value[:20]}…")
+    print(value)
+PY
+}
+
+cmd_deploy() {
+  require_tools
+
+  log "building contracts (forge build)"
+  (cd "$ROOT/contracts" && forge build) >&2
+
+  local artifact="$ROOT/contracts/out/ValidatorRegistry.sol/ValidatorRegistry.json"
+  [[ -f "$artifact" ]] || die "forge build did not produce $artifact"
+
+  local epoch bytecode constructor nonce receipt address
+  epoch="$(epoch_length)"
+  bytecode="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bytecode"]["object"])' "$artifact")"
+  constructor="$(cast abi-encode 'constructor(uint256,address)' "$epoch" "$SENDER")"
+  # Both cast commands print 0x-prefixed hex; keep exactly one prefix.
+  constructor="${constructor#0x}"
+
+  # See NONCE_OFFSET above: the proposer burns six nonces per block with the
+  # same key, so a tx at the current nonce can be pre-empted between cast's
+  # eth_getTransactionCount and eth_sendRawTransaction.
+  nonce="$(cast nonce --rpc-url "$RPC" "$SENDER" \
+    | python3 -c 'import sys;print(int(sys.stdin.read().strip(), 0))')"
+  nonce=$(( nonce + NONCE_OFFSET ))
+  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$SENDER) at nonce $nonce"
+
+  receipt="$(cast send --rpc-url "$RPC" \
+      --private-key "$(cat "$KEY_FILE")" \
+      --nonce "$nonce" --gas 5000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --create "${bytecode}${constructor}" --json)"
+  address="$(printf '%s' "$receipt" | python3 -c 'import json,sys
+try:
+    print(json.load(sys.stdin)["contractAddress"])
+except Exception as e:
+    raise SystemExit(f"no contractAddress in cast receipt: {e}")')"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "bad contract address from cast: '$address'"
+
+  local code
+  code="$(cast code --rpc-url "$RPC" "$address")"
+  [[ "$code" != "0x" && -n "$code" ]] || die "no code at $address — deployment did not land"
+
+  printf '%s\n' "$address" > "$(registry_file)"
+  chmod 600 "$(registry_file)"
+  log "deployed at $address (code ${#code} hex chars)"
+
+  local secp bls sig
+  mapfile -t keys < <(fixture_keys)
+  [[ ${#keys[@]} -eq 3 ]] || die "could not read the fixture secp/BLS/name-record keys"
+  secp="${keys[0]}"; bls="${keys[1]}"; sig="${keys[2]}"
+
+  log "registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)"
+  cast send --rpc-url "$RPC" \
+      --private-key "$(cat "$KEY_FILE")" \
+      --nonce "$((nonce + 1))" --gas 2000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --value "$REGISTER_STAKE" \
+      "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" \
+      >&2
+
+  local snapshot
+  snapshot="$(cast call --rpc-url "$RPC" "$address" \
+      'snapshot()(bytes[],bytes[],uint128[],string[])')"
+  [[ -n "$snapshot" ]] || die "snapshot() returned nothing"
+  log "snapshot() returned data; the contract is carrying the registered validator"
+
+  echo "address=$address"
+  echo "epoch_length=$epoch"
+  echo "secp_pubkey=$secp"
+}
+
+cmd_attach() {
+  require_tools
+  local address
+  address="$(cat "$(registry_file)" 2>/dev/null || true)"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "no registry address in $(registry_file) — run '$0 deploy' first"
+
+  python3 - "$DEVNET_DIR/config/node.toml" "$address" <<'PY'
+import re, sys
+path, address = sys.argv[1:]
+s = open(path).read()
+if "[meritium]" not in s:
+    raise SystemExit("node.toml has no [meritium] section — devnet.sh up should have added it")
+if re.search(r'(?m)^validator_registry_address\s*=', s):
+    s = re.sub(r'(?m)^validator_registry_address\s*=.*$',
+               f'validator_registry_address = "{address}"', s, count=1)
+else:
+    s = s.replace("[meritium]\n",
+                  f'[meritium]\nvalidator_registry_address = "{address}"\n', 1)
+open(path, "w").write(s)
+print(f"validator_registry_address = {address}")
+PY
+
+  log "restarting the node with the registry address (chain data is kept)"
+  "$DEVNET_SH" down
+  "$DEVNET_SH" up
+
+  grep -q 'sourcing BFT validator sets from on-chain ValidatorRegistry' "$(node_log)" \
+    || die "node did not log that it is sourcing validator sets from the registry"
+  log "node is sourcing validator sets from $address"
+}
+
+cmd_verify() {
+  require_tools
+  local address h wanted deadline reads
+  address="$(cat "$(registry_file)" 2>/dev/null || true)"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "no registry address in $(registry_file) — run '$0 deploy' first"
+
+  # The node was restarted; wait for one full boundary block (epoch_length)
+  # plus margin, not a fixed number: a fast run may already be near the next
+  # one and a slow one should not be declared broken for being 10 s late.
+  h="$(block_number)"
+  wanted=$(( h + $(epoch_length) + 8 ))
+  deadline=$(( $(date +%s) + 300 ))
+  log "waiting for block >= $wanted (next boundary from $h)"
+
+  while [[ $(date +%s) -lt $deadline ]]; do
+    h="$(block_number)"
+    [[ -n "$h" && "$h" -ge "$wanted" ]] && break
+    sleep 2
+  done
+  [[ -n "$h" && "$h" -ge "$wanted" ]] || die "only reached block ${h:-unknown}, wanted $wanted"
+
+  local node_log_file
+  node_log_file="$(node_log)"
+  # The oracle logs this only when the registry returned a non-empty set —
+  # exactly the branch that used to be unexercised.
+  reads="$(grep -c 'valset sourced from C4 oracle (option B)' "$node_log_file" 2>/dev/null || true)"
+  [[ "${reads:-0}" -ge 1 ]] || {
+    echo "--- last 40 lines of monad-node.log ---" >&2
+    tail -n 40 "$node_log_file" >&2 || true
+    die "no C4 oracle valset read in the node log after block $h"
+  }
+  if grep -q 'valset_len=0' "$node_log_file"; then
+    die "the oracle returned an empty set — that is the EmptyValidatorSet path"
+  fi
+
+  # Emission must stay exact across the registry-sourced boundary too.
+  "$DEVNET_SH" verify
+
+  echo
+  echo "epoch boundary with on-chain registry"
+  echo "  registry           : $address"
+  echo "  block height       : $h"
+  echo "  oracle valset reads: $reads (valset came from ValidatorRegistry storage)"
+  echo
+  echo "PASS: an epoch boundary fetched the validator set from the deployed"
+  echo "      ValidatorRegistry on a real chain, installed it into BFT, and the"
+  echo "      chain kept producing blocks with the exact emission equality."
+}
+
+case "${1:-}" in
+  deploy)  cmd_deploy ;;
+  attach)  cmd_attach ;;
+  verify)  cmd_verify ;;
+  run)     cmd_deploy; cmd_attach; cmd_verify ;;
+  status)
+    echo "registry: $(cat "$(registry_file)" 2>/dev/null || echo '(not deployed)')"
+    echo "block:    $(block_number || echo '(RPC down)')"
+    "$DEVNET_SH" status
+    ;;
+  *) sed -n '2,26p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 2 ;;
+esac

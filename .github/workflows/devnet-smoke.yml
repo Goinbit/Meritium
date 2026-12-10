@@ -298,6 +298,22 @@ jobs:
           set -euo pipefail
           ./deploy/scripts/devnet.sh verify-epoch 2>&1 | tee "$DEVNET_DIR/logs/epoch.log"
 
+      # M-06, registry half: deploy the real contract, register the fixture
+      # validator, point the node at it, restart, and wait for a boundary whose
+      # validator set is decoded from the contract's Solidity storage. Without
+      # this the boundary path runs only against the validators.toml fallback.
+      - name: Init forge submodules (contracts/lib only)
+        run: |
+          git submodule update --init --depth 1 \
+            contracts/lib/forge-std contracts/lib/openzeppelin-contracts
+
+      - uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Cross an epoch boundary with the on-chain ValidatorRegistry
+        run: |
+          set -euo pipefail
+          ./deploy/scripts/devnet-registry.sh run 2>&1 | tee "$DEVNET_DIR/logs/registry.log"
+
       - name: Status after the run
         if: always()
         run: |

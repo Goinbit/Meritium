@@ -104,6 +104,7 @@ cd ../..
 
 ./deploy/scripts/devnet.sh up       # writes genesis, starts node + engine + RPC
 ./deploy/scripts/devnet.sh verify   # reconciles every wallet against the schedule
+./deploy/scripts/devnet.sh verify-epoch   # three epoch boundaries, then reconcile
 ./deploy/scripts/devnet.sh down
 ```
 
@@ -181,8 +182,9 @@ engine, not by a monitoring script.
 | Claim | Status |
 |---|---|
 | A chain boots from this source on Linux x86-64 and produces blocks | **proven** — run 47619359865, 44 blocks; again at the C4 commit `e888f63`, run 48283749210, 47 blocks |
-| `monad-node` compiles (the binary, not just its crates) | **proven** — Build Evidence 48279604770 (at the C4 commit) and 47619362539, both 4/4 green |
+| `monad-node` compiles (the binary, not just its crates) | **proven** — Build Evidence 48279604770 (at the C4 commit) and 48295088926, both 4/4 green |
 | Every block pays exactly 3 MTC as 5 × 0.594 + 0.03 | **proven** on that run, to the wei |
+| An epoch boundary runs on a real chain | **proven** — run [48295003630](https://github.com/Goinbit/Meritium/actions/runs/48295003630): three boundaries at blocks 63/127/191, three validator-set reads, `585 MTC = 3 × 195`, three processes alive. The set came from the boot-time `validators.toml` fallback, **not** from `ValidatorRegistry`; see [`docs/evidence/2026-12-10-epoch-boundary.md`](evidence/2026-12-10-epoch-boundary.md) |
 | The execution layer rejects blocks that pay something else | **proven** on the live chain (it accepted all 44) and by `validate_monad_block_test` — 20 typed cases × 11 trait revisions = 220, including `over_emission_by_one_wei_is_rejected`, `under_emission_by_one_wei_is_rejected`, `extra_reward_txn_is_rejected`, `missing_protocol_fund_is_rejected`, `reward_to_unknown_wallet_is_rejected`, `value_on_non_reward_system_contract_is_rejected` |
 | Multi-validator BFT under a faulty peer | **not proven** |
 | Mainnet running | **not done** — no public RPC |

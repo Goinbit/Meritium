@@ -218,7 +218,7 @@
   - 比例错误拒绝: `meritium_phase_a_reward_ratio_invalid`
   - 缺失 protocol fund 拒绝: `meritium_phase_a_missing_protocol_fund_fails`
 
-### M-06. `epoch_length` 目标值恢复（50k）🟡 CODE UPDATED / PENDING VALIDATION (Option B, D-008 2026-11-13)
+### M-06. `epoch_length` 目标值恢复（50k）🟡 PARTIAL / DEVNET RUNTIME EVIDENCE (Option B, D-008 2026-11-13; 2026-12-10)
 - **修复位置/相关代码**:
   - `monad-fork/monad-bft/monad-chain-config/src/lib.rs`（`MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 已改为 `SeqNum(50_000)`，对齐 Monad mainnet/testnet 基线；`MERITIUM_DEVNET_CHAIN_CONFIG` 仍为 `SeqNum(10_000)`）
   - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs`（epoch 边界读取/验证者集切换路径需与实际配置联动验证）
@@ -232,6 +232,27 @@
   - `MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 包含 `epoch_length: SeqNum(50_000)`。
   - `./deploy/scripts/check-mainnet-blockers.sh` 第 2 项通过（无 `1_000_000` workaround）。
   - 仍需补充：target 环境构建/测试、epoch-boundary 运行证据与审计记录。
+- **运行证据（2026-12-10，devnet 侧）**:
+  - devnet 现在有自己的 chain id `20260402`（此前 C++ 误报 `20260401`，导致
+    `--devnet-chain-config-override` 永远不生效，epoch 边界在真链上从未执行过）。
+    `deploy/config/devnet/chain-config.override.toml` 把 epoch 缩到 64 块。
+  - run [48295003630](https://github.com/Goinbit/Meritium/actions/runs/48295003630):
+    边界块 63/127/191 各触发一次验证者集读取与安装，块高 195 时
+    `585 MTC = 3 × 195`，3/3 进程存活。该次读取来自 `validators.toml` 兜底。
+  - run [48464997128](https://github.com/Goinbit/Meritium/actions/runs/48464997128):
+    在真链上部署 `ValidatorRegistry`（`0x8464135c8F25Da09e49BC8782676a84730C318bC`）、
+    注册 33 字节 secp 公钥的 fixture 验证者、带
+    `[meritium].validator_registry_address` 重启节点，边界块 319 触发
+    `valset sourced from C4 oracle (option B)`、`valset_len=1`，随后到块 335
+    仍满足 `1005 MTC = 3 × 335`。即 Solidity 存储布局解码 → BFT 安装 → 继续出块
+    的完整路径已在真链执行。复现见
+    [`docs/evidence/2026-12-10-epoch-boundary.md`](../docs/evidence/2026-12-10-epoch-boundary.md)。
+- **仍未消除（因此保持 PARTIAL，不能标 RESOLVED）**: 单验证者 devnet 没有
+  验证者集合切换（新旧集合都是同一条目），未覆盖 slash / exit-notice 过滤、
+  多验证者 leader 轮换、50,000 块 epoch 的公开测试网跨边界，以及主网部署脚本
+  部署的注册表。这些需要种子验证者上线后按
+  [`M06-epoch-boundary-validation-runbook.md`](mainnet/M06-epoch-boundary-validation-runbook.md)
+  补证据。
 
 ### M-07. 启动时 `reset` 清 checkpoint 风险 ✅ RESOLVED (2026-05-22)
 - **修复位置**:

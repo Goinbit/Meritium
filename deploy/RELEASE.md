@@ -205,5 +205,10 @@ wired the on-chain `ValidatorRegistry` into the BFT validator set (`e888f63`,
 2026-12-09; compile + devnet evidence in
 [`docs/evidence/2026-12-09-c4-wiring.md`](../docs/evidence/2026-12-09-c4-wiring.md)).
 The source tree now has that path; these artifact bytes do not. A mainnet
-artifact needs a rebuild from a C4 commit, on top of the audit. It is suitable
+artifact needs a rebuild from a C4 commit, on top of the audit. The
+epoch-boundary path (M-06) has since been exercised on a devnet both with the
+boot-time fallback and with a deployed on-chain registry — run
+[48464997128](https://github.com/Goinbit/Meritium/actions/runs/48464997128),
+details in [`docs/evidence/2026-12-10-epoch-boundary.md`](../docs/evidence/2026-12-10-epoch-boundary.md)
+— but those bytes also predate that evidence. It is suitable
 for a devnet/seed-validator trial, **not** for mainnet value.

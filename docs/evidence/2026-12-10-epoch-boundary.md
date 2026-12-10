@@ -69,41 +69,100 @@ then the same at blocks 127 and 191 for epochs 3 and 4. `585.000000 = 3 × 195`
 means the emission equality survived all three; all three processes were still
 running afterwards.
 
-## A failed attempt, recorded
+## Registry half — green
 
-The first registry run ([48441740437](https://github.com/Goinbit/Meritium/actions/runs/48441740437))
-proved the chain was still healthy at block 265 (three boundaries crossed,
-`verify-epoch` green) and died before changing any state: foundry's `cast` takes
-`--gas-limit` for an explicit gas limit; `--gas` is no longer an argument. Fixed
-in commit `9d87020`.
+| What | Run | Result |
+|---|---|---|
+| Full devnet-smoke: boot → `verify` → `verify-epoch` → registry deploy/attach/verify | [48464997128](https://github.com/Goinbit/Meritium/actions/runs/48464997128) at `e680ab8` | success, every step green |
 
-The second ([48444975766](https://github.com/Goinbit/Meritium/actions/runs/48444975766))
-died at the same point, this time silently: `cast send --json` must deserialise
-the receipt into cast's own typed struct, which is stricter than monad-rpc's
-response. Commit `6f0251e` computes the CREATE address locally with
-`cast compute-address`, submits with `--async`, and polls `eth_getCode` and
-`activeOperators(0)` for the on-chain result instead of parsing a receipt.
+What it printed (from the downloaded `registry.log` and `monad-node.log`):
 
-The third ([48449423695](https://github.com/Goinbit/Meritium/actions/runs/48449423695))
-failed in `verify-epoch`, before the registry step: at block 193 only two reads
-had completed, and the log showed `next valset not ready, sleeping` for the
-third — the boundary block is committed before the reader can read it. The
-check now polls for the read count rather than treating a guessed height as
-proof (commit `18c7c7a`). None of these three runs is evidence about the
-registry path; they are recorded so a red badge has an explanation.
+```
+[registry] deploying ValidatorRegistry(epoch_length=64, slashManager=0x70997970…) at nonce 0 -> 0x8464135c8F25Da09e49BC8782676a84730C318bC
+[registry] deployment tx 0x91fd…; waiting for code at 0x8464…cBC
+[registry] deployed (code 19178 hex chars)
+[registry] registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)
+[registry] registration tx 0x6c40…; waiting for activeOperators[0] == 0x7099…9C8
+[registry] restarting the node with the registry address (chain data is kept)
+[registry] node is sourcing validator sets from 0x8464…cBC
+[devnet]  block growth: 322 -> 335 over 5s
+
+epoch boundary with on-chain registry
+  registry           : 0x8464135c8F25Da09e49BC8782676a84730C318bC
+  block height       : 322
+  oracle valset reads: 1 (valset came from ValidatorRegistry storage)
+  Total       1005.000000 MTC  expected    1005.000000  OK
+```
+
+```
+"message":"sourcing BFT validator sets from on-chain ValidatorRegistry (C4)","registry":"0x8464…cBC"
+"message":"valset sourced from C4 oracle (option B)","block_num":"319","requested_epoch":"6","valset_len":1
+```
+
+This is the branch that had never run: `read_validator_set` decoded the
+deployed contract's Solidity storage (33-byte compressed secp key, 48-byte BLS
+key, stake, ipPort) at finalized block 319, produced one validator entry, and
+BFT installed it. The chain then kept producing blocks and paying the exact
+schedule up to block 335 (`1005 = 3 × 335`). The `snapshot()` call printed `[]`
+at registration time because the contract activates a new validator at
+`currentEpoch + 1`; by epoch 6 the oracle saw it. That is contract behaviour,
+not a decode failure.
+
+Reproduce the whole thing:
+
+```bash
+sudo prlimit --pid $$ --memlock=unlimited:unlimited
+./deploy/scripts/devnet.sh up
+./deploy/scripts/devnet.sh verify-epoch
+./deploy/scripts/devnet-registry.sh run
+gh run download 48464997128 -n devnet-smoke-logs -R Goinbit/Meritium
+```
+
+## Failed attempts, recorded
+
+The path to green went through six red runs. They are kept here because each
+one changed the script in a way a future reader needs to understand, and none
+was a protocol failure.
+
+- [48441740437](https://github.com/Goinbit/Meritium/actions/runs/48441740437) —
+  `cast send --gas` no longer exists (`--gas-limit`). Fixed in `9d87020`.
+- [48444975766](https://github.com/Goinbit/Meritium/actions/runs/48444975766) —
+  `cast send --json` must deserialise a receipt into cast's own typed struct,
+  stricter than monad-rpc's response; the step died silently. `6f0251e`
+  computes the CREATE address with `cast compute-address`, submits `--async`,
+  and polls `eth_getCode` / `activeOperators(0)` instead.
+- [48449423695](https://github.com/Goinbit/Meritium/actions/runs/48449423695) —
+  `verify-epoch` saw only two valset reads at block 193; the third read was
+  still waiting for block 191 to finalise. `18c7c7a` polls the log line instead
+  of treating a guessed height as proof.
+- [48453280251](https://github.com/Goinbit/Meritium/actions/runs/48453280251) —
+  txpool rejected the deployment with `Transaction signature is invalid`. Not
+  a bad signature: `PoolTx::validate` rejects *any* ordinary tx whose signer is
+  the system sender (Anvil key #0). `47f8c91` switched the deployer to the
+  public Anvil key #1, which is funded in the same genesis alloc.
+- [48457595797](https://github.com/Goinbit/Meritium/actions/runs/48457595797) —
+  `Transaction fee too low`: `monad_tfm::base_fee::MIN_BASE_FEE` is 100 gwei
+  and the script offered 1. `b6d6451` offers 200 gwei.
+- [48460540769](https://github.com/Goinbit/Meritium/actions/runs/48460540769) —
+  on restart the C++ engine aborted in `HugeMem::HugeMem` (`mlock` assertion):
+  the boot step's `prlimit --memlock=unlimited` applied only to that step's
+  shell. `e680ab8` repeats it in the registry step before `devnet.sh up`.
 
 ## What this proves, and what it does not
 
 **Proves:** boundary detection at a real block height, the next epoch's
 validator set being fetched and installed, the round clock switching into the
 new epoch 32 rounds later, and continued block production plus emissions across
-three consecutive boundaries. That is the part where `EmptyValidatorSet` and
-the `todo!()` panics lived.
+three consecutive boundaries (fallback half). Then, in a separate run, the same
+path with the set decoded from a **deployed `ValidatorRegistry`** at block 319,
+installed into BFT with `valset_len=1`, followed by 16 more blocks of exact
+emissions. That is the part where `EmptyValidatorSet` and the `todo!()` panics
+lived, and the part where a Solidity storage-layout mismatch would have shown
+up as a failed decode or an empty set.
 
-**Does not prove:** that the validator set came from the on-chain
-`ValidatorRegistry`. This devnet has none, so the reader served the set from the
-boot-time `validators.toml` fallback — the log says so in plain text, and
-`verify-epoch` prints the same caveat rather than letting a reader mistake this
-for registry evidence. The registry half is tracked in
-`deploy/MAINNET_BLOCKERS.md` M-06 and is exercised by
-`deploy/scripts/devnet-registry.sh`.
+**Does not prove:** anything about a *multi-validator* set change. The devnet
+has one validator, so the set has one entry on both sides of the boundary and
+no leader rotation or stake-weight transition is exercised. It also does not
+exercise slash / exit-notice filtering, a 50,000-block epoch on a public
+testnet, or a registry deployed from the mainnet scripts. M-06 stays PARTIAL
+until those are covered; see `deploy/MAINNET_BLOCKERS.md`.

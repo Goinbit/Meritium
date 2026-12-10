@@ -237,30 +237,23 @@ cmd_verify() {
   address="$(cat "$(registry_file)" 2>/dev/null || true)"
   [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "no registry address in $(registry_file) — run '$0 deploy' first"
 
-  # The node was restarted; wait for one full boundary block (epoch_length)
-  # plus margin, not a fixed number: a fast run may already be near the next
-  # one and a slow one should not be declared broken for being 10 s late.
-  h="$(block_number)"
-  wanted=$(( h + $(epoch_length) + 8 ))
+  # The boundary block is committed before the valset reader can read it (it
+  # waits for finality), so poll for the oracle line itself rather than for a
+  # guessed height. A fixed height made devnet.sh verify-epoch flaky once
+  # already (run 48449423695); this path must not repeat it.
   deadline=$(( $(date +%s) + 300 ))
-  log "waiting for block >= $wanted (next boundary from $h)"
-
+  node_log_file="$(node_log)"
+  log "waiting for a registry-sourced valset read (from block ${h:-unknown})"
   while [[ $(date +%s) -lt $deadline ]]; do
     h="$(block_number)"
-    [[ -n "$h" && "$h" -ge "$wanted" ]] && break
+    reads="$(grep -c 'valset sourced from C4 oracle (option B)' "$node_log_file" 2>/dev/null || true)"
+    [[ "${reads:-0}" -ge 1 ]] && break
     sleep 2
   done
-  [[ -n "$h" && "$h" -ge "$wanted" ]] || die "only reached block ${h:-unknown}, wanted $wanted"
-
-  local node_log_file
-  node_log_file="$(node_log)"
-  # The oracle logs this only when the registry returned a non-empty set —
-  # exactly the branch that used to be unexercised.
-  reads="$(grep -c 'valset sourced from C4 oracle (option B)' "$node_log_file" 2>/dev/null || true)"
   [[ "${reads:-0}" -ge 1 ]] || {
     echo "--- last 40 lines of monad-node.log ---" >&2
     tail -n 40 "$node_log_file" >&2 || true
-    die "no C4 oracle valset read in the node log after block $h"
+    die "no C4 oracle valset read in the node log after block ${h:-unknown}"
   }
   if grep -q 'valset_len=0' "$node_log_file"; then
     die "the oracle returned an empty set — that is the EmptyValidatorSet path"

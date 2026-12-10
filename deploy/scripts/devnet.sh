@@ -903,13 +903,29 @@ The override is only honoured for the devnet id, so the epoch length in force is
 not the one this check assumes."
 
   node_log="$DEVNET_DIR/logs/monad-node.log"
-  reads="$(grep -c 'read next validator set from triedb' "$node_log" 2>/dev/null || true)"
+
+  # The boundary block is committed before the valset reader can read it: the
+  # reader first waits for the block to be finalized in triedb ("next valset
+  # not ready, sleeping"). At height 3*epoch the third read can therefore still
+  # be one or two blocks away — run 48449423695 hit exactly that and died with
+  # two reads at height 193. Wait for the *evidence*, not for a guessed height.
+  deadline=$(( $(date +%s) + EPOCH_WAIT_SECONDS ))
+  while [[ $(date +%s) -lt $deadline ]]; do
+    reads="$(grep -c 'read next validator set from triedb' "$node_log" 2>/dev/null || true)"
+    [[ "${reads:-0}" -ge 3 ]] && break
+    if ! pid_alive monad-node >/dev/null; then
+      tail -n 40 "$node_log" >&2 || true
+      die "monad-node died while waiting for the third valset read"
+    fi
+    sleep 2
+  done
+  height="$(block_number)"
   fallback="$(grep -c 'using boot-time fallback' "$node_log" 2>/dev/null || true)"
 
   if [[ "${reads:-0}" -lt 3 ]]; then
     echo "--- last 40 lines of monad-node.log ---" >&2
     tail -n 40 "$node_log" >&2 || true
-    die "found ${reads:-0} epoch-boundary validator-set reads, expected at least 3 by block ${height}.
+    die "found ${reads:-0} epoch-boundary validator-set reads by block ${height:-unknown}, expected at least 3.
 If the log has no INFO lines at all, RUST_LOG was not 'info' (this script sets it by default)."
   fi
   [[ "${fallback:-0}" -ge 3 ]] \

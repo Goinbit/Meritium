@@ -46,6 +46,10 @@ NONCE_OFFSET="${NONCE_OFFSET:-0}"
 # report the validator as active at the next epoch.
 REGISTER_STAKE="${REGISTER_STAKE:-5000ether}"
 IP_PORT="${IP_PORT:-127.0.0.1:8000}"
+# monad-tfm::base_fee::MIN_BASE_FEE is 100 gwei and PoolTx::validate rejects
+# anything below it before looking at the chain's actual base fee. Use 2x so a
+# small base-fee drift cannot turn into "Transaction fee too low" again.
+GAS_PRICE="${GAS_PRICE:-200000000000}"
 
 log()  { printf '[registry] %s\n' "$*"; }
 warn() { printf '[registry] WARNING: %s\n' "$*" >&2; }
@@ -143,7 +147,7 @@ cmd_deploy() {
 
   if ! tx="$(cast send --rpc-url "$RPC" \
       --private-key "$(cat "$DEPLOYER_KEY_FILE")" \
-      --nonce "$nonce" --gas-limit 5000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --nonce "$nonce" --gas-limit 5000000 --gas-price "$GAS_PRICE" --priority-gas-price 0 \
       --async --create "${bytecode}${constructor}" 2>&1)"; then
     die "deployment submission failed: $tx"
   fi
@@ -172,7 +176,7 @@ cmd_deploy() {
   log "registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)"
   if ! tx="$(cast send --rpc-url "$RPC" \
       --private-key "$(cat "$DEPLOYER_KEY_FILE")" \
-      --nonce "$((nonce + 1))" --gas-limit 2000000 --gas-price 1000000000 --priority-gas-price 0 \
+      --nonce "$((nonce + 1))" --gas-limit 2000000 --gas-price "$GAS_PRICE" --priority-gas-price 0 \
       --value "$REGISTER_STAKE" --async \
       "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" 2>&1)"; then
     die "registration submission failed: $tx"

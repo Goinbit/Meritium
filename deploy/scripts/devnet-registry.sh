@@ -9,9 +9,11 @@
 # actual C4 path — decode the Solidity storage layout, build the set, hand it to
 # BFT — unexecuted on a chain. This script executes it.
 #
-# Nothing here is usable on a real network: it uses the committed Anvil devnet
-# key and the public upstream validator fixture, both already in the repository
-# for the single-validator devnet. No key material is added to the repo.
+# Nothing here is usable on a real network: it uses public Foundry Anvil
+# development keys and the public upstream validator fixture. The deployer key
+# is a second file next to the system-sender key because monad-eth-txpool
+# rejects any user tx signed by the system sender; see
+# deploy/config/devnet/README.md. Neither key is a secret on this devnet.
 #
 # Prereqs: `cast` + `forge` (foundry), a running `devnet.sh up`, and validator
 # artifacts built by `forge build` in contracts/.
@@ -28,13 +30,17 @@ RPC_PORT="${RPC_PORT:-8545}"
 RPC="http://${RPC_ADDR}:${RPC_PORT}"
 DEVNET_SH="$ROOT/deploy/scripts/devnet.sh"
 
-# The devnet system sender is Anvil key #0 and is funded in the C++ genesis
-# alloc. It also signs six system transactions per block, so a plain `cast
-# send` can lose a nonce race to the proposer. Sending at a small offset lets
-# those system txs close the gap while our two transactions wait in order.
-KEY_FILE="$ROOT/deploy/config/devnet/system-sender.key"
-SENDER="0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
-NONCE_OFFSET="${NONCE_OFFSET:-16}"
+# The deployer is Anvil key #1, also funded in the C++ genesis alloc. It must
+# NOT be key #0: monad-eth-txpool rejects every user transaction whose signer is
+# the system sender (`InvalidSignature`), and key #0 is that sender. Both keys
+# are public Foundry development keys, already printed by `anvil` on every
+# start; see deploy/config/devnet/README.md. This key is unused by the chain,
+# so its nonce cannot race the six system txs signed by key #0 per block.
+DEPLOYER_KEY_FILE="$ROOT/deploy/config/devnet/registry-deployer.key"
+DEPLOYER="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+# Normally 0. Kept as a knob for the rare case where a prior submission from
+# this key is still in flight when the script restarts.
+NONCE_OFFSET="${NONCE_OFFSET:-0}"
 
 # MIN_STAKE in ValidatorRegistry.sol. Paying it is what makes snapshot()
 # report the validator as active at the next epoch.
@@ -75,7 +81,7 @@ require_tools() {
   for tool in cast forge curl python3; do
     command -v "$tool" >/dev/null 2>&1 || die "$tool is required (install foundry: https://getfoundry.sh)"
   done
-  [[ -f "$KEY_FILE" ]] || die "missing $KEY_FILE"
+  [[ -f "$DEPLOYER_KEY_FILE" ]] || die "missing $DEPLOYER_KEY_FILE"
   [[ -f "$DEVNET_DIR/config/validators.toml" ]] || die "no devnet config in $DEVNET_DIR — run devnet.sh up first"
   local h
   h="$(block_number)"
@@ -119,14 +125,11 @@ cmd_deploy() {
   local epoch bytecode constructor nonce address tx deadline
   epoch="$(epoch_length)"
   bytecode="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bytecode"]["object"])' "$artifact")"
-  constructor="$(cast abi-encode 'constructor(uint256,address)' "$epoch" "$SENDER")"
+  constructor="$(cast abi-encode 'constructor(uint256,address)' "$epoch" "$DEPLOYER")"
   # Both cast commands print 0x-prefixed hex; keep exactly one prefix.
   constructor="${constructor#0x}"
 
-  # See NONCE_OFFSET above: the proposer burns six nonces per block with the
-  # same key, so a tx at the current nonce can be pre-empted between cast's
-  # eth_getTransactionCount and eth_sendRawTransaction.
-  nonce="$(cast nonce --rpc-url "$RPC" "$SENDER" \
+  nonce="$(cast nonce --rpc-url "$RPC" "$DEPLOYER" \
     | python3 -c 'import sys;print(int(sys.stdin.read().strip(), 0))')"
   nonce=$(( nonce + NONCE_OFFSET ))
   # CREATE's address is deterministic from (sender, nonce). Computing it here
@@ -134,12 +137,12 @@ cmd_deploy() {
   # deserializer, which is stricter than monad-rpc's JSON and was the first
   # thing that broke in CI. `--async` likewise avoids waiting on a receipt: on
   # this chain execution trails inclusion by a few blocks.
-  address="$(cast compute-address --nonce "$nonce" "$SENDER" | awk '{print $NF}')"
+  address="$(cast compute-address --nonce "$nonce" "$DEPLOYER" | awk '{print $NF}')"
   [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "bad computed contract address: '$address'"
-  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$SENDER) at nonce $nonce -> $address"
+  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$DEPLOYER) at nonce $nonce -> $address"
 
   if ! tx="$(cast send --rpc-url "$RPC" \
-      --private-key "$(cat "$KEY_FILE")" \
+      --private-key "$(cat "$DEPLOYER_KEY_FILE")" \
       --nonce "$nonce" --gas-limit 5000000 --gas-price 1000000000 --priority-gas-price 0 \
       --async --create "${bytecode}${constructor}" 2>&1)"; then
     die "deployment submission failed: $tx"
@@ -168,23 +171,23 @@ cmd_deploy() {
 
   log "registering the fixture validator (secp 33 bytes, BLS 48 bytes, MIN_STAKE)"
   if ! tx="$(cast send --rpc-url "$RPC" \
-      --private-key "$(cat "$KEY_FILE")" \
+      --private-key "$(cat "$DEPLOYER_KEY_FILE")" \
       --nonce "$((nonce + 1))" --gas-limit 2000000 --gas-price 1000000000 --priority-gas-price 0 \
       --value "$REGISTER_STAKE" --async \
       "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$IP_PORT" 2>&1)"; then
     die "registration submission failed: $tx"
   fi
-  log "registration tx $tx; waiting for activeOperators[0] == $SENDER"
+  log "registration tx $tx; waiting for activeOperators[0] == $DEPLOYER"
 
   deadline=$(( $(date +%s) + 120 ))
   while [[ $(date +%s) -lt $deadline ]]; do
     local op
     op="$(cast call --rpc-url "$RPC" "$address" 'activeOperators(uint256)(address)' 0 2>/dev/null || true)"
-    if printf '%s' "$op" | grep -qiFx "$SENDER"; then break; fi
+    if printf '%s' "$op" | grep -qiFx "$DEPLOYER"; then break; fi
     sleep 2
   done
-  if ! printf '%s' "${op:-}" | grep -qiFx "$SENDER"; then
-    die "activeOperators[0] is '${op:-empty}', expected $SENDER after $tx"
+  if ! printf '%s' "${op:-}" | grep -qiFx "$DEPLOYER"; then
+    die "activeOperators[0] is '${op:-empty}', expected $DEPLOYER after $tx"
   fi
 
   # Informational only. The real proof is the oracle decoding the contract's

@@ -36,6 +36,25 @@ this devnet overrides it with a key anyone may have.
 Running `devnet.sh` therefore tells you nothing about who controls a real
 network. Do not copy these files onto a node that matters.
 
+## `registry-deployer.key`
+
+The private key of Anvil's **second** account,
+`0x70997970C51812dc3A010C7d01b50e0d17dc79C8`, which is funded in the C++
+devnet genesis alloc. It deploys `ValidatorRegistry` and registers the fixture
+validator in `deploy/scripts/devnet-registry.sh`.
+
+It cannot be the system sender's key: `monad-eth-txpool` deliberately rejects
+every ordinary transaction whose signer is the system sender
+(`EthTxPoolDropReason::InvalidSignature`), so `cast send` from key #0 is refused
+regardless of nonce or gas. Key #1 is not used by the chain, so there is no
+nonce race with the six reward transactions signed by key #0 each block.
+
+**This is also a public Anvil key**, printed by `anvil` on every start and
+reproducible from Foundry's standard test mnemonic. It is committed as a file
+for the same reason as `system-sender.key`: the key and the address both sides
+must agree on cannot drift. It is not a secret and must never be used anywhere
+except a local devnet. For a real node see `deploy/RUNBOOK-NEW-VALIDATOR.md`.
+
 ## `chain-config.override.toml`
 
 The devnet's epoch length. `monad-node` reads it through

@@ -312,6 +312,11 @@ jobs:
       - name: Cross an epoch boundary with the on-chain ValidatorRegistry
         run: |
           set -euo pipefail
+          # This script restarts monad-node and the C++ engine. The memlock
+          # raise in the boot step applies to that step's shell only; without
+          # repeating it here the restarted engine aborts in HugeMem::mlock.
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
           ./deploy/scripts/devnet-registry.sh run 2>&1 | tee "$DEVNET_DIR/logs/registry.log"
 
       - name: Status after the run

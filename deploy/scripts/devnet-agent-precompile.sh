@@ -91,6 +91,10 @@ for field in ("input", "data"):
         for params in ([tx, "latest"], [tx, "latest", {}], [tx]):
             PROBE_VARIANTS.append((field, json.dumps(fees, sort_keys=True), len(params), params))
 
+# Also try a JSON-RPC object for params (monad-rpc takes params as RawValue).
+PROBE_OBJECT = {"transaction": json.loads(json.dumps(tx_template("input", {"gasPrice": GAS_PRICE}))), "block": "latest"}
+PROBE_VARIANTS.append(("object-params", '{"gasPrice": "' + GAS_PRICE + '"}', 0, PROBE_OBJECT))
+
 probe_errors = []
 template = None
 for field, fee_name, nparams, params in PROBE_VARIANTS:
@@ -100,8 +104,7 @@ for field, fee_name, nparams, params in PROBE_VARIANTS:
         print(f"eth_call shape: data_field={field} fees={fee_name} params={nparams}")
         break
     probe_errors.append(
-        f"{field}/{fee_name}/{nparams}params: "
-        f"{response.get('error', {}).get('message', response.get('error'))}")
+        f"{field}/{fee_name}/{nparams}params: {json.dumps(response)[:500]}")
 if template is None:
     print("No accepted eth_call shape. Tried:")
     for e in probe_errors:
@@ -128,8 +131,10 @@ def eth_call(calldata):
         params = [tx, "latest", {}]
     elif nparams == 2:
         params = [tx, "latest"]
-    else:
+    elif nparams == 1:
         params = [tx]
+    else:
+        params = {"transaction": tx, "block": "latest"}
     return call("eth_call", params)
 
 

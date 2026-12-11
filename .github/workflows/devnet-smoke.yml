@@ -288,6 +288,15 @@ jobs:
             ./deploy/scripts/devnet.sh verify
           } 2>&1 | tee "$DEVNET_DIR/logs/smoke.log"
 
+      # M-08: a real eth_call through monad-rpc into the C++ Agent precompile.
+      # C++ unit tests build their calldata from the same constants they test,
+      # which is how M-09's fake selectors stayed green for months. This step
+      # uses the freshly built binaries from this run and raw JSON-RPC.
+      - name: Agent precompile E2E at 0x0101
+        run: |
+          set -euo pipefail
+          ./deploy/scripts/devnet-agent-precompile.sh 2>&1 | tee "$DEVNET_DIR/logs/agent-precompile.log"
+
       # M-06, devnet half. `verify` shows emissions are right at one height;
       # this shows the chain survives the epoch boundary three times, which is
       # where EmptyValidatorSet and the missing-valset todos live. The devnet's

@@ -96,11 +96,19 @@ def tx_eip(cd):
 
 
 VARIANTS = [
+    ("minimal", lambda cd: {"to": PRECOMPILE, "input": "0x" + cd}, 2),
+    ("minimal-data", lambda cd: {"to": PRECOMPILE, "data": "0x" + cd}, 2),
     ("cast", tx_cast, 2),
     ("cast/3params", tx_cast, 3),
     ("legacy", tx_legacy, 2),
     ("eip1559", tx_eip, 2),
 ]
+
+# Control call: a plain EOA with empty calldata. If even this is -32602,
+# eth_call itself is unavailable on this node and the precompile test cannot
+# run through RPC at all — a finding worth reporting, not a script bug.
+control = call("eth_call", [{"to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC", "input": "0x"}, "latest"])
+print(f"eth_call control (empty call to an EOA): {json.dumps(control)[:300]}")
 
 probe_errors = []
 chosen = None

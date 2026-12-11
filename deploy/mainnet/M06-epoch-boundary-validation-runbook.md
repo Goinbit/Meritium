@@ -2,7 +2,7 @@
 
 - **Date**: 2026-11-13 (updated for D-008)
 - **Purpose**: Collect evidence to close M-06 after Option B code restore (`MERITIUM_MAINNET/TESTNET_CHAIN_CONFIG.epoch_length = 50_000` in `monad-fork/monad-bft/monad-chain-config/src/lib.rs`, D-008; M-06 waiver removed).
-- **Current state**: `CODE UPDATED / PENDING VALIDATION` (no epoch-boundary runtime evidence; do not mark RESOLVED without evidence). Blockers/protocol gates pass on config; **gates do not prove runtime boundary safety**.
+- **Current state**: 🟡 PARTIAL — devnet runtime evidence now exists (2026-12-10: three 64-block boundaries with the boot-time fallback, run `48295003630`; a registry-sourced boundary at block 319, run `48464997128`). **Those runs use one validator and a 64-block epoch**, so they are explicitly *not production-equivalent*: multi-validator set transition, slash/exit filtering and a 50,000-block boundary remain unobserved. Do not mark RESOLVED without the matrix below.
 - **2026-12-08 — validator-set source now exists**: before this date a mainnet node had no on-chain validator set to transition *to* (the triedb FFI reads Monad's staking contract, which Meritium does not populate), so B-05 could not be meaningfully run. C4 now wires `ValidatorRegistry` storage into the BFT valset source (`monad-bft e6675191`). Running this matrix now requires `[meritium].validator_registry_address` in the node config — on `chain_id = 888` the node refuses to start without it. See `deploy/C4-VALIDATOR-REGISTRY-DESIGN.md` §0.
 - **Prereqs**: suitable x86_64 Linux environment (see O-001/M-08 constraints), built binaries/images from the **tested** commit/submodule state (including D-008), access to logs/RPC/metrics. Use `deploy/scripts/emit-release-metadata.sh` to bind manifest hash + commits.
 
@@ -36,6 +36,8 @@ Validate that epoch boundaries at `epoch_length=50_000` are safe for Meritium ch
 | B-07 | System tx / reward invariants | No invariant breaks at boundary (conservation, expected system tx behavior) |
 
 > If full 50k-block boundaries are impractical in time, use a controlled dev/test config or accelerated harness **only if explicitly documented** as non-production-equivalent evidence, and follow with real-boundary observation before mainnet.
+>
+> **2026-12-10 accelerated evidence (non-production-equivalent):** `deploy/scripts/devnet.sh verify-epoch` + `deploy/scripts/devnet-registry.sh run` on chain id 20260402 with `epoch_length=64`, `epoch_start_delay=32`. Runs `48295003630` / `48464997128` cover B-01, B-02, B-03, B-05 (single-entry set, both fallback and registry source), B-07 (exact `3 MTC × height` at 195 and 335) and a restart-with-registry variant of B-04. B-06 and multi-validator/slash cases are still open.
 
 ## 4. Evidence to capture
 

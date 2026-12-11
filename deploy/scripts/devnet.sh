@@ -373,6 +373,17 @@ rewards_enabled = true
 else:
     s = re.sub(r'(?m)^rewards_enabled\s*=.*$', 'rewards_enabled = true', s, count=1)
 
+# M5 write path: emit one deterministic 0x1004 registration per block from
+# the static devnet fixture (monad_system_calls::devnet_registration_fixture).
+# The validator's expected system-call list uses the same entry, so proposer
+# and validator stay aligned. This is devnet-only: mainnet keeps this false
+# until a live AgentRegistry storage oracle exists.
+if re.search(r'(?m)^registrations_enabled\s*=', s):
+    s = re.sub(r'(?m)^registrations_enabled\s*=.*$',
+               'registrations_enabled = true', s, count=1)
+else:
+    s = s.replace('[meritium]\n', '[meritium]\nregistrations_enabled = true\n', 1)
+
 open(path, 'w').write(s)
 PY
 

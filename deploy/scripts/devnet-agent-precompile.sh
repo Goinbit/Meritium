@@ -11,10 +11,10 @@
 # monad_eth_call FFI → libmonad_execution.so → precompile dispatch at 0x0101 →
 # block-scoped AgentStateTable → ABI encode of the answer.
 #
-# On a fresh devnet nothing emits 0x1004 (AgentRegistrationCall), so every
-# lookup must return the 32-byte zero word. A fabricated selector from M-09
-# must NOT return the zero word — it falls into the precompile's default gas
-# branch and fails. Both directions are asserted.
+# The devnet enables a static 0x1004 registration fixture (the same entry the
+# validator's expected-system-call list uses), so lookups for that fixture
+# Agent must succeed while unrelated ids/wallets still return the 32-byte zero
+# word. A fabricated selector from M-09 must NOT return a zero word either.
 #
 # Prereq: `deploy/scripts/devnet.sh up` already running. No foundry needed.
 # -----------------------------------------------------------------------------
@@ -139,46 +139,56 @@ def eth_call(calldata):
     return call("eth_call", params)
 
 
-# (label, selector, calldata words after the selector, expected == zero word)
+ONE_WORD = "0x" + "00" * 31 + "01"
+FIXTURE_AGENT_ID = "0" * 63 + "1"             # devnet_registration_fixture()
+
+# (label, selector, calldata words after the selector, exact expected result;
+#  None means "must not be the zero word")
 CASES = [
-    ("verifyAgent(bytes32,address)", "d7f64027", ZERO_32 + WALLET_WORD, True),
-    ("getAgentId(address)",          "042324b6", WALLET_WORD,          True),
-    ("getWallet(bytes32)",           "789d392a", ZERO_32,              True),
-    ("isRegistered(bytes32)",        "27258b22", ZERO_32,              True),
-    ("getAgentTier(bytes32)",        "f31ec6c1", ZERO_32,              True),
-    ("getReputation(bytes32)",       "d14519d2", ZERO_32,              True),
+    ("verifyAgent(bytes32,address) [empty]", "d7f64027", ZERO_32 + WALLET_WORD, ZERO_WORD),
+    ("getAgentId(address) [empty]",          "042324b6", WALLET_WORD,          ZERO_WORD),
+    ("getWallet(bytes32) [empty]",           "789d392a", ZERO_32,              ZERO_WORD),
+    ("isRegistered(bytes32) [empty]",        "27258b22", ZERO_32,              ZERO_WORD),
+    ("getAgentTier(bytes32) [empty]",        "f31ec6c1", ZERO_32,              ZERO_WORD),
+    ("getReputation(bytes32) [empty]",       "d14519d2", ZERO_32,              ZERO_WORD),
     # M-09 regression: this used to be the fabricated verifyAgent selector.
-    ("M-09 fake verifyAgent selector", "85504c3f", ZERO_32 + WALLET_WORD, False),
+    ("M-09 fake verifyAgent selector", "85504c3f", ZERO_32 + WALLET_WORD, None),
+    # M5 write path: the devnet emits one 0x1004 registration per block from
+    # the same static fixture the validator's expected list uses. These three
+    # assertions prove the write reached AgentStateTable and is readable.
+    ("verifyAgent(bytes32,address) [registered]", "d7f64027", FIXTURE_AGENT_ID + WALLET_WORD, ONE_WORD),
+    ("isRegistered(bytes32) [registered]",        "27258b22", FIXTURE_AGENT_ID,              ONE_WORD),
+    ("getAgentTier(bytes32) [registered]",        "f31ec6c1", FIXTURE_AGENT_ID,              ONE_WORD),
 ]
 
 failures = []
 print(f"Agent precompile at {PRECOMPILE}, chain id {got_chain}")
-print(f"  {'case':34} {'result':>66}  {'expected':>12}")
-for label, selector, words, want_zero in CASES:
+print(f"  {'case':42} {'result':>66}  {'expected':>12}")
+for label, selector, words, expected in CASES:
     response = eth_call(selector + words)
     if "error" in response:
         result = f"ERROR: {response['error'].get('message', response['error'])}"
-        is_zero = False
+        actual = None
     else:
         result = response.get("result") or ""
-        is_zero = result == ZERO_WORD
-    expected = "zero word" if want_zero else "NOT zero word"
-    ok = is_zero == want_zero
-    print(f"  {label:34} {result[:66]:>66}  {expected:>12}  {'OK' if ok else 'MISMATCH'}")
+        actual = result
+    ok = (actual != ZERO_WORD) if expected is None else (actual == expected)
+    want = "NOT zero word" if expected is None else expected
+    print(f"  {label:42} {result[:66]:>66}  {want:>12}  {'OK' if ok else 'MISMATCH'}")
     if not ok:
         failures.append(label)
 
 if failures:
     print()
     print("FAIL: " + ", ".join(failures))
-    print("A zero word on an empty chain means the precompile ran; anything else")
-    print("means the call never reached 0x0101 (stale .so, wrong address, fake")
-    print("selector) or the AgentStateTable context was missing.")
+    print("A zero word where a registered Agent is expected means no 0x1004")
+    print("reached AgentStateTable; a non-zero word on an empty lookup means the")
+    print("fixture leaked into a case that should see no state.")
     raise SystemExit(1)
 
 print()
-print("PASS: all six real selectors reached the C++ Agent precompile through")
-print("      monad-rpc and returned the exact zero word; the fabricated M-09")
-print("      selector did not. This is a live EVM call, not a self-attesting")
-print("      unit test built from the same constants.")
+print("PASS: six real selectors answered through monad-rpc, the fabricated M-09")
+print("      selector reverted, and the static 0x1004 registration made the")
+print("      fixture Agent verifiable/registered/tier-1 at 0x0101. This is a live")
+print("      EVM write→read round trip, not a self-attesting unit test.")
 PY

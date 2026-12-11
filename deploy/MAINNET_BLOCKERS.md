@@ -491,6 +491,13 @@
   - 远端两机（43/47）`/etc/meritium/system-sender.env` 存在且权限符合 `600`。
   - 说明当前“系统交易私钥从仓库剥离 + 运行态文件权限”链路已收敛；剩余风险聚焦于“物理隔离”本身（见下方方案）。
 - **方案**: validator BLS 用 HSM/KMS,创始人主钱包用 Ledger,多签成员物理分离
+- **2026-12-11 工具更正（仍未关闭）**: `check-key-isolation-readiness.sh` 原先默认
+  检查已退役的 `47.82.156.191,43.103.2.62`，且远端失败只报 WARN 仍以 0 退出，
+  等于对死主机也能给出"就绪"绿色。现在必须显式传 `TARGET_HOSTS`，优先用
+  `SSH_KEY`（或 agent）而非 `SSH_PASSWORD`，远端失败改判 FAIL，未指定目标时明确
+  WARN "H-02 physical isolation NOT verified"。验收手册同步更新。
+  这只是让检查诚实，**物理隔离本身仍未做**——需要 HSM/KMS + Ledger + 分离运营者，
+  不是零成本项，H-02 继续阻塞主网。
 
 ### H-03. Docker QEMU build 不稳定,Apple Silicon 上 v1-v16 迭代 ✅ RESOLVED (2026-05-26)
 - **现状**: 20GB buildx 缓存 + 7 次失败后成功

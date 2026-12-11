@@ -102,10 +102,28 @@ systemctl restart meritium-co-validator.service meritium-co-watchdog.service
 
 ## Acceptance Checklist
 1. `deploy/scripts/check-key-isolation-readiness.sh` local checks all pass.
-2. Remote check confirms `/etc/meritium/system-sender.env` exists on each active validator with mode `600`.
-3. `systemctl cat` for active validator services shows `EnvironmentFile=/etc/meritium/system-sender.env`.
-4. No plaintext private key values in repo-tracked files.
-5. Founder and ProtocolFund signer keys are not stored on validator hosts.
+   Without `TARGET_HOSTS` it prints two WARNs and exits 0 — that is a
+   **local-only** result, not proof of H-02 readiness.
+2. Run the same script against every active validator with an explicit target
+   list and key-based SSH (the retired 43/47 hosts are no longer a default):
+
+   ```bash
+   TARGET_HOSTS=<validator-1-ip>,<validator-2-ip> \
+     SSH_KEY="$HOME/.ssh/meritium_ops_ed25519" SSH_USER=root \
+     ./deploy/scripts/check-key-isolation-readiness.sh
+   ```
+
+   It must report PASS for the remote check. A failed host is now a **FAIL**,
+   not a WARN — the old script could report green for a dead host.
+   `SSH_PASSWORD`/`sshpass` is still accepted for legacy hosts but is
+   discouraged because the password appears in argv.
+3. Remote check confirms `/etc/meritium/system-sender.env` exists on each active validator with mode `600`.
+4. `systemctl cat` for active validator services shows `EnvironmentFile=/etc/meritium/system-sender.env`.
+5. No plaintext private key values in repo-tracked files (the Anvil devnet
+   keys under `deploy/config/devnet/` are public test keys, not production).
+6. Founder and ProtocolFund signer keys are not stored on validator hosts.
+   This last item is physical isolation: it cannot be proven by this script
+   and remains the actual H-02 blocker until hardware/KMS separation is live.
 
 ## Rollback
 If env-based key load causes startup failure:

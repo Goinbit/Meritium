@@ -66,20 +66,33 @@ check_has_match \
   "EnvironmentFile=/etc/meritium/system-sender.env" \
   deploy/mainnet/H02-key-isolation-runbook.md
 
-# Optional remote checks. Enabled only when SSH_PASSWORD is present.
-if [ -n "${SSH_PASSWORD:-}" ]; then
+# Optional remote checks. Enabled only when TARGET_HOSTS is explicitly set —
+# the old default (47.82.156.191,43.103.2.62) points at hosts that were retired
+# in 2026-11, so it could only produce a misleading green.
+#
+# Auth order: SSH_KEY (a private key file outside the repo) -> ssh agent ->
+# SSH_PASSWORD via sshpass (legacy, discouraged: the password appears in argv).
+if [ -n "${TARGET_HOSTS:-}" ]; then
   SSH_USER="${SSH_USER:-root}"
-  TARGET_HOSTS="${TARGET_HOSTS:-47.82.156.191,43.103.2.62}"
   IFS=',' read -r -a hosts <<<"${TARGET_HOSTS}"
+
+  if [ -n "${SSH_PASSWORD:-}" ] && command -v sshpass >/dev/null 2>&1; then
+    warn "SSH_PASSWORD auth puts the password in argv; prefer SSH_KEY or an agent"
+  fi
 
   remote_ok=1
   for host in "${hosts[@]}"; do
     host="$(echo "$host" | xargs)"
     [ -n "$host" ] || continue
-    if ! sshpass -p "${SSH_PASSWORD}" ssh -o StrictHostKeyChecking=no -o ConnectTimeout=8 "${SSH_USER}@${host}" '
+    ssh_args=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=8)
+    if [ -n "${SSH_KEY:-}" ]; then
+      [ -f "$SSH_KEY" ] || { fail "SSH_KEY=$SSH_KEY does not exist"; exit 1; }
+      ssh_args+=(-i "$SSH_KEY")
+    fi
+    remote_cmd="$(cat <<'REMOTE'
       set -e
       test -f /etc/meritium/system-sender.env
-      stat -c "%a" /etc/meritium/system-sender.env | grep -q "^600$"
+      test "$(stat -c '%a' /etc/meritium/system-sender.env)" = 600
       svc_ok=0
       for svc in meritium.service meritium-co-validator.service; do
         if systemctl cat "$svc" >/tmp/meritium-key-check.unit 2>/dev/null; then
@@ -90,8 +103,22 @@ if [ -n "${SSH_PASSWORD:-}" ]; then
         fi
       done
       test "$svc_ok" -eq 1
-    ' >/dev/null 2>&1; then
-      warn "Remote key-env check failed on ${host} (env file missing/mode mismatch or systemd EnvironmentFile not wired)"
+REMOTE
+    )"
+    if [ -n "${SSH_PASSWORD:-}" ] && command -v sshpass >/dev/null 2>&1; then
+      remote_run=(sshpass -p "${SSH_PASSWORD}" ssh "${ssh_args[@]}")
+    elif [ -n "${SSH_PASSWORD:-}" ]; then
+      fail "SSH_PASSWORD given but sshpass is not installed; set SSH_KEY instead"
+      exit 1
+    else
+      remote_run=(ssh "${ssh_args[@]}")
+    fi
+
+    if ! "${remote_run[@]}" "${SSH_USER}@${host}" "$remote_cmd" >/dev/null 2>&1; then
+      # This is an explicit request to verify real hosts: a failure here means
+      # H-02 is NOT ready. It used to be only a WARN, so a dead host still
+      # produced a green "readiness" result.
+      fail "Remote key-env check failed on ${host} (env file missing/mode mismatch or systemd EnvironmentFile not wired)"
       remote_ok=0
     fi
   done
@@ -100,7 +127,8 @@ if [ -n "${SSH_PASSWORD:-}" ]; then
     pass "Remote key-env + systemd EnvironmentFile checks passed for TARGET_HOSTS=${TARGET_HOSTS}"
   fi
 else
-  warn "Skipping remote key-env checks (set SSH_PASSWORD to enable)"
+  warn "Skipping remote key-env checks (set TARGET_HOSTS, optionally SSH_KEY, to enable)"
+  warn "H-02 physical isolation is therefore NOT verified by this run"
 fi
 
 printf '\nSummary: PASS=%d FAIL=%d WARN=%d\n' "$pass_count" "$fail_count" "$warn_count"

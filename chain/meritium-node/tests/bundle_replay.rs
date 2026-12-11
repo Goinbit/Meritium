@@ -24,6 +24,7 @@ fn base_inputs<'a>() -> MeritiumBundleInputs<'a> {
         rewards_enabled: true,
         audits_enabled: false,
         verifications_enabled: false,
+        registration: None,
         vrf_seed: None,
         founder_vesting_address: None,
         founder_vesting_activation_seq: None,

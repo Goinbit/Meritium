@@ -37,12 +37,13 @@
 use std::sync::Arc;
 
 use alloy_primitives::Address;
+use monad_system_calls::agent_registration_contract::AgentRegistrationEntry;
 use monad_system_calls::agent_reward_contract::AgentRewardEntry;
 
 use crate::{
-    AgentAuditOracle, AgentRewardOracle, NoopAgentAuditOracle, NoopAgentRewardOracle,
-    NoopTaskVerificationOracle, SharedPendingRewardBatch, SharedPoawAgentRewardOracle,
-    TaskVerificationOracle,
+    AgentAuditOracle, AgentRegistrationOracle, AgentRewardOracle, NoopAgentAuditOracle,
+    NoopAgentRegistrationOracle, NoopAgentRewardOracle, NoopTaskVerificationOracle,
+    SharedPendingRewardBatch, SharedPoawAgentRewardOracle, TaskVerificationOracle,
 };
 
 /// Trio of oracles passed into the Meritium system-transaction bundle
@@ -53,6 +54,8 @@ pub struct MeritiumOracleBundle {
     pub rewards: Arc<dyn AgentRewardOracle>,
     pub audits: Arc<dyn AgentAuditOracle>,
     pub verifications: Arc<dyn TaskVerificationOracle>,
+    /// M5 write path: Agent identity mutations emitted as 0x1004 system txs.
+    pub registrations: Arc<dyn AgentRegistrationOracle>,
     pub pending_rewards: Option<SharedPendingRewardBatch>,
 }
 
@@ -67,6 +70,7 @@ impl MeritiumOracleBundle {
             rewards: Arc::new(NoopAgentRewardOracle),
             audits: Arc::new(NoopAgentAuditOracle),
             verifications: Arc::new(NoopTaskVerificationOracle),
+            registrations: Arc::new(NoopAgentRegistrationOracle),
             pending_rewards: None,
         }
     }
@@ -78,6 +82,7 @@ impl std::fmt::Debug for MeritiumOracleBundle {
             .field("rewards", &"Arc<dyn AgentRewardOracle>")
             .field("audits", &"Arc<dyn AgentAuditOracle>")
             .field("verifications", &"Arc<dyn TaskVerificationOracle>")
+            .field("registrations", &"Arc<dyn AgentRegistrationOracle>")
             .field("pending_rewards", &self.pending_rewards.is_some())
             .finish()
     }
@@ -106,6 +111,9 @@ pub struct MeritiumBundleInputs<'a> {
     pub rewards_enabled: bool,
     pub audits_enabled: bool,
     pub verifications_enabled: bool,
+    /// Static fixture entry emitted as one 0x1004 tx per block. Must match
+    /// the validator's `MeritiumSystemCallConfig::registration` bit-for-bit.
+    pub registration: Option<AgentRegistrationEntry>,
     /// Hex VRF seed (with or without `0x` prefix), 64 hex chars. `None`
     /// means "use chain-derived seed" (not wired yet — Day 4+).
     pub vrf_seed: Option<&'a str>,
@@ -244,10 +252,16 @@ pub fn build_oracle_bundle(inputs: MeritiumBundleInputs<'_>) -> MeritiumOracleBu
         Arc::new(NoopTaskVerificationOracle)
     };
 
+    let registrations: Arc<dyn AgentRegistrationOracle> = match inputs.registration {
+        Some(entry) => Arc::new(crate::StaticAgentRegistrationOracle::new(vec![entry])),
+        None => Arc::new(NoopAgentRegistrationOracle),
+    };
+
     MeritiumOracleBundle {
         rewards,
         audits,
         verifications,
+        registrations,
         pending_rewards: pending_reward_source,
     }
 }
@@ -267,6 +281,7 @@ mod tests {
             rewards_enabled: false,
             audits_enabled: false,
             verifications_enabled: false,
+            registration: None,
             vrf_seed: None,
             founder_vesting_address: None,
             founder_vesting_activation_seq: None,
@@ -324,6 +339,7 @@ mod tests {
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
+            registration: None,
             vrf_seed: None,
             founder_vesting_address: None,
             founder_vesting_activation_seq: None,
@@ -368,6 +384,7 @@ mod tests {
             rewards_enabled: true,
             audits_enabled: true,
             verifications_enabled: true,
+            registration: None,
             vrf_seed: Some("0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
             founder_vesting_address: None,
             founder_vesting_activation_seq: None,
@@ -408,6 +425,7 @@ mod tests {
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
+            registration: None,
             vrf_seed: None,
             founder_vesting_address: Some("0x111122223333444455556666777788889999aaaa"),
             founder_vesting_activation_seq: None,
@@ -440,6 +458,7 @@ mod tests {
             rewards_enabled: true,
             audits_enabled: false,
             verifications_enabled: false,
+            registration: None,
             vrf_seed: None,
             founder_vesting_address: Some("0x111122223333444455556666777788889999aaaa"),
             founder_vesting_activation_seq: Some(100),

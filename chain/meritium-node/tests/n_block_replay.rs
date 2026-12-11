@@ -33,6 +33,7 @@ fn make_bundle() -> meritium_node::MeritiumOracleBundle {
         rewards_enabled: false,
         audits_enabled: false,
         verifications_enabled: false,
+        registration: None,
         vrf_seed: None,
         founder_vesting_address: None,
         founder_vesting_activation_seq: None,

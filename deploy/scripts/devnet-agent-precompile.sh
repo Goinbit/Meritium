@@ -52,16 +52,6 @@ def call(method, params):
         return json.load(response)
 
 
-def eth_call(data):
-    return call("eth_call", [{
-        "from": FROM,
-        "to": PRECOMPILE,
-        "data": "0x" + data,
-        "gas": GAS,
-        "gasPrice": GAS_PRICE,
-    }, "latest"])
-
-
 chain = call("eth_chainId", [])
 if "error" in chain:
     raise SystemExit(f"eth_chainId error: {chain['error']}")
@@ -70,6 +60,78 @@ if got_chain != expected_chain_id:
     raise SystemExit(
         f"chain id is {got_chain}, expected {expected_chain_id} — "
         "this check is only valid against the devnet fork")
+
+# Discover which eth_call parameter shape this monad-rpc revision accepts.
+# `MonadEthCallParams` has `transaction`, `block` and a defaulted third field;
+# whether a 2-element tuple is enough depends on the #[rpc] macro. Probing once
+# is more robust than hard-coding a shape that changes between revisions.
+PROBE_DATA = "0x042324b6" + WALLET_WORD       # getAgentId(address)
+
+
+def tx_template(data_field, fee_fields):
+    tx = {
+        "from": FROM,
+        "to": PRECOMPILE,
+        data_field: "0x" + data_field_value[0],
+        "gas": GAS,
+    }
+    tx.update(fee_fields)
+    return tx
+
+
+data_field_value = [PROBE_DATA[2:]]
+PROBE_VARIANTS = []
+for field in ("input", "data"):
+    for fees in (
+        {"gasPrice": GAS_PRICE},
+        {"maxFeePerGas": GAS_PRICE, "maxPriorityFeePerGas": "0x0"},
+        {},
+    ):
+        tx = tx_template(field, fees)
+        for params in ([tx, "latest"], [tx, "latest", {}], [tx]):
+            PROBE_VARIANTS.append((field, json.dumps(fees, sort_keys=True), len(params), params))
+
+probe_errors = []
+template = None
+for field, fee_name, nparams, params in PROBE_VARIANTS:
+    response = call("eth_call", params)
+    if "error" not in response and response.get("result") is not None:
+        template = (field, fee_name, nparams)
+        print(f"eth_call shape: data_field={field} fees={fee_name} params={nparams}")
+        break
+    probe_errors.append(
+        f"{field}/{fee_name}/{nparams}params: "
+        f"{response.get('error', {}).get('message', response.get('error'))}")
+if template is None:
+    print("No accepted eth_call shape. Tried:")
+    for e in probe_errors:
+        print("  " + e)
+    raise SystemExit(1)
+
+field, _fee_name, nparams = template
+
+
+def eth_call(calldata):
+    tx = {
+        "from": FROM,
+        "to": PRECOMPILE,
+        field: "0x" + calldata,
+        "gas": GAS,
+    }
+    if field == "input":
+        # Both fields are accepted by CallInput, but TryFrom only reads `input`.
+        pass
+    # Reuse the exact fee fields that the probe found acceptable.
+    fee_fields = json.loads(_fee_name) if _fee_name != "{}" else {}
+    tx.update(fee_fields)
+    if nparams == 3:
+        params = [tx, "latest", {}]
+    elif nparams == 2:
+        params = [tx, "latest"]
+    else:
+        params = [tx]
+    return call("eth_call", params)
+
 
 # (label, selector, calldata words after the selector, expected == zero word)
 CASES = [

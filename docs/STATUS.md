@@ -16,7 +16,7 @@ epoch 边界在真链上跨过了，且验证者集既从 `validators.toml` 兜�
 
 | 仓库 | 分支 | commit |
 |---|---|---|
-| `Goinbit/Meritium`（父仓库） | `main` | `9e30818` |
+| `Goinbit/Meritium`（父仓库） | `main` | 以 `git rev-parse HEAD` 为准（本文件自身提交会不断推进 HEAD） |
 | `monad-fork/monad` | `meritium/main` | `7f88215`（C++ devnet chain id = 20260402） |
 | `monad-fork/monad-bft` | `meritium/chain-id-888-rust` | `652a02ba`（devnet override 解析测试） |
 

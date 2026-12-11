@@ -61,80 +61,69 @@ if got_chain != expected_chain_id:
         f"chain id is {got_chain}, expected {expected_chain_id} — "
         "this check is only valid against the devnet fork")
 
-# Discover which eth_call parameter shape this monad-rpc revision accepts.
-# `MonadEthCallParams` has `transaction`, `block` and a defaulted third field;
-# whether a 2-element tuple is enough depends on the #[rpc] macro. Probing once
-# is more robust than hard-coding a shape that changes between revisions.
-PROBE_DATA = "0x042324b6" + WALLET_WORD       # getAgentId(address)
+# Foundry's `cast call` is the client the M-08 runbook names, so its exact
+# request shape is the primary one: BOTH `input` and `data` (equal), EIP-1559
+# fee, `chainId: 0x0`, and no explicit gas. Earlier probes that omitted any of
+# those got -32602 on every combination. Keep a couple of fallbacks so a
+# monad-rpc revision with different rules is still discoverable.
+PROBE_DATA = "042324b6" + WALLET_WORD
 
 
-def tx_template(data_field, fee_fields):
-    tx = {
+def tx_cast(cd):
+    return {
         "from": FROM,
         "to": PRECOMPILE,
-        data_field: "0x" + data_field_value[0],
-        "gas": GAS,
+        "maxFeePerGas": GAS_PRICE,
+        "input": "0x" + cd,
+        "data": "0x" + cd,
+        "chainId": "0x0",
     }
-    tx.update(fee_fields)
-    return tx
 
 
-data_field_value = [PROBE_DATA[2:]]
-PROBE_VARIANTS = []
-for field in ("input", "data"):
-    for fees in (
-        {"gasPrice": GAS_PRICE},
-        {"maxFeePerGas": GAS_PRICE, "maxPriorityFeePerGas": "0x0"},
-        {},
-    ):
-        tx = tx_template(field, fees)
-        for params in ([tx, "latest"], [tx, "latest", {}], [tx]):
-            PROBE_VARIANTS.append((field, json.dumps(fees, sort_keys=True), len(params), params))
+def tx_legacy(cd):
+    return {
+        "from": FROM, "to": PRECOMPILE, "input": "0x" + cd,
+        "gas": GAS, "gasPrice": GAS_PRICE,
+    }
 
-# Also try a JSON-RPC object for params (monad-rpc takes params as RawValue).
-PROBE_OBJECT = {"transaction": json.loads(json.dumps(tx_template("input", {"gasPrice": GAS_PRICE}))), "block": "latest"}
-PROBE_VARIANTS.append(("object-params", '{"gasPrice": "' + GAS_PRICE + '"}', 0, PROBE_OBJECT))
+
+def tx_eip(cd):
+    return {
+        "from": FROM, "to": PRECOMPILE, "data": "0x" + cd,
+        "maxFeePerGas": GAS_PRICE, "maxPriorityFeePerGas": "0x0",
+        "chainId": "0x0",
+    }
+
+
+VARIANTS = [
+    ("cast", tx_cast, 2),
+    ("cast/3params", tx_cast, 3),
+    ("legacy", tx_legacy, 2),
+    ("eip1559", tx_eip, 2),
+]
 
 probe_errors = []
-template = None
-for field, fee_name, nparams, params in PROBE_VARIANTS:
-    response = call("eth_call", params)
+chosen = None
+for name, build, nparams in VARIANTS:
+    response = call("eth_call", [build(PROBE_DATA), "latest"]
+                    if nparams == 2 else [build(PROBE_DATA), "latest", {}])
     if "error" not in response and response.get("result") is not None:
-        template = (field, fee_name, nparams)
-        print(f"eth_call shape: data_field={field} fees={fee_name} params={nparams}")
+        chosen = (name, build, nparams)
+        print(f"eth_call shape: {name}, params={nparams}")
         break
-    probe_errors.append(
-        f"{field}/{fee_name}/{nparams}params: {json.dumps(response)[:500]}")
-if template is None:
+    probe_errors.append(f"{name}: {json.dumps(response)[:400]}")
+if chosen is None:
     print("No accepted eth_call shape. Tried:")
     for e in probe_errors:
         print("  " + e)
     raise SystemExit(1)
 
-field, _fee_name, nparams = template
+_name, build_tx, nparams = chosen
 
 
 def eth_call(calldata):
-    tx = {
-        "from": FROM,
-        "to": PRECOMPILE,
-        field: "0x" + calldata,
-        "gas": GAS,
-    }
-    if field == "input":
-        # Both fields are accepted by CallInput, but TryFrom only reads `input`.
-        pass
-    # Reuse the exact fee fields that the probe found acceptable.
-    fee_fields = json.loads(_fee_name) if _fee_name != "{}" else {}
-    tx.update(fee_fields)
-    if nparams == 3:
-        params = [tx, "latest", {}]
-    elif nparams == 2:
-        params = [tx, "latest"]
-    elif nparams == 1:
-        params = [tx]
-    else:
-        params = {"transaction": tx, "block": "latest"}
+    tx = build_tx(calldata)
+    params = [tx, "latest"] if nparams == 2 else [tx, "latest", {}]
     return call("eth_call", params)
 
 

@@ -64,7 +64,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | M-02 VRF | ✅ | schnorrkel 已替换 placeholder |
 | M-10 `monad-node` 编译 | ✅ | run 48279604770 / 48295088926 |
 | H-02 密钥离机 | ❌ | 生产密钥仍在同一台机器上；操作手册与轮换流程未闭环。2026-12-11 修正就绪检查：不再默认连已退役的 43/47 主机，远端失败改判 FAIL，未指定 `TARGET_HOSTS` 时明确 WARN「物理隔离未验证」。物理 HSM/Ledger 分离仍需硬件 |
-| 第三方安全审计 | ❌ | 未签约；内部多角色审计不等于外部审计 |
+| 第三方安全审计 | ❌ 未签约;内部多角色审计不等于外部审计。资料包已就绪,含 [`04-RUNTIME-EVIDENCE-INDEX.md`](../deploy/AUDIT-FIRM-PACKAGE/04-RUNTIME-EVIDENCE-INDEX.md);RFP 占位符/预算/NDA 仍待创始人决定 |
 | 公网主网 | ❌ | 没有对外的 RPC；chain id 888 的 genesis/脚本只算"就绪" |
 
 ## 不要这样表述

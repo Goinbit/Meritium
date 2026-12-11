@@ -638,6 +638,19 @@
 
 ---
 
+### AUDIT-01. 第三方安全审计 ❌ NOT STARTED (2026-12-11)
+
+- **状态**: 未签约、未启动;内部多角色审计与外部审计不能互相替代。
+- **已就绪(零成本)**: `deploy/AUDIT-FIRM-PACKAGE/` 包含自查报告、Slither 分诊、
+  RFP 模板(CN/EN)、scope 清单,以及新增的
+  [`04-RUNTIME-EVIDENCE-INDEX.md`](AUDIT-FIRM-PACKAGE/04-RUNTIME-EVIDENCE-INDEX.md)
+  ——列出每个可复核 run id、复现命令和明确的能力边界。
+- **未就绪**: RFP 模板里的 `[占位符]` 仍需创始人填写;预算、NDA、审计方 GitHub
+  handles、audit-only branch 均未安排。审计意见不能由本仓库自证。
+- **成本边界**: 这一项无法用零成本关闭,只能把资料包和可复现证据准备到"给钱即可启动"。
+
+---
+
 ## 📋 MEDIUM — Year 1 Q1 前修
 
 - `[✅ 2026-05-22 已修复] scoring.rs` 接受 quality_score=0 (无效任务)

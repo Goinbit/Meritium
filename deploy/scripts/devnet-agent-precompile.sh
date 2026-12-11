@@ -32,7 +32,7 @@ import sys
 import urllib.request
 
 rpc, expected_chain_id = sys.argv[1], int(sys.argv[2])
-PRECOMPILE = "0x" + "0" * 39 + "101"          # 0x0000…0101
+PRECOMPILE = "0x" + "0" * 37 + "101"          # 0x0000…0101 (40 hex digits!)
 FROM = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"  # Anvil #1, funded in genesis
 GAS_PRICE = hex(200_000_000_000)              # >= monad_tfm MIN_BASE_FEE (100 gwei)
 GAS = hex(100_000)

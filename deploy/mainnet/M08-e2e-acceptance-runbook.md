@@ -1,6 +1,6 @@
 # M-08 E2E Acceptance Runbook (Agent State Read Path / 0x0101)
 
-- **Status**: E2E ZERO-WORD CASE AUTOMATED (2026-12-11); NON-ZERO CASE STILL BLOCKED
+- **Status**: EMPTY-STATE E2E AUTOMATED (2026-12-11, run `48837588926`); REGISTERED-AGENT CASE STILL BLOCKED
 - **Blocker**: `deploy/MAINNET_BLOCKERS.md` — M-08 (CODE COMPLETE; Linux x86 build + empty-state E2E now green, registered-agent E2E still open)
 - **Goal**: Produce reproducible evidence that Agent state read path works end-to-end in a running node/RPC context and survives restart semantics as specified.
 

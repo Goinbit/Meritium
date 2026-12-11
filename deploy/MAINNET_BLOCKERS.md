@@ -160,7 +160,7 @@
   - 节点启动时先 `warm_from_triedb`，每块提交时 `export_to_commit` 持久化到 AGENT 分区。
   - precompile 读取走同一 block-scoped table，上下文一致。
 
-### M-08. M5 Read Path: monad-rpc 进程 0x0101 查询返回空 🟡 CODE COMPLETE (2026-09-15 复核)
+### M-08. M5 Read Path: monad-rpc 进程 0x0101 查询返回空 🟡 PARTIAL / EMPTY-STATE E2E PROVEN (2026-12-11)
 - **背景**: `M5-READ-PATH-RFC.md`（2026-05-10）判定需要 ~13h C++ 基础设施（RODb vs Db 不匹配）。
 - **复核结论（2026-09-15 逐文件核实）**: RFC 所述架构问题已被后续 B1 工作解决，**实现已完整落地**，RFC 文档状态过时：
   - `category/execution/ethereum/db/trie_rodb.hpp` — 新建 `TrieRODb` 只读包装（RFC §3 担心的 "Cannot construct TrieDb(RODb&)" 已绕开）
@@ -174,6 +174,24 @@
   - 已按「manifest 为权威」把 C++ 统一回 `0x0101`（`precompiles_agent.hpp:43`、`precompiles.cpp:112-118`），并在 `validate-protocol-manifest.sh` 增加跨语言绑定检查（负向验证过：改回 `0x0201` 即 `[FAIL]`）。
   - **夹具冲突已消除（工作区，未提交）**: 通用可执行合约夹具 `ADDR_B` 迁到 `0x0201`；新增 `ADDR_B_TRIE_FIXTURE=0x0101` 仅供 `load_db()` 使用。这样 `test_call_trace` / `monad_executor_test` 不再把 Agent 预编译当普通合约，而 `test_db.cpp:772` 的期望 JSON 与 statesync 硬编码状态根保持字节级不变。`test_call_trace` 两处硬编码 topic 改为 `abi_encode_address(ADDR_*)`；`test_resource_data.h.in` 加 `static_assert` 防回流；`validate-protocol-manifest.sh` 加跨层夹具隔离门。
   - 阻塞前提已变：GitHub Actions `ubuntu-24.04` 自带 x86-64 + AVX2，`.github/workflows/build-evidence.yml` 默认构建并直接运行 6 个 C++ 测试二进制（`test_agent_precompile`、`test_agent_sync`、`test_call_trace`、`test_db`、`monad_executor_test`、`test_statesync`）。**"缺服务器" 不再是理由**，缺的是把改动 push 上去跑一次。
+
+- **2026-12-11 运行证据（空状态半边已闭环）**:
+  - `.github/workflows/devnet-smoke.yml` 新增 `Agent precompile E2E at 0x0101`，
+    执行 `deploy/scripts/devnet-agent-precompile.sh`：对运行中的 devnet 发原始
+    `eth_call`，六个**真实 keccak256 选择器**全部返回精确 32 字节零字；M-09 的
+    假选择器 `0x85504c3f` 返回 `execution reverted`。
+  - run [48837588926](https://github.com/Goinbit/Meritium/actions/runs/48837588926)
+    全绿，同一次运行还跑完排放对账、3 次 epoch 边界和链上 `ValidatorRegistry`
+    读取。证据与六次失败的根因见
+    [`docs/evidence/2026-12-11-agent-precompile.md`](../docs/evidence/2026-12-11-agent-precompile.md)。
+  - 此前六次红跑根因是脚本把 `0x0101` 写成 **42 位十六进制数**（应为 40 位），
+    `Address` 反序列化直接 `-32602`；对照组证明 `eth_call` 与 calldata 本身正常。
+- **仍未闭环（因此保持 PARTIAL）**: 仍然**没有任何生产路径生成 `0x1004`
+  AgentRegistrationCall**，所以 `verifyAgent(...)=0x01`、tier/reputation、
+  「新注册 Agent 无需重启 RPC 即可查询」都还没在真链上验证。需要落地
+  `deploy/B1-monad-bft-patches/proposed/monad-system-calls/src/agent_registration_contract.rs`
+  并给 `node_bundle.rs` / txpool 接第四路 oracle，再补正向 E2E。验收步骤见
+  [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

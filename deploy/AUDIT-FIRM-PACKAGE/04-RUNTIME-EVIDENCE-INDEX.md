@@ -45,6 +45,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48295003630`](https://github.com/Goinbit/Meritium/actions/runs/48295003630) | 三次 epoch 边界(devnet 专属 chain id 20260402 + 64 块 override) | 边界块 63/127/191,3 次验证者集读取,块高 195 时 `585 = 3 × 195`,3/3 进程存活 |
 | [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128) | 真部署 `ValidatorRegistry`,注册 33 字节 secp 公钥的验证者,带注册表地址重启节点,跨边界 | 边界块 319 `valset sourced from C4 oracle (option B)`、`valset_len=1`;块高 335 时 `1005 = 3 × 335` |
 | [`48837588926`](https://github.com/Goinbit/Meritium/actions/runs/48837588926) | 上述全部 + `0x0101` EVM 端到端 | 六个真实选择器经 RPC 返回精确零字;M-09 假选择器 `execution reverted`;其余步骤仍全绿 |
+| [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916) | 上述全部 + 0x1004 注册写入→读取往返 | 注册后 `verifyAgent` / `isRegistered` / `getAgentTier` 均为 `0x01`,未注册对照仍为零字;同一运行排放 `588 = 3×196`、注册表边界 `1005 = 3×335` |
 
 完整原始输出与失败分析:
 
@@ -52,6 +53,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 - [`docs/evidence/2026-12-09-c4-wiring.md`](../../docs/evidence/2026-12-09-c4-wiring.md)
 - [`docs/evidence/2026-12-10-epoch-boundary.md`](../../docs/evidence/2026-12-10-epoch-boundary.md)
 - [`docs/evidence/2026-12-11-agent-precompile.md`](../../docs/evidence/2026-12-11-agent-precompile.md)
+- [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../../docs/evidence/2026-12-12-agent-registration-e2e.md)
 
 ## 4. 本地零构建门禁
 
@@ -77,7 +79,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
 2. **多验证者 BFT 与故障节点**未在这些 run 中覆盖;devnet 只有一个验证者,epoch 边界两侧的验证者集都是同一条目。
-3. **已注册 Agent 的读取**未验证:没有任何生产路径发出 `0x1004` AgentRegistrationCall,`verifyAgent(...) == 0x01` 仍需 proposed oracle 落地。
+3. **AgentRegistry.sol 的 live storage oracle** 未实现:0x1004 写入→0x0101 读取已用 devnet 静态 fixture 证明(run `48907748916`),但草稿 `agent_registration_oracle.rs` 的 slot 常量与真实合约不符;主网必须保持 `registrations_enabled=false`(M-13)。
 4. **slash / exit-notice 过滤**未跑过。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。
@@ -87,5 +89,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 1. `chain/meritium-node/src/validator_registry.rs`——裸 Solidity storage 解码 slot/offset/动态 bytes/位打包,以及 `Send + Sync` marker 的放置理由。
 2. `monad-fork/monad-bft/monad-node/src/meritium_valset.rs` + `monad-triedb-utils/src/lib.rs::read_valset_at_block`——oracle → FFI → `validators.toml` 三级回退,空集/零质押过滤,以及 mainnet fail-closed。
 3. `monad-fork/monad/category/execution/monad/validate_monad_block.cpp`——每块 3 MTC 相等校验、99:1 协议费、多笔 reward 累计上限。
-4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp`——六个函数/选择器、ABI 编解码、块作用域 `AgentStateTable`。
-5. `deploy/scripts/devnet.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。
+4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp`——六个函数/选择器、ABI 编解码、块作用域 `AgentStateTable`;以及 `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:65-92` 的 0x1004 解析偏移(tier 在 byte 99、reputation 在 130..132)。
+5. `monad-fork/monad-bft/monad-system-calls/src/agent_registration_contract.rs` + `lib.rs`——Rust 侧 0x1004 生产者与验证者 expected-list 的位置一致性(逐位比较,顺序错即失 quorum)。
+6. `chain/meritium-node/src/agent_registration_oracle.rs`——未编译草稿,storage slot 与真实 `AgentRegistry.sol` 不符,主网前必须核对。
+7. `deploy/scripts/devnet.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。

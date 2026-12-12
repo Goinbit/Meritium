@@ -160,7 +160,7 @@
   - 节点启动时先 `warm_from_triedb`，每块提交时 `export_to_commit` 持久化到 AGENT 分区。
   - precompile 读取走同一 block-scoped table，上下文一致。
 
-### M-08. M5 Read Path: monad-rpc 进程 0x0101 查询返回空 🟡 PARTIAL / EMPTY-STATE E2E PROVEN (2026-12-11)
+### M-08. M5 Read Path: monad-rpc 进程 0x0101 查询返回空 ✅ RESOLVED (2026-12-12)
 - **背景**: `M5-READ-PATH-RFC.md`（2026-05-10）判定需要 ~13h C++ 基础设施（RODb vs Db 不匹配）。
 - **复核结论（2026-09-15 逐文件核实）**: RFC 所述架构问题已被后续 B1 工作解决，**实现已完整落地**，RFC 文档状态过时：
   - `category/execution/ethereum/db/trie_rodb.hpp` — 新建 `TrieRODb` 只读包装（RFC §3 担心的 "Cannot construct TrieDb(RODb&)" 已绕开）
@@ -186,12 +186,39 @@
     [`docs/evidence/2026-12-11-agent-precompile.md`](../docs/evidence/2026-12-11-agent-precompile.md)。
   - 此前六次红跑根因是脚本把 `0x0101` 写成 **42 位十六进制数**（应为 40 位），
     `Address` 反序列化直接 `-32602`；对照组证明 `eth_call` 与 calldata 本身正常。
-- **仍未闭环（因此保持 PARTIAL）**: 仍然**没有任何生产路径生成 `0x1004`
-  AgentRegistrationCall**，所以 `verifyAgent(...)=0x01`、tier/reputation、
-  「新注册 Agent 无需重启 RPC 即可查询」都还没在真链上验证。需要落地
-  `deploy/B1-monad-bft-patches/proposed/monad-system-calls/src/agent_registration_contract.rs`
-  并给 `node_bundle.rs` / txpool 接第四路 oracle，再补正向 E2E。验收步骤见
+- **2026-12-12 结案（读写往返已在真链证明）**:
+  - `monad-bft` commit `4fd958a6` 补齐 Rust 侧生产者:0x1004 系统交易进入
+    `SystemCall` / `SystemTransaction` / restricted-call 检测 / 逐笔校验 /
+    生成器的第四路 iterator,验证者侧在**同一位置**追加。C++ 侧无需改动。
+  - 父仓库 `2e7d78f` / `0f54e70` 在 devnet 打开 `[meritium].registrations_enabled`,
+    用**同一个确定性 fixture**同时喂给 proposer oracle 与 validator expected list。
+  - run [48907748916](https://github.com/Goinbit/Meritium/actions/runs/48907748916)
+    全绿:注册后 `verifyAgent` / `isRegistered` / `getAgentTier` 均返回 `0x01`,
+    未注册对照仍为零字,M-09 假选择器仍 revert;同次运行排放、三次 epoch
+    边界与链上注册表边界全部通过。构建证据
+    [48847143452](https://github.com/Goinbit/Meritium/actions/runs/48847143452) 4/4。
+    完整记录见 [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../docs/evidence/2026-12-12-agent-registration-e2e.md)。
+  - **边界**:devnet 用的是静态 fixture,不是读 `AgentRegistry.sol` 存储的
+    live oracle;那部分另立 M-13,主网不得在未修复前打开这个 flag。
+- **历史说明（已解决）**: 此前"没有任何生产路径生成 `0x1004`"的问题已由上述
+  Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
+
+### M-13. AgentRegistry.sol live 存储 oracle ❌ NOT IMPLEMENTED (2026-12-12)
+
+- **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
+  同一条目),不是从链上 `AgentRegistry.sol` 读状态。
+- **现状**: `chain/meritium-node/src/agent_registration_oracle.rs` 仍是未编译的
+  草稿(模块未声明、trait 不存在),其 slot 常量 `SLOT_AGENTS_MAPPING=0` /
+  `SLOT_AGENT_IDS_ARRAY=1` 与真实合约不符:OZ 5.6.1 的 `_owner` / `_paused`
+  占 slot 0/1,`_agents` 在 slot 2、`_agentIds` 在 slot 4;reputation 是
+  base+2 的 `uint256`,不是 base+1 的打包字节。照旧常量接 live 路径会读出
+  空数组 → 零笔 0x1004 → Chain 静默不注册。
+- **主网约束**: `monad-node-config` 已有 `registrations_enabled` / `agent_registry_address`,
+  但主网**必须保持 false** 直到本项关闭;需要一个 forge storage-layout 测试
+  与一次真链 E2E(部署 AgentRegistry → registerAgent → 节点重启后 0x0101
+  能查到),并由 `check-mainnet-blockers.sh` 加门禁。
+- **优先级**: 低于 M-06 多验证者与第三方审计;不可与主网静态 fixture 混淆。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

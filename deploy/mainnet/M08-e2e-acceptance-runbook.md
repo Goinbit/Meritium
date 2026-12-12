@@ -1,7 +1,7 @@
 # M-08 E2E Acceptance Runbook (Agent State Read Path / 0x0101)
 
-- **Status**: EMPTY-STATE E2E AUTOMATED (2026-12-11, run `48837588926`); REGISTERED-AGENT CASE STILL BLOCKED
-- **Blocker**: `deploy/MAINNET_BLOCKERS.md` — M-08 (CODE COMPLETE; Linux x86 build + empty-state E2E now green, registered-agent E2E still open)
+- **Status**: RESOLVED (2026-12-12, runs [48847143452](https://github.com/Goinbit/Meritium/actions/runs/48847143452) + [48907748916](https://github.com/Goinbit/Meritium/actions/runs/48907748916)); live AgentRegistry storage oracle tracked separately as M-13
+- **Blocker**: `deploy/MAINNET_BLOCKERS.md` — M-08 RESOLVED 2026-12-12; live registry oracle is M-13
 - **Goal**: Produce reproducible evidence that Agent state read path works end-to-end in a running node/RPC context and survives restart semantics as specified.
 
 ### 2026-12-11 update — what is now automated
@@ -14,14 +14,13 @@ fabricated M-09 selector does **not** return a zero word. That closes criteria
 1, 2 and the negative half of 3 for the empty-state case; it is not a
 self-attesting unit test.
 
-**Still open:** no live path emits the `0x1004` AgentRegistrationCall
-(`grep 0x1004 monad-fork/monad-bft/monad-system-calls/src` → none;
-`deploy/B1-M5-IMPLEMENTATION.md` §"Nothing emits 0x1004"). Therefore
-`verifyAgent(...)=0x01`, tier/reputation and "newly registered Agent is
-queryable without RPC restart" remain untested on a running chain. The proposed
-patch is `deploy/B1-monad-bft-patches/proposed/monad-system-calls/src/agent_registration_contract.rs`
-plus a fourth oracle iterator in `chain/meritium-node/src/node_bundle.rs`.
-M-08 stays 🟡 until that path exists and is exercised.
+**2026-12-12 — registered-agent case closed:** the Rust 0x1004 producer now
+exists (monad-bft `4fd958a6`), the devnet enables it with a deterministic
+fixture shared by proposer and validator, and run `48907748916` proves
+`verifyAgent` / `isRegistered` / `getAgentTier` return `0x01` without an RPC
+restart while unregistered controls stay zero. Full record:
+[`docs/evidence/2026-12-12-agent-registration-e2e.md`](../../docs/evidence/2026-12-12-agent-registration-e2e.md).
+The fixture is static, not a live AgentRegistry storage read; that gap is M-13.
 
 ## 1. Scope & Exit Criteria
 
@@ -99,7 +98,7 @@ cast call 0x0000000000000000000000000000000000000101 \
 # Expected on an agent-less chain: 32 zero bytes (bool false).
 # Raw eth_call form used by the script is in deploy/scripts/devnet-agent-precompile.sh.
 
-# Filled-state case (still open): after a 0x1004 registration reaches the
+# Filled-state case (proven in run 48907748916): after a 0x1004 registration reaches the
 # block-scoped AgentStateTable, the same call must return byte 31 = 0x01.
 ```
 5. Verify expected result (e.g. `0x01` for registered/valid agent per implementation contract).

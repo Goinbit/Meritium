@@ -73,7 +73,8 @@ exit=1
   `vm.store` 500 证明 base+2 确实是 getter 读取的字段(见下面缺口 2)。
 
 ```
-$ cd contracts && forge test --match-contract AgentRegistryLayoutTest
+$ cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
+cd contracts && forge test --match-contract ReputationSourceTest     # 3/3
 [PASS] testAgentIdsArrayIsAtSlotThree() (gas: 8338)
 [PASS] testRegisteredAgentDecodesFromTheOraclesWords() (gas: 19171)
 [PASS] testReputationWordIsTheFieldTheContractServes() (gas: 21966)
@@ -135,11 +136,31 @@ job 自 C4 起第一次完整跑完测试)。
 `0x0101.getReputation` 永远返回 0。需要产品决策:回写 registry、解码时读
 `ReputationOracle`、还是注册交易不再携带 reputation。
 
+这个"一个 Agent 两个声誉答案"的分裂现在有测试固定下来,而不是只写在文档里:
+`contracts/test/ReputationSource.t.sol`(3 个测试)部署真实的
+`AgentRegistry` + `ReputationOracle`,注册一个 Agent,然后断言
+
+```
+registry  AgentInfo.reputation (base+2)      = 0    ← 0x1004 会带进 AgentStateTable
+oracle    ReputationOracle.getReputation(id) = 500  ← 从未被打分时的默认值
+oracle    _reputations 条目                  = 未写入
+oracle    isAuthorizedCaller(AgentRegistry)  = false
+```
+
+顺带钉住决策会依赖的布局事实:`ReputationOracle` 的 slot 0 是 OZ `_owner`、
+slot 1 是 `agentRegistry`、slot 2 是 `_reputations`;`500` **不存在于存储里**,
+是 `_getEffectiveReputation` 里的 Solidity 默认值——所以"解码时读
+ReputationOracle"这条路线必须同时复刻默认值(还有衰减),不是读一个 slot 就完事。
+
+选定方案后要改的就是这个测试:它现在断言的是分裂,必须改成断言选定的行为,
+否则它会在修复后变红——这是有意的。
+
 ## 5. 仍未闭环
 
 - 解码器未接入 `build_oracle_bundle`(模块已声明、未构造);
 - 没有一次"部署 AgentRegistry → registerAgent → 节点读取 → 0x0101 可查"的真链 E2E;
-- 4.1 / 4.2 未定方案。
+- 4.1 / 4.2 未定方案(前者已有尾部顺序测试,后者已有双答案测试,但两者都只是把
+  现状钉住,不是修复)。
 
 主网继续要求 `[meritium].registrations_enabled = false`。
 
@@ -147,7 +168,8 @@ job 自 C4 起第一次完整跑完测试)。
 
 ```bash
 ./deploy/scripts/check-agent-registry-layout.sh          # 10 PASS / 0 FAIL
-cd contracts && forge test --match-contract AgentRegistryLayoutTest
+cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
+cd contracts && forge test --match-contract ReputationSourceTest     # 3/3
 cd contracts && forge fmt --check                        # 必须为空
 cd chain/meritium-node && cargo test --lib agent_registration_oracle   # 4/4
 cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 29/29

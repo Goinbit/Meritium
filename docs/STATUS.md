@@ -61,7 +61,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | C4 链上验证者集 | ✅ 代码 + devnet 运行证据 | 主网 genesis 的注册表部署与 ≥15 个验证者注册未做 |
 | M-06 epoch 边界 | 🟡 PARTIAL | 只有单验证者 devnet；未覆盖集合切换、slash/exit 过滤、50,000 块公开测试网边界、多验证者轮换。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
 | M-08 `0x0101` E2E | ✅ RESOLVED（2026-12-12，run `48907748916`）— 0x1004 生产者落地，注册 Agent 可读；静态 fixture |
-| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / BLOCKED ON DESIGN — 布局门禁 `check-agent-registry-layout.sh` 10/0 + `AgentRegistryLayout.t.sol` 4/4;两个缺口不是解码问题:验证者逐位比对 expected list(proposer-only oracle 必被拒)、`AgentInfo.reputation` 链上恒 0。主网保持 `registrations_enabled=false`;证据 [`2026-12-12-m13-layout-gate.md`](evidence/2026-12-12-m13-layout-gate.md) |
+| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / BLOCKED ON DESIGN — 布局门禁 `check-agent-registry-layout.sh` 10/0 + `AgentRegistryLayout.t.sol` 4/4;两个缺口不是解码问题且都已有测试钉住:验证者逐位比对 expected list(`monad-system-calls` 两个尾部顺序测试,421f2187)、`AgentInfo.reputation` 链上恒 0(`ReputationSource.t.sol` 3 项,registry=0 vs oracle=500)。主网保持 `registrations_enabled=false`;证据 [`2026-12-12-m13-layout-gate.md`](evidence/2026-12-12-m13-layout-gate.md) |
 | M-01 密钥 | ✅ | 历史里的密钥已清除；devnet 只用公开 Anvil 测试密钥 |
 | M-02 VRF | ✅ | schnorrkel 已替换 placeholder |
 | M-10 `monad-node` 编译 | ✅ | run 48279604770 / 48295088926 |

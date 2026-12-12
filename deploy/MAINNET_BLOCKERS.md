@@ -256,6 +256,11 @@
      者。于是 live 注册把 reputation=0 写进 AgentStateTable,
      `0x0101.getReputation` 永远返回 0。需要产品决策:回写 registry、
      解码时读 ReputationOracle、还是让注册交易不带 reputation。
+     **这个分裂有测试钉住**:`contracts/test/ReputationSource.t.sol`(3 项)
+     部署真实 registry + oracle、注册一个 Agent,断言 registry 字 = 0 而
+     `ReputationOracle.getReputation` = 500,并钉住 oracle 的 slot 0/1/2 与
+     "500 不在存储里、是 Solidity 默认值"这个事实(所以"读 oracle"路线必须
+     复刻默认值与衰减)。选定方案后该测试必须改成断言选定行为。
 - **已顺带修复的 CI 红灯**: `ci.yml` 的 Solidity job 自 C4 改动后一直卡在
   `forge fmt --check`(`ValidatorRegistry.sol` / `IValidatorRegistry.sol` /
   `ValidatorRegistry.t.sol` 三处仅换行差异),导致 `forge test` 被跳过。

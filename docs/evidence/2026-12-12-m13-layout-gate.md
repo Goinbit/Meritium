@@ -222,7 +222,9 @@ Rust 侧另加两个单测(`monad-bft af485694`):
 
 `check-mainnet-blockers.sh` 把它算作一条(现 **66 PASS / 0 FAIL**),
 `verify-all.sh` 有自己的具名步骤(现 **17 步**),`cargo test -p monad-system-calls`
-**31 passed**。
+**31 passed**。`ci.yml` 的 Protocol job 也给了它一个具名步骤
+(`0x1004 calldata ABI binding`),因为 `protocol-check.sh` 会把 blockers 的输出
+转存到临时文件,否则 CI 上看不见这 13 项。
 
 ## 7. 复现命令
 

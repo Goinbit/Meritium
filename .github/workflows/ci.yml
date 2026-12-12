@@ -237,6 +237,12 @@ jobs:
       - name: Validate protocol manifest
         run: ./deploy/scripts/validate-protocol-manifest.sh
 
+      # 0x1004 calldata: written in Rust, parsed in C++ by raw byte offset.
+      # check-mainnet-blockers.sh already runs this, but it captures the output
+      # into a temp file, so give the gate its own visible step.
+      - name: 0x1004 calldata ABI binding (Rust encoder vs C++ parser)
+        run: ./deploy/scripts/check-agent-registration-abi.sh
+
       # Release-oriented gate. Honors explicit, reviewable waivers in
       # deploy/mainnet/waivers/active.md (each entry must name a blocker ID,
       # rationale, owner, and expiry). Without waivers this fails on any

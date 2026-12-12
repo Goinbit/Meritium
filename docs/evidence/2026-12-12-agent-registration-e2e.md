@@ -66,6 +66,25 @@ The same run still produced `588 MTC = 3 × 196` across three epoch boundaries,
 alive. Local gates after the mirror refresh: check-mainnet-blockers 61 PASS /
 0 FAIL, reward schedule 23/0, B1 mirror 13 files / 0 drift.
 
+## Follow-up: registration survives a restart (run `48913647594`)
+
+The `devnet-registry.sh` step restarts `monad-node` and the C++ engine after the
+fixture Agent has been registered. A new final CI step runs
+`devnet-agent-precompile.sh registered`, which re-queries only the positive
+cases. It returned `verifyAgent = isRegistered = getAgentTier = 0x01` again
+after the restart, with the fabricated selector still reverting:
+
+```
+PASS: after a node restart the fixture Agent is still verifiable,
+      registered and tier-1 at 0x0101 — warm_from_triedb restored the
+      persisted AgentStateTable without replaying 0x1004.
+```
+
+Full run [48913647594](https://github.com/Goinbit/Meritium/actions/runs/48913647594)
+was green. This covers M-08's restart semantics and part of M-06's B-06
+(snapshot/restore continuity); it does not cover a multi-validator restart or
+the 50,000-block epoch case.
+
 ## What this proves, and what it does not
 
 **Proves:** a real node emits a 0x1004 system tx, validators accept it as part

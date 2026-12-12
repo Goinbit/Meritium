@@ -46,6 +46,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128) | 真部署 `ValidatorRegistry`,注册 33 字节 secp 公钥的验证者,带注册表地址重启节点,跨边界 | 边界块 319 `valset sourced from C4 oracle (option B)`、`valset_len=1`;块高 335 时 `1005 = 3 × 335` |
 | [`48837588926`](https://github.com/Goinbit/Meritium/actions/runs/48837588926) | 上述全部 + `0x0101` EVM 端到端 | 六个真实选择器经 RPC 返回精确零字;M-09 假选择器 `execution reverted`;其余步骤仍全绿 |
 | [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916) | 上述全部 + 0x1004 注册写入→读取往返 | 注册后 `verifyAgent` / `isRegistered` / `getAgentTier` 均为 `0x01`,未注册对照仍为零字;同一运行排放 `588 = 3×196`、注册表边界 `1005 = 3×335` |
+| [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) | 上述全部 + 重启后持久化 | 注册表步骤重启节点/引擎后再次查询,三项仍为 `0x01`,证明 `warm_from_triedb` 恢复了已持久化的 AgentStateTable |
 
 完整原始输出与失败分析:
 

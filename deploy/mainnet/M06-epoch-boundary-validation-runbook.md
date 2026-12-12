@@ -38,6 +38,8 @@ Validate that epoch boundaries at `epoch_length=50_000` are safe for Meritium ch
 > If full 50k-block boundaries are impractical in time, use a controlled dev/test config or accelerated harness **only if explicitly documented** as non-production-equivalent evidence, and follow with real-boundary observation before mainnet.
 >
 > **2026-12-10 accelerated evidence (non-production-equivalent):** `deploy/scripts/devnet.sh verify-epoch` + `deploy/scripts/devnet-registry.sh run` on chain id 20260402 with `epoch_length=64`, `epoch_start_delay=32`. Runs `48295003630` / `48464997128` cover B-01, B-02, B-03, B-05 (single-entry set, both fallback and registry source), B-07 (exact `3 MTC × height` at 195 and 335) and a restart-with-registry variant of B-04. B-06 and multi-validator/slash cases are still open.
+>
+> **2026-12-12 partial B-06:** run `48913647594` restarted `monad-node` and the C++ engine after a 0x1004 registration and confirmed `0x0101` still returned `verifyAgent/isRegistered/tier = 0x01`, i.e. `warm_from_triedb` restored the AgentStateTable without replaying the registration. This is a single-validator restart, not a snapshot/restore drill or a multi-validator restart.
 
 ## 4. Evidence to capture
 

@@ -217,6 +217,8 @@
   新增 3 个单测(常量钉死、完整解码、非活跃跳过),本地 `cargo test --lib
   agent_registration_oracle` 3/3 通过;
   `check-mainnet-blockers.sh` 加了两项常量门禁(现 PASS=63 / FAIL=0)。
+  CI 复核:Build Evidence
+  [48911592134](https://github.com/Goinbit/Meritium/actions/runs/48911592134) 4/4 全绿。
 - **仍未闭环**: 解码器尚未接入 bundle(模块已声明但未在
   `build_oracle_bundle` 中构造),也没有一次"部署 AgentRegistry →
   registerAgent → 节点读取 → 0x0101 可查"的真链 E2E。

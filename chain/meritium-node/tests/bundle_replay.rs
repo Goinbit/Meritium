@@ -59,7 +59,10 @@ fn bundle_noop_mode_is_deterministic_and_empty() {
     inputs.rewards_enabled = false;
     let bundle = build_oracle_bundle(inputs);
     for seq in [SeqNum(0), SeqNum(1), SeqNum(999_999)] {
-        assert!(bundle.rewards.rewards_for_block(seq, Epoch(1), author()).is_empty());
+        assert!(bundle
+            .rewards
+            .rewards_for_block(seq, Epoch(1), author())
+            .is_empty());
     }
 }
 
@@ -76,7 +79,11 @@ fn bundle_founder_vesting_cutover_is_deterministic_at_boundary() {
     let a = build_oracle_bundle(inputs.clone());
     let b = build_oracle_bundle(inputs);
 
-    for seq in [SeqNum(ACTIVATION - 1), SeqNum(ACTIVATION), SeqNum(ACTIVATION + 1)] {
+    for seq in [
+        SeqNum(ACTIVATION - 1),
+        SeqNum(ACTIVATION),
+        SeqNum(ACTIVATION + 1),
+    ] {
         let ra = a.rewards.rewards_for_block(seq, Epoch(1), author());
         let rb = b.rewards.rewards_for_block(seq, Epoch(1), author());
         assert_eq!(ra, rb, "cutover reward mismatch at seq={}", seq.0);
@@ -94,12 +101,16 @@ fn bundle_reward_halving_follows_the_inputs_chain_id() {
     devnet.chain_id = monad_chain_config::MERITIUM_DEVNET_CHAIN_ID;
 
     let at_devnet_boundary = SeqNum(2_000_000);
-    let mainnet_rewards = build_oracle_bundle(mainnet)
-        .rewards
-        .rewards_for_block(at_devnet_boundary, Epoch(1), author());
-    let devnet_rewards = build_oracle_bundle(devnet)
-        .rewards
-        .rewards_for_block(at_devnet_boundary, Epoch(1), author());
+    let mainnet_rewards = build_oracle_bundle(mainnet).rewards.rewards_for_block(
+        at_devnet_boundary,
+        Epoch(1),
+        author(),
+    );
+    let devnet_rewards = build_oracle_bundle(devnet).rewards.rewards_for_block(
+        at_devnet_boundary,
+        Epoch(1),
+        author(),
+    );
 
     assert_eq!(mainnet_rewards.len(), devnet_rewards.len());
     assert_eq!(

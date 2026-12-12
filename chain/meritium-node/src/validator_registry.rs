@@ -105,7 +105,10 @@ pub struct ValidatorEntry {
 /// dependency for one error type (see Cargo.toml dependency policy).
 #[derive(Debug)]
 pub enum ValidatorOracleError {
-    StorageRead { slot: B256, reason: String },
+    StorageRead {
+        slot: B256,
+        reason: String,
+    },
     ContractNotDeployed(Address),
     AbiDecode(String),
     InvalidBlsLength(usize),
@@ -215,11 +218,7 @@ impl MeritiumValidatorOracle {
         &self,
         current_epoch: u64,
     ) -> Result<Vec<ValidatorEntry>, ValidatorOracleError> {
-        read_validator_set(
-            self.registry_address,
-            self.storage.as_ref(),
-            current_epoch,
-        )
+        read_validator_set(self.registry_address, self.storage.as_ref(), current_epoch)
     }
 }
 
@@ -326,11 +325,7 @@ impl RegistryReader<'_> {
         );
 
         // +0: secpPubkey (dynamic bytes, 33 bytes: 0x02/0x03 ‖ x)
-        let secp_pubkey = read_dynamic_bytes(
-            self.storage,
-            self.registry_address,
-            base,
-        )?;
+        let secp_pubkey = read_dynamic_bytes(self.storage, self.registry_address, base)?;
         if secp_pubkey.len() != 33 {
             return Err(ValidatorOracleError::InvalidSecpLength(secp_pubkey.len()));
         }
@@ -340,22 +335,16 @@ impl RegistryReader<'_> {
 
         // +1: blsPubkey (dynamic bytes header)
         let bls_slot = u256_add_b256(base, 1);
-        let bls_pubkey = read_dynamic_bytes(
-            self.storage,
-            self.registry_address,
-            B256::from(bls_slot),
-        )?;
+        let bls_pubkey =
+            read_dynamic_bytes(self.storage, self.registry_address, B256::from(bls_slot))?;
         if bls_pubkey.len() != 48 {
             return Err(ValidatorOracleError::InvalidBlsLength(bls_pubkey.len()));
         }
 
         // +2: nameRecordSig (dynamic bytes)
         let sig_slot = u256_add_b256(base, 2);
-        let name_record_sig = read_dynamic_bytes(
-            self.storage,
-            self.registry_address,
-            B256::from(sig_slot),
-        )?;
+        let name_record_sig =
+            read_dynamic_bytes(self.storage, self.registry_address, B256::from(sig_slot))?;
         if name_record_sig.len() != 64 {
             return Err(ValidatorOracleError::InvalidSigLength(
                 name_record_sig.len(),
@@ -383,11 +372,8 @@ impl RegistryReader<'_> {
         // +4: operator (address) — we already know this, skip read.
         // +5: ipPort (string)
         let ip_slot = u256_add_b256(base, 5);
-        let ip_bytes = read_dynamic_bytes(
-            self.storage,
-            self.registry_address,
-            B256::from(ip_slot),
-        )?;
+        let ip_bytes =
+            read_dynamic_bytes(self.storage, self.registry_address, B256::from(ip_slot))?;
         let ip_port = String::from_utf8(ip_bytes)
             .map_err(|e| ValidatorOracleError::AbiDecode(format!("ipPort utf8: {e}")))?;
 
@@ -803,9 +789,7 @@ mod tests {
 
         // +3: stake (lo 128) | registeredAtEpoch (bits 128..192) | exitsAtEpoch (192..)
         let stake: u128 = 5_000_000_000_000_000_000_000; // 5,000 MTC
-        let packed = U256::from(stake)
-            | (U256::from(2u64) << 128)
-            | (U256::from(9u64) << 192);
+        let packed = U256::from(stake) | (U256::from(2u64) << 128) | (U256::from(9u64) << 192);
         storage.set(
             addr,
             b256(u256_add(base, U256::from(3u64))),

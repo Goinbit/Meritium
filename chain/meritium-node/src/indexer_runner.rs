@@ -165,7 +165,7 @@ where
         }
 
         // Update metrics.
-        
+
         self.metrics.blocks_indexed += outcome.blocks_indexed;
         self.metrics.entries_pending += outcome.signals_ingested;
         self.metrics.logs_deduped += outcome.signals_deduped;
@@ -252,7 +252,7 @@ impl std::error::Error for TaskRewardSignalReorgError {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TaskRewardSignalContext, TaskRewardSignalOwnedLog, TaskRewardSignalLogProvider};
+    use crate::{TaskRewardSignalContext, TaskRewardSignalLogProvider, TaskRewardSignalOwnedLog};
     use alloy_primitives::B256;
 
     /// Mock provider returning fixed logs for any block.
@@ -366,9 +366,13 @@ mod tests {
         assert!(runner.indexer().next_source_block().0 > 0);
 
         // Cursor file should exist and load.
-        let loaded =
-            crate::load_task_reward_signal_cursor_state(&config.cursor_path).unwrap().unwrap();
-        assert_eq!(loaded.next_source_block.0, runner.indexer().next_source_block().0);
+        let loaded = crate::load_task_reward_signal_cursor_state(&config.cursor_path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            loaded.next_source_block.0,
+            runner.indexer().next_source_block().0
+        );
     }
 
     #[test]

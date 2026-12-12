@@ -6,9 +6,9 @@
 
 use alloy_primitives::{B256, U256};
 use meritium_node::{
-    build_oracle_bundle, pending_reward_batch_from_signals,
-    AgentRewardOracle, HalvingAwareRewardOracle, MeritiumBundleInputs,
-    SharedPendingRewardBatch, TaskRewardSignal, TaskRewardSignalContext,
+    build_oracle_bundle, pending_reward_batch_from_signals, AgentRewardOracle,
+    HalvingAwareRewardOracle, MeritiumBundleInputs, SharedPendingRewardBatch, TaskRewardSignal,
+    TaskRewardSignalContext,
 };
 use meritium_poaw_engine::EmissionSchedule;
 use monad_types::{Epoch, SeqNum};
@@ -93,8 +93,8 @@ fn n_block_pending_batch_accumulates_and_prunes_deterministically() {
     for block in 0..20u64 {
         let signal = make_signal(block as u8, 0x01, 1_000_000_000_000_000_000);
         let context = TaskRewardSignalContext::default();
-        let batch = pending_reward_batch_from_signals([&signal].into_iter(), context)
-            .expect("valid batch");
+        let batch =
+            pending_reward_batch_from_signals([&signal].into_iter(), context).expect("valid batch");
         source1.set_for_block(SeqNum(block), batch.clone());
         source2.set_for_block(SeqNum(block), batch);
     }
@@ -103,7 +103,11 @@ fn n_block_pending_batch_accumulates_and_prunes_deterministically() {
     for block in 0..20u64 {
         let b1 = source1.snapshot_for_block(SeqNum(block));
         let b2 = source2.snapshot_for_block(SeqNum(block));
-        assert_eq!(b1.entries.len(), b2.entries.len(), "block {block}: pending batch must be identical");
+        assert_eq!(
+            b1.entries.len(),
+            b2.entries.len(),
+            "block {block}: pending batch must be identical"
+        );
         assert_eq!(b1.entries.len(), 1, "block {block}: should have 1 entry");
     }
 
@@ -114,7 +118,11 @@ fn n_block_pending_batch_accumulates_and_prunes_deterministically() {
     for block in 0..20u64 {
         let b1 = source1.snapshot_for_block(SeqNum(block));
         let b2 = source2.snapshot_for_block(SeqNum(block));
-        assert_eq!(b1.entries.len(), b2.entries.len(), "block {block}: pruned batch must be identical");
+        assert_eq!(
+            b1.entries.len(),
+            b2.entries.len(),
+            "block {block}: pruned batch must be identical"
+        );
         if block < 10 {
             assert!(b1.entries.is_empty(), "block {block}: should be pruned");
         } else {
@@ -133,16 +141,12 @@ fn poaw_engine_halving_const_matches_the_devnet_schedule() {
     // silently re-introduce the 32x-short halving.
     assert_eq!(
         EmissionSchedule::halving_interval_blocks_const(),
-        monad_system_calls::halving_interval_blocks(
-            monad_chain_config::MERITIUM_DEVNET_CHAIN_ID
-        ),
+        monad_system_calls::halving_interval_blocks(monad_chain_config::MERITIUM_DEVNET_CHAIN_ID),
         "poaw-engine models the devnet schedule; update it with monad-system-calls"
     );
     assert_ne!(
         EmissionSchedule::halving_interval_blocks_const(),
-        monad_system_calls::halving_interval_blocks(
-            monad_chain_config::MERITIUM_MAINNET_CHAIN_ID
-        ),
+        monad_system_calls::halving_interval_blocks(monad_chain_config::MERITIUM_MAINNET_CHAIN_ID),
         "poaw-engine must not be reused for mainnet emission as-is"
     );
 }
@@ -160,7 +164,10 @@ fn n_block_reward_totals_match_emission_schedule() {
 
     for block in 0..total_blocks {
         let seq = SeqNum(block);
-        let rewards = bundle.rewards.rewards_for_block(seq, Epoch(0), alloy_primitives::Address::ZERO);
+        let rewards =
+            bundle
+                .rewards
+                .rewards_for_block(seq, Epoch(0), alloy_primitives::Address::ZERO);
         for entry in &rewards {
             if entry.poaw_score > 0 {
                 total_agent_rewards += entry.reward_amount;
@@ -172,7 +179,9 @@ fn n_block_reward_totals_match_emission_schedule() {
 
     // With default bundle (Noop), rewards are empty — this test validates
     // the counting logic. With a real oracle, totals would match emission.
-    let expected_total = U256::from(total_blocks as u128 * 5 * per_agent_wei + total_blocks as u128 * protocol_fee_wei);
+    let expected_total = U256::from(
+        total_blocks as u128 * 5 * per_agent_wei + total_blocks as u128 * protocol_fee_wei,
+    );
     // For Noop bundle, actual totals are 0, but the formula should hold:
     if total_agent_rewards > U256::ZERO {
         assert_eq!(
@@ -216,7 +225,11 @@ fn n_block_replay_after_restart_resumes_at_cursor() {
     // Verify all blocks 0-19 are present
     for block in 0..20u64 {
         let snapshot = source.snapshot_for_block(SeqNum(block));
-        assert_eq!(snapshot.entries.len(), 1, "block {block}: should survive restart");
+        assert_eq!(
+            snapshot.entries.len(),
+            1,
+            "block {block}: should survive restart"
+        );
     }
 
     // Verify bundle2 sees the same source
@@ -229,7 +242,11 @@ fn n_block_empty_blocks_produce_empty_rewards() {
     let bundle = make_bundle();
 
     for block in 0..10u64 {
-        let rewards = bundle.rewards.rewards_for_block(SeqNum(block), Epoch(0), alloy_primitives::Address::ZERO);
+        let rewards = bundle.rewards.rewards_for_block(
+            SeqNum(block),
+            Epoch(0),
+            alloy_primitives::Address::ZERO,
+        );
         // Noop bundle returns empty — this validates the empty-block path
         assert!(
             rewards.is_empty() || rewards.len() <= 6,

@@ -50,8 +50,16 @@ fn halving_oracle_is_deterministic_across_instances_and_calls() {
         let r1 = a.rewards_for_block(seq, epoch, Address::ZERO);
         let r2 = a.rewards_for_block(seq, epoch, Address::ZERO);
         let r3 = b.rewards_for_block(seq, epoch, Address::ZERO);
-        assert_eq!(r1, r2, "same oracle instance must be stable for seq={}", seq.0);
-        assert_eq!(r1, r3, "independent instances with same base must match for seq={}", seq.0);
+        assert_eq!(
+            r1, r2,
+            "same oracle instance must be stable for seq={}",
+            seq.0
+        );
+        assert_eq!(
+            r1, r3,
+            "independent instances with same base must match for seq={}",
+            seq.0
+        );
     }
 }
 
@@ -111,7 +119,10 @@ fn shared_pending_batch_snapshot_is_block_scoped_and_deterministic() {
     assert_eq!(a100.entries.len(), 1);
     assert_eq!(b100.entries.len(), 1);
     assert_eq!(a100.entries[0].agent_id, b100.entries[0].agent_id);
-    assert_eq!(a100.entries[0].submission.agent_id, b100.entries[0].submission.agent_id);
+    assert_eq!(
+        a100.entries[0].submission.agent_id,
+        b100.entries[0].submission.agent_id
+    );
     assert_eq!(a101.entries[0].agent_id, B256::from([2u8; 32]));
     assert!(none.entries.is_empty());
 
@@ -178,7 +189,6 @@ fn task_reward_signal_log_decode_is_deterministic() {
     assert_eq!(a.completed_at_secs, 1_700_000_600);
 }
 
-
 #[test]
 fn pending_reward_batch_from_signals_is_deterministic_for_same_input() {
     let signals = vec![
@@ -211,7 +221,13 @@ fn pending_reward_batch_from_signals_is_deterministic_for_same_input() {
         assert_eq!(ea.submission.task_id, eb.submission.task_id);
         assert_eq!(ea.submission.base_reward, eb.submission.base_reward);
         assert_eq!(ea.submission.quality_score, eb.submission.quality_score);
-        assert_eq!(ea.submission.completion_time_secs, eb.submission.completion_time_secs);
-        assert_eq!(ea.submission.expected_time_secs, eb.submission.expected_time_secs);
+        assert_eq!(
+            ea.submission.completion_time_secs,
+            eb.submission.completion_time_secs
+        );
+        assert_eq!(
+            ea.submission.expected_time_secs,
+            eb.submission.expected_time_secs
+        );
     }
 }

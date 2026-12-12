@@ -71,7 +71,10 @@ impl MetricsExporter {
     ///
     /// Returns `Ok(bytes_sent)` on success. Does not retry — use
     /// `retry_with_backoff` at the call site if needed.
-    pub fn export(&self, metrics: &TaskRewardSignalIndexMetrics) -> Result<usize, MetricsExportError> {
+    pub fn export(
+        &self,
+        metrics: &TaskRewardSignalIndexMetrics,
+    ) -> Result<usize, MetricsExportError> {
         let Some(ref endpoint) = self.config.otlp_endpoint else {
             return Err(MetricsExportError::NotConfigured);
         };

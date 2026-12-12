@@ -54,7 +54,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use alloy_primitives::{Address, B256, U256, keccak256};
+use alloy_primitives::{keccak256, Address, B256, U256};
 use monad_types::{Epoch, SeqNum};
 
 use crate::validator_registry::{StorageReader, ValidatorOracleError};
@@ -156,9 +156,7 @@ impl ContractAgentRegistrationOracle {
         );
         let tier = bytes[TIER_BYTE];
         // uint256 reputation is right-aligned: low 16 bits are bytes 30..32.
-        let reputation = u16::from_be_bytes(
-            reputation_word.0[30..32].try_into().expect("2 bytes"),
-        );
+        let reputation = u16::from_be_bytes(reputation_word.0[30..32].try_into().expect("2 bytes"));
         // uint64 registeredAt is right-aligned in bytes 24..32; bool isActive
         // is the byte immediately above (offset 8 → byte 23).
         let registered_at = u64::from_be_bytes(
@@ -275,14 +273,14 @@ mod tests {
         //   masterWallet: offset 0, 20 bytes   tier:      offset 20, 1 byte
         //   registeredAt: offset 0,  8 bytes   isActive:  offset 8,  1 byte
         let span = |offset: usize, width: usize| (32 - offset - width, 32 - offset);
-        assert_eq!(span(0, 20), (WALLET_BYTE_RANGE.start, WALLET_BYTE_RANGE.end));
+        assert_eq!(
+            span(0, 20),
+            (WALLET_BYTE_RANGE.start, WALLET_BYTE_RANGE.end)
+        );
         assert_eq!(span(20, 1), (TIER_BYTE, TIER_BYTE + 1));
         assert_eq!(
             span(0, 8),
-            (
-                REGISTERED_AT_BYTE_RANGE.start,
-                REGISTERED_AT_BYTE_RANGE.end
-            )
+            (REGISTERED_AT_BYTE_RANGE.start, REGISTERED_AT_BYTE_RANGE.end)
         );
         assert_eq!(span(8, 1), (IS_ACTIVE_BYTE, IS_ACTIVE_BYTE + 1));
     }
@@ -297,10 +295,7 @@ mod tests {
 
         // _agentIds.length = 1, element 0 = agent_id.
         storage.insert(u64_to_slot(SLOT_AGENT_IDS_ARRAY), word(&[(31, 1)]));
-        storage.insert(
-            B256::from(array_data_base(SLOT_AGENT_IDS_ARRAY)),
-            agent_id,
-        );
+        storage.insert(B256::from(array_data_base(SLOT_AGENT_IDS_ARRAY)), agent_id);
         storage.insert(base, agent_id);
         // wallet in bytes 12..32, tier 1 at byte 11.
         let mut packed = [0u8; 32];
@@ -333,10 +328,7 @@ mod tests {
         let base = mapping_slot(SLOT_AGENTS_MAPPING, agent_id);
         let mut storage = HashMap::new();
         storage.insert(u64_to_slot(SLOT_AGENT_IDS_ARRAY), word(&[(31, 1)]));
-        storage.insert(
-            B256::from(array_data_base(SLOT_AGENT_IDS_ARRAY)),
-            agent_id,
-        );
+        storage.insert(B256::from(array_data_base(SLOT_AGENT_IDS_ARRAY)), agent_id);
         storage.insert(base, agent_id);
         // isActive byte 23 stays zero: registered but no longer active.
         storage.insert(offset(base, AGENT_OFFSET_REGISTRATION), word(&[(31, 1)]));

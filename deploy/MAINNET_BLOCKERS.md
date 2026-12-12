@@ -3,9 +3,10 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-12-10 (epoch 边界 devnet 运行证据：run `48295003630` 兜底路径、
-> run `48464997128` 链上 `ValidatorRegistry` 路径；C4 已接线，M-10 已 RESOLVED；
-> M-06 保持 PARTIAL)。**当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md)。**
+> 最后更新: 2026-12-12 (M-08 已 RESOLVED:0x1004 写→0x0101 读 + 重启持久化;
+> M-13 解码已修、live E2E 待做;M-06 保持 PARTIAL;门禁 63 PASS / 0 FAIL)。
+> **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
+> [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
 >
 > **项目状态快照(2026-11-11 二次刷新):** 09-15 起的 6 周暂停已于 **11/04 结束**——

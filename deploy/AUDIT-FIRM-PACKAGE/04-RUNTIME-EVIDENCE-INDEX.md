@@ -61,7 +61,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 仓库根目录执行,不需要 C++/Rust 编译产物:
 
 ```bash
-./deploy/scripts/check-mainnet-blockers.sh           # 61 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh           # 63 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
 ./deploy/scripts/check-devnet-chain-config.sh        # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh               # PASS(path + JSON shape)

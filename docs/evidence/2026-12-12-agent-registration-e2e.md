@@ -63,7 +63,7 @@ getAgentTier(bytes32) [registered]        0x0000…0001  OK
 
 The same run still produced `588 MTC = 3 × 196` across three epoch boundaries,
 `1005 MTC = 3 × 335` with a registry-sourced valset, and all three processes
-alive. Local gates after the mirror refresh: check-mainnet-blockers 61 PASS /
+alive. Local gates after the mirror refresh: check-mainnet-blockers 63 PASS /
 0 FAIL, reward schedule 23/0, B1 mirror 13 files / 0 drift.
 
 ## Follow-up: registration survives a restart (run `48913647594`)

@@ -53,7 +53,7 @@ All systems must assume that:
 **想自己复核,而不是听我说?** → [`docs/VERIFY.md`](docs/VERIFY.md)。三条路径:
 读一次 CI 运行(2 分钟,不用装东西)、自己起一条链(30 分钟,Linux x86-64)、
 只做算术不相信脚本(5 分钟,`curl` + 手算)。同一份文档也列清了「证明了什么」和
-「没证明什么」。**当前进度的单页快照**见 [`docs/STATUS.md`](docs/STATUS.md)。
+「没证明什么」。**当前进度的单页快照**见 [`docs/STATUS.md`](docs/STATUS.md);12-09 → 12-12 这一轮做了什么见 [`docs/evidence/2026-12-12-progress-roundup.md`](docs/evidence/2026-12-12-progress-roundup.md)。
 
 今天能做的事:
 

@@ -82,6 +82,7 @@ real chain, with the real M-09 selectors and the real address. The fake
 selector is rejected at EVM level, not merely by a source-level gate.
 
 **Does not prove:** a registered Agent can be read. No producer emits `0x1004`,
-so `verifyAgent(...) == 0x01`, tier/reputation, and "newly registered Agent is
-visible without restarting RPC" are still untested. M-08 stays 🟡 PARTIAL; see
-[`deploy/mainnet/M08-e2e-acceptance-runbook.md`](../../deploy/mainnet/M08-e2e-acceptance-runbook.md).
+so `verifyAgent(...) == 0x01` and the restart case were closed on 2026-12-12 by
+the 0x1004 producer and run `48907748916` / `48913647594`; M-08 is now RESOLVED.
+That evidence still does not cover a live AgentRegistry storage oracle (M-13).
+See [`2026-12-12-agent-registration-e2e.md`](2026-12-12-agent-registration-e2e.md).

@@ -202,6 +202,20 @@
     完整记录见 [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../docs/evidence/2026-12-12-agent-registration-e2e.md)。
   - **边界**:devnet 用的是静态 fixture,不是读 `AgentRegistry.sol` 存储的
     live oracle;那部分另立 M-13,主网不得在未修复前打开这个 flag。
+  - **2026-12-12 追加跨语言绑定**:0x1004 的 calldata 由 Rust 编码、由 C++
+    按**裸字节偏移**解析(`cd[99]` 取 tier、`cd[130..132]` 大端取 reputation、
+    `cd + 36 + 12` 取钱包),任何一侧改顺序/对齐/字节序都不会报错,只会把错误的
+    tier/reputation 写进 AgentStateTable,再由 0x0101 当真理返回(与 M-09 同型)。
+    新增 `deploy/scripts/check-agent-registration-abi.sh`:从 ABI 形状反推四个
+    word 的偏移(`4/36/68/100`,钱包低 20 字节 `48..68`,tier 低字节 `99`,
+    reputation 大端 `130..132`),再要求 C++ 解析器与该推导逐项一致,并检查
+    Rust 编码器的书写顺序与 Rust 测试钉住的字面量(13 项)。
+    负向验证:把 `cd[130]` 改成 `cd[131]`、`size() < 132` 改 136、目标地址改
+    `0x1005`、Rust 两个 word 调序,四种改动各自都会 FAIL,复原后 13/13 PASS。
+    已接入 `check-mainnet-blockers.sh`(现 66 PASS / 0 FAIL)与 `verify-all.sh`;
+    `monad-bft af485694` 另加两个 Rust 测试:7 组边界值(0/1/255/256/500/1000/
+    65535)按 C++ 规则往返解码,以及 tier > 4 编码为原值、执行层折成
+    `Unregistered` 的哨兵语义。
 - **历史说明（已解决）**: 此前"没有任何生产路径生成 `0x1004`"的问题已由上述
   Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。

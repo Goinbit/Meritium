@@ -181,7 +181,51 @@ CI 复核:run
 
 主网继续要求 `[meritium].registrations_enabled = false`。
 
-## 6. 复现命令
+## 6. 同类跨语言绑定:0x1004 calldata(顺带补的)
+
+M-13 的解码器读 slot,0x1004 的 calldata 则是反过来:Rust 按 ABI 编码,C++ 按
+**裸字节偏移**解析。一样是"两侧互相看不见"的问题,而且坏掉时不会报错——只会把
+错误的 tier / reputation 写进 AgentStateTable,再由 `0x0101.getReputation` 当真理
+返回。刚好这轮把 reputation 的语义改了,这条链路的字节位置就更值得钉住。
+
+`deploy/scripts/check-agent-registration-abi.sh`(13 项)不复制字面量,而是从 ABI
+形状反推:
+
+```
+selector            0 .. 4
+bytes32 agent_id    4 .. 36
+address wallet     36 .. 68   → 右对齐 48..68
+uint8   tier       68 .. 100  → 低字节 99
+uint16  reputation 100 .. 132 → 大端 130..132
+```
+
+再要求 C++ 的 `parse_agent_registration_update` 与推导逐项一致(`cd + 36 + 12, 20`、
+`cd[99]`、`cd[130] << 8 | cd[131]`、`size() < 132`、`0x1004`、tier>4 的哨兵映射、
+系统交易白名单),并检查 Rust 编码器的书写顺序与 Rust 测试钉住的偏移。
+
+负向验证(每次改完复原,复原后 13/13):
+
+| 改法 | 结果 |
+|---|---|
+| `cd[130] << 8 \| cd[131]` → `cd[131] << 8 \| cd[130]`(翻转字节序) | `[FAIL] C++ reputation bytes drifted` |
+| `data.size() < 132` → `< 136` | `[FAIL] C++ calldata length floor drifted from the ABI size` |
+| 目标地址 `0x1004` → `0x1005` | `[FAIL] destination differs between C++ and Rust` |
+| Rust 中 agent_id / wallet 两个 word 调序 | `[FAIL] Rust encoder writes the words out of ABI order` |
+
+Rust 侧另加两个单测(`monad-bft af485694`):
+
+- `calldata_round_trips_through_the_cpp_decode_rules` — tier 1..4 × reputation
+  {0, 1, 255, 256, 500, 1000, 65535},按 C++ 的规则解码回相同的值(255/256 跨字节
+  边界、65535 是 u16 上限),并断言 payload 以上的填充字节全为 0;
+- `out_of_range_tier_encodes_verbatim_and_decodes_to_the_sentinel` — tier > 4
+  编码为原值,执行层折成 `AgentTier::Unregistered`。
+
+`check-mainnet-blockers.sh` 把它算作一条(现 **66 PASS / 0 FAIL**),
+`verify-all.sh` 有自己的具名步骤(现 **17 步**),`cargo test -p monad-system-calls`
+**31 passed**。
+
+## 7. 复现命令
+
 
 ```bash
 ./deploy/scripts/check-agent-registry-layout.sh          # 10 PASS / 0 FAIL
@@ -189,7 +233,8 @@ cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
 cd contracts && forge test --match-contract ReputationSourceTest     # 4/4
 cd contracts && forge fmt --check                        # 必须为空
 cd chain/meritium-node && cargo test --lib agent_registration_oracle   # 4/4
-cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 29/29
-./deploy/scripts/check-mainnet-blockers.sh               # 65 PASS / 0 FAIL
+cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 31/31
+./deploy/scripts/check-agent-registration-abi.sh         # 13 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh               # 66 PASS / 0 FAIL
 cd contracts && forge test                               # 376 passed / 0 failed
 ```

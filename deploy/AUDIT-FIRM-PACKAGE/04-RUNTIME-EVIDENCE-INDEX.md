@@ -61,14 +61,14 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 一条命令跑完全部本地检查(缺工具链会显式 SKIP,不会静默通过):
 
 ```bash
-./deploy/scripts/verify-all.sh            # 16 步全绿(offline gates + Rust + Solidity)
+./deploy/scripts/verify-all.sh            # 17 步全绿(offline gates + Rust + Solidity)
 ./deploy/scripts/verify-all.sh --quick    # 只跑 offline gates
 ```
 
 单独执行也可以在仓库根目录逐个跑:
 
 ```bash
-./deploy/scripts/check-mainnet-blockers.sh            # 65 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh            # 66 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
 ./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)

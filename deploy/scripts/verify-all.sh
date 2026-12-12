@@ -82,9 +82,13 @@ run_step "key-isolation readiness (local only)" ./deploy/scripts/check-key-isola
 
 if [[ -f monad-fork/monad-bft/Cargo.toml ]]; then
   run_step "B1 mirror matches the monad-bft submodule" ./deploy/scripts/sync-b1-mirror.sh
+  run_step "0x1004 calldata ABI binding (Rust encoder vs C++ parser)" \
+    ./deploy/scripts/check-agent-registration-abi.sh
 else
   skip_step "B1 mirror matches the monad-bft submodule" \
     "monad-bft submodule not initialised (git submodule update --init monad-fork/monad-bft)"
+  skip_step "0x1004 calldata ABI binding (Rust encoder vs C++ parser)" \
+    "monad-bft submodule not initialised"
 fi
 
 if [[ "$MODE" == "quick" ]]; then

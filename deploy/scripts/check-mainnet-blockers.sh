@@ -397,6 +397,17 @@ else
   sed -n '1,20p' /tmp/meritium-b1-mirror.out || true
 fi
 
+# The 0x1004 calldata is produced in Rust and parsed in C++ by raw offset. A
+# reordered word, a changed right-alignment or a flipped endianness is not a
+# compile error: it writes a wrong tier/reputation into AgentStateTable, which
+# 0x0101 then serves as truth (same shape as M-09's hand-written selectors).
+if ./deploy/scripts/check-agent-registration-abi.sh >/tmp/meritium-agent-abi.out 2>&1; then
+  pass "0x1004 calldata layout agrees between the Rust encoder and the C++ parser"
+else
+  fail "0x1004 calldata layout drifts between the Rust encoder and the C++ parser"
+  sed -n '1,20p' /tmp/meritium-agent-abi.out || true
+fi
+
 # H-08: a validator keystore must never be tracked. .gitignore alone is not a
 # gate — `git add -f` walks straight past it — so this inspects what is actually
 # in the index, by path and by JSON shape.

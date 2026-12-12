@@ -31,10 +31,10 @@ GitHub run 链接前缀统一为 `https://github.com/Goinbit/Meritium/actions/ru
 
 ```bash
 # 一条命令跑完本地全部检查(15 步;缺工具链显式 SKIP)
-./deploy/scripts/verify-all.sh                        # PASS=16 FAIL=0 SKIP=0
+./deploy/scripts/verify-all.sh                        # PASS=17 FAIL=0 SKIP=0
 
 # 零构建门禁(仓库根目录)
-./deploy/scripts/check-mainnet-blockers.sh            # 65 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh            # 66 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
 ./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS

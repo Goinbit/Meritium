@@ -122,6 +122,11 @@ job 自 C4 起第一次完整跑完测试)。
 两个测试跑在 `build-evidence.yml` 的
 `cargo test -p monad-node-config -p monad-system-calls -p monad-chain-config --lib`
 步骤里,`./deploy/scripts/verify-all.sh` 也会在本地跑一次(29 passed)。
+CI 复核:Build Evidence
+[`48927445183`](https://github.com/Goinbit/Meritium/actions/runs/48927445183)
+四个 job 全绿,"Test Meritium-touched pure-Rust crates" 日志里能看到
+`registration_tail_matches_the_bundle_order ... ok` 与
+`test result: ok. 29 passed`。
 
 
 ### 4.2 `AgentInfo.reputation` 链上永远是 0

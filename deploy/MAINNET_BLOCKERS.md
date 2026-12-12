@@ -242,7 +242,9 @@
     proposer 产出的列表**正好少一笔**,即长度检查先失败。任何一侧改动顺序或
     编码都会在这里红,而不是等出块时才 `UnexpectedSystemTransaction`。
     跑在 `build-evidence.yml` 的 `cargo test -p … monad-system-calls --lib`
-    步骤里(本地 29 passed)。
+    步骤里(本地 29 passed);Build Evidence
+    [48927445183](https://github.com/Goinbit/Meritium/actions/runs/48927445183)
+    四个 job 全绿,日志中两个测试均为 `ok`。
 - **两个语义缺口(不是解码问题,单靠接 bundle 解决不了)**:
   1. **验证者是逐位比对 expected list**:`validate_system_transactions_input`
      调 `generate_expected_system_calls_for_validation`,注册项来自

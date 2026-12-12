@@ -266,7 +266,9 @@
      `contracts/test/ReputationSource.t.sol`(4 项)从"钉住分裂"翻转为"钉住 t0 一致",
      并保留"评分不会自动追到 registry"这一条作为写穿的动因;
      `check-mainnet-blockers.sh` 加两条常量门禁(现 **65 PASS / 0 FAIL**);
-     本地 `forge test` **376 passed / 0 failed**。
+     本地 `forge test` **376 passed / 0 failed**;CI run
+     [48930382407](https://github.com/Goinbit/Meritium/actions/runs/48930382407)
+     九个 job 全绿。
      **仍未做(M-13b)**:`ReputationOracle.updateReputation` 写穿 registry(让快照
      变实时);`registrations_for_block` 是每块全量重发,`AgentStateTable::register_agent`
      每次覆盖并 `++version_`,即 `O(agents)` 笔系统交易/块,主网前必须改成事件驱动。

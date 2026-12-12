@@ -166,6 +166,11 @@ CI 复核:Build Evidence
 用测试固定下来的是**为什么它们仍会漂移**:`ReputationOracle` 不把分数写回 registry,
 且 `isAuthorizedCaller(AgentRegistry) == false`。写穿落地时这个测试要扩展,不是删除。
 
+CI 复核:run
+[`48930382407`](https://github.com/Goinbit/Meritium/actions/runs/48930382407) 九个 job
+全绿,Solidity job 的 `Check formatting` → `Build contracts` →
+`AgentRegistry storage-layout gate` → `Run tests` 全部 success。
+
 ## 5. 仍未闭环
 
 - 解码器未接入 `build_oracle_bundle`(模块已声明、未构造);

@@ -231,7 +231,9 @@
   - `contracts/test/AgentRegistryLayout.t.sol` 用真实注册流程 + `vm.load`
     读出解码器会读的那几个字,与 `getAgent()` 逐字段对上,并断言 slot 0 仍是
     OZ `_owner`、`_agentIds` 在 slot 3、reputation 在 base+2。
-    两者已接入 `ci.yml` 的 Solidity job。
+    两者已接入 `ci.yml` 的 Solidity job;CI run
+    [48921130223](https://github.com/Goinbit/Meritium/actions/runs/48921130223)
+    九个 job 全绿,布局门禁与 `forge test` 均实际执行(不再被 fmt 挡掉)。
 - **两个语义缺口(不是解码问题,单靠接 bundle 解决不了)**:
   1. **验证者是逐位比对 expected list**:`validate_system_transactions_input`
      调 `generate_expected_system_calls_for_validation`,注册项来自

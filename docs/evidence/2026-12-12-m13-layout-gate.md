@@ -90,6 +90,12 @@ Suite result: ok. 4 passed; 0 failed; 0 skipped
 Ran 23 test suites: 372 tests passed, 0 failed, 0 skipped
 ```
 
+CI 复核:run
+[`48921130223`](https://github.com/Goinbit/Meritium/actions/runs/48921130223) 九个
+job 全绿;Solidity job 的步骤顺序现在是 `Check formatting` → `Build contracts`
+→ `AgentRegistry storage-layout gate` → `Run tests`,四项均为 success(Solidity
+job 自 C4 起第一次完整跑完测试)。
+
 ## 4. 两个不能靠"接 bundle"解决的缺口
 
 ### 4.1 验证者逐位比对,proposer-only oracle 必被拒

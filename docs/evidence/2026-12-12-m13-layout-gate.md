@@ -74,7 +74,7 @@ exit=1
 
 ```
 $ cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
-cd contracts && forge test --match-contract ReputationSourceTest     # 3/3
+cd contracts && forge test --match-contract ReputationSourceTest     # 4/4
 [PASS] testAgentIdsArrayIsAtSlotThree() (gas: 8338)
 [PASS] testRegisteredAgentDecodesFromTheOraclesWords() (gas: 19171)
 [PASS] testReputationWordIsTheFieldTheContractServes() (gas: 21966)
@@ -129,43 +129,50 @@ CI 复核:Build Evidence
 `test result: ok. 29 passed`。
 
 
-### 4.2 `AgentInfo.reputation` 链上永远是 0
+### 4.2 `AgentInfo.reputation` —— 已决策:注册时刻快照(2026-12-12)
 
-- `AgentRegistry.registerAgent` 写入 `reputation: 0`(`contracts/src/AgentRegistry.sol:155`),
-  之后没有任何代码写这个字段;
-- 真正的分数在 `ReputationOracle`(`_reputations` + 默认 500 + 30 天 1% 衰减),
-  它不回写 registry;
-- `AgentStateTable::update_reputation` 没有任何调用者(只出现在声明/定义/测试)。
+**问题**:注册时写 `0`,而 `ReputationOracle` 对任何未打分 Agent 返回 500。
+同一个 Agent 于是有两个链上答案,其中一个是 0:
 
-因此 live 路径即使跑通,写进 AgentStateTable 的 reputation 也是 0,
-`0x0101.getReputation` 永远返回 0。需要产品决策:回写 registry、解码时读
-`ReputationOracle`、还是注册交易不再携带 reputation。
+- `0x1004` 把 registry 的 0 带进 AgentStateTable → `0x0101.getReputation` 永远 0;
+- `packages/skill/src/middleware/auth.ts` 的 `requireReputation` 读
+  `AgentRegistry.getAgent().reputation` → **所有 Agent 的门禁永远拒绝**;
+- `packages/monitor` 读 `ReputationOracle` → 500。两个消费端互相矛盾。
 
-这个"一个 Agent 两个声誉答案"的分裂现在有测试固定下来,而不是只写在文档里:
-`contracts/test/ReputationSource.t.sol`(3 个测试)部署真实的
-`AgentRegistry` + `ReputationOracle`,注册一个 Agent,然后断言
+**决策**(放弃的两条路与理由见下):注册时写 `INITIAL_REPUTATION = 500`,与
+`ReputationOracle.DEFAULT_REPUTATION` 同值;`0x1004` 携带的语义是**注册时刻快照**;
+实时分数仍在 `ReputationOracle`,后续通过"写穿回 registry"变成实时镜像
+(单独一项 M-13b,与事件驱动同步一起做)。
 
-```
-registry  AgentInfo.reputation (base+2)      = 0    ← 0x1004 会带进 AgentStateTable
-oracle    ReputationOracle.getReputation(id) = 500  ← 从未被打分时的默认值
-oracle    _reputations 条目                  = 未写入
-oracle    isAuthorizedCaller(AgentRegistry)  = false
-```
+**未采纳**:
 
-顺带钉住决策会依赖的布局事实:`ReputationOracle` 的 slot 0 是 OZ `_owner`、
-slot 1 是 `agentRegistry`、slot 2 是 `_reputations`;`500` **不存在于存储里**,
-是 `_getEffectiveReputation` 里的 Solidity 默认值——所以"解码时读
-ReputationOracle"这条路线必须同时复刻默认值(还有衰减),不是读一个 slot 就完事。
+- *解码器去读 `ReputationOracle`* —— 共识路径要多读一个合约地址,验证者也必须读
+  同一份,还要在 Rust 里复制 `!_reputationInitialized → 500` 的语义;而 wallet/tier
+  本来就必须从 registry 读,多这个地址只增加表面。
+- *评分时直接写 registry(现在就做)* —— 评分热路径多一次跨合约写 + 新角色;
+  它不解开 M-13 的真阻塞(验证者侧同源读取),所以留到 M-13b。
 
-选定方案后要改的就是这个测试:它现在断言的是分裂,必须改成断言选定的行为,
-否则它会在修复后变红——这是有意的。
+**改动**(全部本机可验证):
+
+| 位置 | 改动 |
+|---|---|
+| `contracts/src/AgentRegistry.sol` | 新增 `INITIAL_REPUTATION = 500`,`registerAgent` 用它替换 `0` |
+| `contracts/test/ReputationSource.t.sol` | 从"钉住分裂"翻转为"钉住 t0 一致"(4 个测试):registry 字 / getter / oracle 三者都 500;`INITIAL_REPUTATION == DEFAULT_REPUTATION`;oracle 布局事实;评分后 registry 仍是快照(说明为什么还需写穿) |
+| `contracts/test/AgentRegistry.t.sol` / `AgentRegistryLayout.t.sol` | 相应断言从 0 改为 500 / `INITIAL_REPUTATION()` |
+| `chain/meritium-node/src/agent_registration_oracle.rs` | 模块文档把"缺口"改成**语义**:快照,且注明每块全量重发是 `O(agents)`、主网前必须改事件驱动(M-13b) |
+| `deploy/scripts/check-mainnet-blockers.sh` | 两条新门禁:registry 常量 = 500、oracle 默认值 = 500(现 **65 PASS / 0 FAIL**) |
+| `deploy/scripts/check-agent-registry-layout.sh` | `forge inspect` 遇到"artifact 无 storageLayout"时自动 `forge clean && forge build` 重试一次,而不是把缓存问题甩给读者 |
+
+用测试固定下来的是**为什么它们仍会漂移**:`ReputationOracle` 不把分数写回 registry,
+且 `isAuthorizedCaller(AgentRegistry) == false`。写穿落地时这个测试要扩展,不是删除。
 
 ## 5. 仍未闭环
 
 - 解码器未接入 `build_oracle_bundle`(模块已声明、未构造);
 - 没有一次"部署 AgentRegistry → registerAgent → 节点读取 → 0x0101 可查"的真链 E2E;
-- 4.1 / 4.2 未定方案(前者已有尾部顺序测试,后者已有双答案测试,但两者都只是把
-  现状钉住,不是修复)。
+- 4.1 未定方案(已有尾部顺序测试,但那只把约束钉住,不是修复);
+- 4.2 已决策并改完"注册时一致"这一半;**仍缺**:评分写穿 registry、每块全量重发
+  改成事件驱动(M-13b),`AgentStateTable::update_reputation` 仍无调用者。
 
 主网继续要求 `[meritium].registrations_enabled = false`。
 
@@ -174,9 +181,10 @@ ReputationOracle"这条路线必须同时复刻默认值(还有衰减),不是读
 ```bash
 ./deploy/scripts/check-agent-registry-layout.sh          # 10 PASS / 0 FAIL
 cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
-cd contracts && forge test --match-contract ReputationSourceTest     # 3/3
+cd contracts && forge test --match-contract ReputationSourceTest     # 4/4
 cd contracts && forge fmt --check                        # 必须为空
 cd chain/meritium-node && cargo test --lib agent_registration_oracle   # 4/4
 cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 29/29
-./deploy/scripts/check-mainnet-blockers.sh               # 63 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh               # 65 PASS / 0 FAIL
+cd contracts && forge test                               # 376 passed / 0 failed
 ```

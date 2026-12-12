@@ -35,7 +35,7 @@ commit 只会得到红跑。
 | C4 的 `ValidatorRegistry` → BFT 验证者集路径在真链上跑通 | Devnet Smoke [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128)：部署 `0x8464135c8F25Da09e49BC8782676a84730C318bC`、注册 33 字节 secp 公钥的验证者、带地址重启节点，边界块 319 日志 `valset sourced from C4 oracle (option B)`、`valset_len=1`，到块 335 仍 `1005 MTC = 3 × 335` |
 | `0x0101` Agent 预编译 + 注册写入 | **RESOLVED** — run [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916):六个真实选择器在空态返回零字;devnet 的 0x1004 静态注册使 `verifyAgent`/`isRegistered`/`getAgentTier` 返回 `0x01`,未注册对照仍为零字,M-09 假选择器 revert。run [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) 进一步证明节点重启后三项仍为 `0x01`(`warm_from_triedb` 持久化)。证据:[`docs/evidence/2026-12-12-agent-registration-e2e.md`](evidence/2026-12-12-agent-registration-e2e.md) |
 | devnet 的 chain id / epoch override 不会漂移 | `check-devnet-chain-config.sh` 比对 C++、Rust、`devnet.sh`、TOML 四处，并校验 TOML 字段集等于 `MonadChainConfig`；Rust 测试 `cargo test -p monad-chain-config --test devnet_override` 用真实反序列化器解析该文件 |
-| 本地门禁全绿 | `./deploy/scripts/verify-all.sh` 一条命令跑完 16 步全绿（offline gates + Rust 125 tests + monad-system-calls 29 tests + Solidity 372 tests + 布局门禁）；单跑：`check-mainnet-blockers.sh` 63/0、`check-devnet-chain-config.sh` 10/0、`check-reward-schedule-consistency.sh` 23/0、B1 镜像 13 文件 0 漂移 |
+| 本地门禁全绿 | `./deploy/scripts/verify-all.sh` 一条命令跑完 16 步全绿（offline gates + Rust 125 tests + monad-system-calls 29 tests + Solidity 376 tests + 布局门禁）；单跑：`check-mainnet-blockers.sh` 65/0、`check-devnet-chain-config.sh` 10/0、`check-reward-schedule-consistency.sh` 23/0、B1 镜像 13 文件 0 漂移 |
 
 复现入口（全部命令都在仓库根目录）：
 
@@ -61,7 +61,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | C4 链上验证者集 | ✅ 代码 + devnet 运行证据 | 主网 genesis 的注册表部署与 ≥15 个验证者注册未做 |
 | M-06 epoch 边界 | 🟡 PARTIAL | 只有单验证者 devnet；未覆盖集合切换、slash/exit 过滤、50,000 块公开测试网边界、多验证者轮换。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
 | M-08 `0x0101` E2E | ✅ RESOLVED（2026-12-12，run `48907748916`）— 0x1004 生产者落地，注册 Agent 可读；静态 fixture |
-| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / BLOCKED ON DESIGN — 布局门禁 `check-agent-registry-layout.sh` 10/0 + `AgentRegistryLayout.t.sol` 4/4;两个缺口不是解码问题且都已有测试钉住:验证者逐位比对 expected list(`monad-system-calls` 两个尾部顺序测试,421f2187)、`AgentInfo.reputation` 链上恒 0(`ReputationSource.t.sol` 3 项,registry=0 vs oracle=500)。主网保持 `registrations_enabled=false`;证据 [`2026-12-12-m13-layout-gate.md`](evidence/2026-12-12-m13-layout-gate.md) |
+| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / DESIGN SETTLED / LIVE E2E PENDING — 布局门禁 `check-agent-registry-layout.sh` 10/0 + `AgentRegistryLayout.t.sol` 4/4;声誉语义已定:注册写 `INITIAL_REPUTATION=500`(= oracle 默认值),`0x1004` 为注册时刻快照,`ReputationSource.t.sol` 4/4 钉住 t0 一致。剩余硬阻塞是验证者侧同源读取(`monad-system-calls` 尾部顺序测试 421f2187 钉住其后果);尾随项 [`M-13b`](../deploy/MAINNET_BLOCKERS.md):评分写穿 registry + 每块全量重发改事件驱动。主网保持 `registrations_enabled=false`;证据 [`2026-12-12-m13-layout-gate.md`](evidence/2026-12-12-m13-layout-gate.md) |
 | M-01 密钥 | ✅ | 历史里的密钥已清除；devnet 只用公开 Anvil 测试密钥 |
 | M-02 VRF | ✅ | schnorrkel 已替换 placeholder |
 | M-10 `monad-node` 编译 | ✅ | run 48279604770 / 48295088926 |
@@ -75,7 +75,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 - **不要引用 2026-04 测试网的块高/余额/守恒数字**——实例已回收，第三方无法复核。
 - **不要说"多验证者 BFT 已被证明"**——devnet 只有一个验证者，运行证据里的集合只有一条。
 - **不要把 devnet 的 335 块或 1005 MTC 当成主网数据**——它是 chain id 20260402 的本地测试链。
-- **不要说"Agent 注册读取未验证"**——devnet 的静态 0x1004 注册与 0x0101 读取已在真链往返证明;但**不要把它说成链上 `AgentRegistry.sol` 已接通**,那是 M-13:解码器已按真实布局锁定并接入门禁,但未接线,且验证者侧同源读取与 reputation 来源仍未定。
+- **不要说"Agent 注册读取未验证"**——devnet 的静态 0x1004 注册与 0x0101 读取已在真链往返证明;但**不要把它说成链上 `AgentRegistry.sol` 已接通**,那是 M-13:解码器已按真实布局锁定并接入门禁,声誉语义已定为"注册时刻快照 500",但未接线,验证者侧同源读取未做,实时分数还需 M-13b 写穿。
 - **不要说"epoch 边界已完全验证"**——只有 fallback 和注册表两条读取路径各跑过，没有集合切换。
 
 ## 已知未清理的工作区脏状态

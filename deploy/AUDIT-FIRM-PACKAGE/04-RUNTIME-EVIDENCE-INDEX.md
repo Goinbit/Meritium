@@ -68,7 +68,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 单独执行也可以在仓库根目录逐个跑:
 
 ```bash
-./deploy/scripts/check-mainnet-blockers.sh            # 63 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh            # 65 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
 ./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)
@@ -76,7 +76,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 ./deploy/scripts/validate-protocol-manifest.sh        # 跨语言地址/选择器绑定
 ./deploy/scripts/check-key-isolation-readiness.sh     # 本地 4 PASS / 2 WARN;远端未验证
 ./deploy/scripts/check-agent-registry-layout.sh       # 10 PASS / 0 FAIL(需 forge)
-cd contracts && forge test                            # 372 passed / 0 failed
+cd contracts && forge test                            # 376 passed / 0 failed
 cd chain/meritium-node && cargo test --lib --tests     # 125 passed / 0 failed
 cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib  # 29 passed / 0 failed
 ```

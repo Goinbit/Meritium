@@ -41,6 +41,26 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
     /// @dev Minimum tier level
     uint8 public constant MIN_TIER = 1;
 
+    /**
+     * @dev 注册时的初始声誉分 / Reputation written at registration
+     *
+     * 必须是 `ReputationOracle.DEFAULT_REPUTATION` 的同一个值:从未被评分的
+     * Agent,`ReputationOracle.getReputation()` 返回该默认值。注册时写别的
+     * 值(历史实现写的是 0)会让同一个 Agent 在链上有两个不同答案:
+     * AgentRegistry.getAgent() 说 0,ReputationOracle 说 500。
+     * `ReputationSource.t.sol` 断言两者相等,改这里会让它变红。
+     *
+     * 语义是**注册时刻的快照**:`0x1004` 系统交易把该值带进 AgentStateTable,
+     * `0x0101.getReputation` 回报的就是它。之后实时分数仍在 ReputationOracle;
+     * 让两者持续一致需要 `updateReputation` 回写(见 M-13)。
+     *
+     * Must equal `ReputationOracle.DEFAULT_REPUTATION`: that is what the oracle
+     * serves for an Agent it has never scored, so writing anything else here
+     * (the old code wrote 0) gives one Agent two different on-chain answers and
+     * makes `0x0101.getReputation` disagree with the DAO-facing contract.
+     */
+    uint256 public constant INITIAL_REPUTATION = 500;
+
     // =========================================================================
     // Storage / 存储
     // =========================================================================
@@ -152,7 +172,7 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
             agentId: agentId,
             masterWallet: msg.sender,
             tier: tier,
-            reputation: 0,
+            reputation: INITIAL_REPUTATION,
             stakedAmount: msg.value,
             registeredAt: uint64(block.timestamp),
             isActive: true

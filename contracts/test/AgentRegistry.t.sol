@@ -68,7 +68,11 @@ contract AgentRegistryTest is Test {
         assertEq(agentInfo.tier, 1);
         assertEq(agentInfo.stakedAmount, 500 ether);
         assertTrue(agentInfo.isActive);
-        assertEq(agentInfo.reputation, 0);
+        // Registration seeds the score the ReputationOracle serves for an
+        // unscored Agent, not 0 (the old behaviour made every
+        // `requireReputation` gate reject a fresh Agent).
+        assertEq(agentInfo.reputation, registry.INITIAL_REPUTATION());
+        assertEq(agentInfo.reputation, 500);
     }
 
     /**

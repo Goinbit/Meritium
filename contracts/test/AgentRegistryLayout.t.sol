@@ -89,17 +89,19 @@ contract AgentRegistryLayoutTest is Test {
     }
 
     function testReputationWordIsTheFieldTheContractServes() public {
-        // The contract never writes a non-zero reputation: `registerAgent`
-        // stores 0 and nothing else touches the field (ReputationOracle keeps
-        // its own score). A live 0x1004 would therefore carry reputation 0,
-        // which is blocker M-13. This test pins that starting state and proves
-        // base+2 is nevertheless the right word, so a future writer only has
-        // to store the score where the getter already reads it.
+        // Registering seeds `INITIAL_REPUTATION`, so the word the 0x1004 oracle
+        // decodes starts at the same value `ReputationOracle` serves for an
+        // Agent it has never scored. Nothing else writes the field yet, so it
+        // stays a registration-time snapshot (see M-13); this test proves both
+        // the starting value and that base+2 is the word the getter reads.
         uint256 base = agentsSlot(agentId);
-        assertEq(uint256(vm.load(address(registry), bytes32(base + OFF_REPUTATION))), 0);
-        assertEq(registry.getAgent(agentId).reputation, 0);
+        uint256 decoded = uint256(vm.load(address(registry), bytes32(base + OFF_REPUTATION)));
+        assertEq(decoded, 500, "base+2 starts at INITIAL_REPUTATION");
+        assertEq(registry.getAgent(agentId).reputation, decoded);
 
-        vm.store(address(registry), bytes32(base + OFF_REPUTATION), bytes32(uint256(500)));
-        assertEq(registry.getAgent(agentId).reputation, 500, "base+2 is AgentInfo.reputation");
+        // A future writer (ReputationOracle writing through) only has to store
+        // the score here; the getter and the oracle already read this word.
+        vm.store(address(registry), bytes32(base + OFF_REPUTATION), bytes32(uint256(620)));
+        assertEq(registry.getAgent(agentId).reputation, 620, "base+2 is AgentInfo.reputation");
     }
 }

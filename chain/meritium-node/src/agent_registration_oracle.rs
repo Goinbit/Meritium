@@ -31,14 +31,26 @@
 //! a full `uint256` at base+2 — reading it from the packed word yields zero
 //! and the oracle would silently emit tier-only registrations.
 //!
+//! # Reputation semantics
+//!
+//! `AgentInfo.reputation` is written once, at registration, with
+//! `AgentRegistry.INITIAL_REPUTATION` (500) — the same value
+//! `ReputationOracle.getReputation` serves for an Agent it has never scored,
+//! so the two on-chain answers agree at registration. It is a *snapshot*:
+//! later scoring lives only in `ReputationOracle` and does not write back
+//! yet, so `0x0101.getReputation` reports the score as of registration.
+//! Making the snapshot live is the write-back half of M-13.
+//!
 //! # Known gaps (read before enabling this on any network)
 //!
-//! * `AgentInfo.reputation` is written once as `0` by
-//!   `AgentRegistry.registerAgent` and never updated: the canonical score
-//!   lives in `ReputationOracle`, which does not mirror it back. A live
-//!   registration therefore carries `reputation = 0` into
-//!   `AgentStateTable`, and `AgentStateTable::update_reputation` has no
-//!   caller, so `0x0101.getReputation` would report zero forever. See M-13.
+//! * The snapshot above: `0x0101.getReputation` does not track later scoring
+//!   until `ReputationOracle.updateReputation` writes through to
+//!   `AgentRegistry`, and `AgentStateTable::update_reputation` still has no
+//!   caller. See M-13.
+//! * This oracle re-emits every active Agent on every block and
+//!   `AgentStateTable::register_agent` overwrites unconditionally, so cost is
+//!   `O(agents)` system transactions per block. Fine for a devnet fixture, not
+//!   for mainnet; the sync has to become change/event driven (M-13b).
 //! * Validators rebuild the expected system-call list from node-local config
 //!   and compare it position-by-position (`validate_system_transactions_input`).
 //!   A proposer-only storage oracle cannot pass that check: every validator
@@ -156,6 +168,10 @@ impl ContractAgentRegistrationOracle {
         );
         let tier = bytes[TIER_BYTE];
         // uint256 reputation is right-aligned: low 16 bits are bytes 30..32.
+        // `registerAgent` seeds it with `INITIAL_REPUTATION` (500, the
+        // ReputationOracle default), and nothing writes it afterwards, so this
+        // is the registration-time snapshot that 0x1004 carries into
+        // AgentStateTable. Scoring does not reach this field yet (M-13).
         let reputation = u16::from_be_bytes(reputation_word.0[30..32].try_into().expect("2 bytes"));
         // uint64 registeredAt is right-aligned in bytes 24..32; bool isActive
         // is the byte immediately above (offset 8 → byte 23).

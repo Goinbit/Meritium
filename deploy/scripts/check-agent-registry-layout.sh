@@ -39,7 +39,25 @@ if ! command -v forge >/dev/null 2>&1; then
   exit 1
 fi
 
-LAYOUT_JSON="$(cd "$CONTRACTS" && forge inspect src/AgentRegistry.sol:AgentRegistry storageLayout --json)"
+# `forge inspect` reads cached artifacts. Editing the contract can leave an
+# artifact without a storageLayout, and forge then tells the *reader* to run
+# `forge clean` — which is not something a gate should make people discover.
+# Retry once after a clean build instead of failing with a confusing message.
+inspect_layout() {
+  (cd "$CONTRACTS" && forge inspect src/AgentRegistry.sol:AgentRegistry storageLayout --json)
+}
+
+if ! LAYOUT_JSON="$(inspect_layout 2>/tmp/meritium-layout-inspect.err)"; then
+  if grep -q "storage layout missing from artifact" /tmp/meritium-layout-inspect.err; then
+    echo "note: cached artifact has no storageLayout; running forge clean && forge build" >&2
+    (cd "$CONTRACTS" && forge clean && forge build >/dev/null)
+    LAYOUT_JSON="$(inspect_layout)"
+  else
+    cat /tmp/meritium-layout-inspect.err >&2
+    echo "[FAIL] M-13: could not read the AgentRegistry storage layout" >&2
+    exit 1
+  fi
+fi
 
 LAYOUT_JSON="$LAYOUT_JSON" python3 - "$DECODER" <<'PY'
 import json

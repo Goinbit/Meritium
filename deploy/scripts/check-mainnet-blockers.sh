@@ -483,6 +483,21 @@ check_has_match \
   "pub const SLOT_AGENT_IDS_ARRAY: u64 = 3;" \
   chain/meritium-node/src/agent_registration_oracle.rs
 
+# M-13: registration seeds the same score the ReputationOracle serves for an
+# unscored Agent. Writing 0 here (the old behaviour) made 0x0101.getReputation
+# report 0 forever and made every Skill `requireReputation` gate reject a fresh
+# Agent. ReputationSource.t.sol asserts the two constants are equal; this pins
+# the literal so a silent renumbering shows up without running forge.
+check_has_match \
+  "M-13: AgentRegistry seeds reputation with the oracle default (500)" \
+  "uint256 public constant INITIAL_REPUTATION = 500;" \
+  contracts/src/AgentRegistry.sol
+
+check_has_match \
+  "M-13: ReputationOracle still defaults to 500 for unscored Agents" \
+  "uint256 public constant DEFAULT_REPUTATION = 500;" \
+  contracts/src/ReputationOracle.sol
+
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then
   exit 1

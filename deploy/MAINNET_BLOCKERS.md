@@ -4,7 +4,8 @@
 > 每次 release 前强制核对本清单。
 >
 > 最后更新: 2026-12-12 (M-08 已 RESOLVED:0x1004 写→0x0101 读 + 重启持久化;
-> M-13 解码已修、live E2E 待做;M-06 保持 PARTIAL;门禁 63 PASS / 0 FAIL)。
+> M-13 解码已修、声誉语义已定、live E2E 待做(M-13b 记事件驱动同步);
+> M-06 保持 PARTIAL;门禁 65 PASS / 0 FAIL)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -252,23 +253,52 @@
      一致。只给 proposer 装 live oracle,验证者就少一笔 → 长度不匹配 →
      `UnexpectedSystemTransaction`。所以 live 路径必须让验证者也读同一个
      区块的同一份注册表状态,而不是"把 oracle 塞进 bundle"就完事。
-  2. **`AgentInfo.reputation` 在链上永远是 0**:`registerAgent` 写一次 0,
-     `ReputationOracle` 的分数(默认 500 + 30 天 1% 衰减)存在它自己的
-     mapping 里且不回写;`AgentStateTable::update_reputation` 也没有任何调用
-     者。于是 live 注册把 reputation=0 写进 AgentStateTable,
-     `0x0101.getReputation` 永远返回 0。需要产品决策:回写 registry、
-     解码时读 ReputationOracle、还是让注册交易不带 reputation。
-     **这个分裂有测试钉住**:`contracts/test/ReputationSource.t.sol`(3 项)
-     部署真实 registry + oracle、注册一个 Agent,断言 registry 字 = 0 而
-     `ReputationOracle.getReputation` = 500,并钉住 oracle 的 slot 0/1/2 与
-     "500 不在存储里、是 Solidity 默认值"这个事实(所以"读 oracle"路线必须
-     复刻默认值与衰减)。选定方案后该测试必须改成断言选定行为。
+  2. **`AgentInfo.reputation`(✅ 已决策 2026-12-12,剩写穿)**:原实现
+     `registerAgent` 写一次 `0`,`ReputationOracle` 的分数(默认 500)存在它自己的
+     mapping 里且不回写,`AgentStateTable::update_reputation` 也没有调用者。于是
+     live 注册会把 reputation=0 写进 AgentStateTable(`0x0101.getReputation` 永远 0),
+     同时 `packages/skill/src/middleware/auth.ts` 的 `requireReputation` 读 registry
+     的 0,导致所有 Agent 的门禁永远拒绝。
+     **决策**:注册时写 `AgentRegistry.INITIAL_REPUTATION = 500`,与
+     `ReputationOracle.DEFAULT_REPUTATION` 同值;`0x1004` 的语义定义为**注册时刻
+     快照**。未采纳"解码器读 ReputationOracle"(共识路径多一个合约地址 + 复制
+     `!initialized → 500` 语义,而 wallet/tier 本来就得从 registry 读)。
+     `contracts/test/ReputationSource.t.sol`(4 项)从"钉住分裂"翻转为"钉住 t0 一致",
+     并保留"评分不会自动追到 registry"这一条作为写穿的动因;
+     `check-mainnet-blockers.sh` 加两条常量门禁(现 **65 PASS / 0 FAIL**);
+     本地 `forge test` **376 passed / 0 failed**。
+     **仍未做(M-13b)**:`ReputationOracle.updateReputation` 写穿 registry(让快照
+     变实时);`registrations_for_block` 是每块全量重发,`AgentStateTable::register_agent`
+     每次覆盖并 `++version_`,即 `O(agents)` 笔系统交易/块,主网前必须改成事件驱动。
 - **已顺带修复的 CI 红灯**: `ci.yml` 的 Solidity job 自 C4 改动后一直卡在
   `forge fmt --check`(`ValidatorRegistry.sol` / `IValidatorRegistry.sol` /
   `ValidatorRegistry.t.sol` 三处仅换行差异),导致 `forge test` 被跳过。
-  已 `forge fmt` 修复,本地全量 **372 tests passed / 0 failed**。
+  已 `forge fmt` 修复,本地全量 **376 tests passed / 0 failed**。
 - **主网约束**: `monad-node-config` 已有 `registrations_enabled` /
   `agent_registry_address`,但主网**必须保持 false** 直到本项关闭。
+
+### M-13b. Agent 状态同步是每块全量重发 + 声誉不写穿 🟡 NEW (2026-12-12)
+
+- **来源**: 复核 M-13 时读代码发现的两件事,与解码器无关,但都在主网路径上。
+- **事实 1 — `O(agents)` 笔系统交易/块**: `ContractAgentRegistrationOracle::
+  registrations_for_block` 每个块把 `_agentIds` 全量读出并逐条 emit;
+  `AgentStateTable::register_agent` 无条件下写 (`by_id_[id] = ...; ++version_`),
+  并不因为内容相同而跳过。1 个 Agent 的 devnet 看不出问题,1000 个 Agent 就是
+  每块 1000 笔 0x1004。
+- **事实 2 — 声誉是注册时刻快照**: `ReputationOracle.updateReputation` 只写自己的
+  `_reputations`,不回写 `AgentRegistry`,`isAuthorizedCaller(AgentRegistry) ==
+  false`;`AgentStateTable::update_reputation` 没有任何调用者。所以 0x0101 看到的
+  分数停在注册时的 500。
+- **已决策的边界**: 注册时写 500(与 oracle 默认值同值)解决"新 Agent 两个答案";
+  实时性留到本项。**不**采用"解码器读 ReputationOracle"(共识路径多一个地址,
+  且要复制 `!initialized → 500` 语义)。
+- **待做**:
+  1. `ReputationOracle.updateReputation` 写穿 `AgentRegistry.setReputation`
+     (新角色,仅 oracle 可调),让 registry 成为实时镜像;
+  2. 0x1004 同步改为按变更/事件驱动(或按块增量游标),不再每块全量;
+  3. 两者都要有 devnet 证据:注册 → 打分 → 0x0101 读到新值,且块内系统交易数
+     不随 Agent 总数线性增长。
+- **零成本可做**,但需要多轮 Linux CI 才能给出真链证据。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

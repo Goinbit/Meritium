@@ -17,6 +17,9 @@
 # word. A fabricated selector from M-09 must NOT return a zero word either.
 #
 # Prereq: `deploy/scripts/devnet.sh up` already running. No foundry needed.
+#
+#   ./deploy/scripts/devnet-agent-precompile.sh            # full matrix
+#   ./deploy/scripts/devnet-agent-precompile.sh registered # after a restart
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
@@ -26,12 +29,12 @@ RPC_PORT="${RPC_PORT:-8545}"
 RPC="http://${RPC_ADDR}:${RPC_PORT}"
 DEVNET_CHAIN_ID=20260402
 
-python3 - "$RPC" "$DEVNET_CHAIN_ID" <<'PY'
+python3 - "$RPC" "$DEVNET_CHAIN_ID" "${1:-all}" <<'PY'
 import json
 import sys
 import urllib.request
 
-rpc, expected_chain_id = sys.argv[1], int(sys.argv[2])
+rpc, expected_chain_id, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 PRECOMPILE = "0x" + "0" * 37 + "101"          # 0x0000…0101 (40 hex digits!)
 FROM = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"  # Anvil #1, funded in genesis
 GAS_PRICE = hex(200_000_000_000)              # >= monad_tfm MIN_BASE_FEE (100 gwei)
@@ -164,8 +167,16 @@ CASES = [
     ("getAgentTier(bytes32) [registered]",        "f31ec6c1", FIXTURE_AGENT_ID,              ONE_WORD),
 ]
 
+if mode not in ("all", "registered"):
+    raise SystemExit(f"unknown mode {mode!r}: use 'all' or 'registered'")
+if mode == "registered":
+    # After a restart we only care that the persisted AgentStateTable still
+    # answers. Empty-state controls have already been proven in the `all` run.
+    CASES = [c for c in CASES if "[registered]" in c[0]]
+    CASES.append(("M-09 fake verifyAgent selector", "85504c3f", ZERO_32 + WALLET_WORD, None))
+
 failures = []
-print(f"Agent precompile at {PRECOMPILE}, chain id {got_chain}")
+print(f"Agent precompile at {PRECOMPILE}, chain id {got_chain} (mode={mode})")
 print(f"  {'case':42} {'result':>66}  {'expected':>12}")
 for label, selector, words, expected in CASES:
     response = eth_call(selector + words)
@@ -189,9 +200,15 @@ if failures:
     print("fixture leaked into a case that should see no state.")
     raise SystemExit(1)
 
-print()
-print("PASS: six real selectors answered through monad-rpc, the fabricated M-09")
-print("      selector reverted, and the static 0x1004 registration made the")
-print("      fixture Agent verifiable/registered/tier-1 at 0x0101. This is a live")
-print("      EVM write→read round trip, not a self-attesting unit test.")
+if mode == "registered":
+    print()
+    print("PASS: after a node restart the fixture Agent is still verifiable,")
+    print("      registered and tier-1 at 0x0101 — warm_from_triedb restored the")
+    print("      persisted AgentStateTable without replaying 0x1004.")
+else:
+    print()
+    print("PASS: six real selectors answered through monad-rpc, the fabricated")
+    print("      M-09 selector reverted, and the static 0x1004 registration made")
+    print("      the fixture Agent verifiable/registered/tier-1 at 0x0101. This")
+    print("      is a live EVM write→read round trip, not a self-attesting test.")
 PY

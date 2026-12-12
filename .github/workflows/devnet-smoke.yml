@@ -328,6 +328,16 @@ jobs:
           ulimit -l
           ./deploy/scripts/devnet-registry.sh run 2>&1 | tee "$DEVNET_DIR/logs/registry.log"
 
+      # M-06 B-06 / M-08 restart semantics: the registry step restarted the
+      # node and engine. Prove the AgentStateTable written by 0x1004 earlier
+      # was restored from triedb (warm_from_triedb) and is still readable —
+      # no RPC restart, no replay of the registration transactions.
+      - name: Agent registration survives node restart
+        run: |
+          set -euo pipefail
+          ./deploy/scripts/devnet-agent-precompile.sh registered \
+            2>&1 | tee "$DEVNET_DIR/logs/agent-after-restart.log"
+
       - name: Status after the run
         if: always()
         run: |

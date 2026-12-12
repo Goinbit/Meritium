@@ -224,7 +224,9 @@ Rust 侧另加两个单测(`monad-bft af485694`):
 `verify-all.sh` 有自己的具名步骤(现 **17 步**),`cargo test -p monad-system-calls`
 **31 passed**。`ci.yml` 的 Protocol job 也给了它一个具名步骤
 (`0x1004 calldata ABI binding`),因为 `protocol-check.sh` 会把 blockers 的输出
-转存到临时文件,否则 CI 上看不见这 13 项。
+转存到临时文件,否则 CI 上看不见这 13 项。CI 复核:run
+[`48943746339`](https://github.com/Goinbit/Meritium/actions/runs/48943746339)
+九个 job 全绿,Protocol job 的步骤 6 即该门禁,结果为 success。
 
 ## 7. 复现命令
 

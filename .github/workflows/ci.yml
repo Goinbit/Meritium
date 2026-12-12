@@ -160,6 +160,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-meritium-node-
 
+      - name: Check formatting
+        working-directory: chain/meritium-node
+        run: cargo fmt --check
+
       - name: Check production library
         working-directory: chain/meritium-node
         run: cargo check --lib

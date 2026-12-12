@@ -16,6 +16,26 @@ Pick the path that matches what you have:
 | **A. Read a run** | a browser or `gh` | 2 min | somebody else's Linux machine booted the chain from this source |
 | **B. Boot it** | Linux x86-64 + AVX2 | ~30 min | the chain runs on *your* machine |
 | **C. Do the arithmetic** | nothing | 5 min | the numbers reconcile without trusting the script |
+| **D. Run every local gate** | cargo + forge (macOS or Linux) | 3–5 min | every gate, Rust and Solidity suite the repo can check locally |
+
+## D. One command for every local check
+
+```bash
+./deploy/scripts/verify-all.sh          # offline gates + Rust + Solidity (~3–5 min)
+./deploy/scripts/verify-all.sh --quick  # offline gates only, no toolchain (~seconds)
+```
+
+It runs, in order: the mainnet-blocker gate, reward-schedule consistency, devnet
+chain-config wiring, the tracked-file keystore scan, key-isolation readiness,
+the B1 mirror check, then `cargo fmt --check` + tests for `meritium-node`,
+`chain/precompile` and `chain/poaw-engine`, then `forge fmt --check`,
+`forge test` and the `AgentRegistry` storage-layout gate. Missing toolchains
+produce an explicit `SKIP`, never a silent pass; the exit code is non-zero if
+any required step fails, and the summary lists the failed steps.
+
+What it still cannot check: a running devnet (path B), the C++ engine /
+`monad-node` (Linux-only, see `build-evidence.yml`), multi-validator epoch
+transitions, and anything money can buy (audit, HSM custody).
 
 ---
 

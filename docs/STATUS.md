@@ -35,7 +35,7 @@ commit 只会得到红跑。
 | C4 的 `ValidatorRegistry` → BFT 验证者集路径在真链上跑通 | Devnet Smoke [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128)：部署 `0x8464135c8F25Da09e49BC8782676a84730C318bC`、注册 33 字节 secp 公钥的验证者、带地址重启节点，边界块 319 日志 `valset sourced from C4 oracle (option B)`、`valset_len=1`，到块 335 仍 `1005 MTC = 3 × 335` |
 | `0x0101` Agent 预编译 + 注册写入 | **RESOLVED** — run [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916):六个真实选择器在空态返回零字;devnet 的 0x1004 静态注册使 `verifyAgent`/`isRegistered`/`getAgentTier` 返回 `0x01`,未注册对照仍为零字,M-09 假选择器 revert。run [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) 进一步证明节点重启后三项仍为 `0x01`(`warm_from_triedb` 持久化)。证据:[`docs/evidence/2026-12-12-agent-registration-e2e.md`](evidence/2026-12-12-agent-registration-e2e.md) |
 | devnet 的 chain id / epoch override 不会漂移 | `check-devnet-chain-config.sh` 比对 C++、Rust、`devnet.sh`、TOML 四处，并校验 TOML 字段集等于 `MonadChainConfig`；Rust 测试 `cargo test -p monad-chain-config --test devnet_override` 用真实反序列化器解析该文件 |
-| 本地门禁全绿 | `check-mainnet-blockers.sh` 63 PASS / 0 FAIL；`check-devnet-chain-config.sh` 10/0；`check-reward-schedule-consistency.sh` 23/0；`check-no-keystores.sh` PASS；B1 镜像 13 文件 0 漂移 |
+| 本地门禁全绿 | `./deploy/scripts/verify-all.sh` 一条命令跑完 15 步全绿（offline gates + Rust 125 tests + Solidity 372 tests + 布局门禁）；单跑：`check-mainnet-blockers.sh` 63/0、`check-devnet-chain-config.sh` 10/0、`check-reward-schedule-consistency.sh` 23/0、B1 镜像 13 文件 0 漂移 |
 
 复现入口（全部命令都在仓库根目录）：
 

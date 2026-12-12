@@ -50,9 +50,10 @@ All systems must assume that:
 | 代码 | **可用**。可编译、可跑测试、可本地起 devnet。x86-64 + AVX2 是硬要求(`keccak_impl.S`),Apple Silicon 无法运行。 |
 | 主网剩余阻塞 | 见 [`deploy/MAINNET_BLOCKERS.md`](deploy/MAINNET_BLOCKERS.md),每条都附复现命令。 |
 
-**想自己复核,而不是听我说?** → [`docs/VERIFY.md`](docs/VERIFY.md)。三条路径:
+**想自己复核,而不是听我说?** → [`docs/VERIFY.md`](docs/VERIFY.md)。四条路径:
 读一次 CI 运行(2 分钟,不用装东西)、自己起一条链(30 分钟,Linux x86-64)、
-只做算术不相信脚本(5 分钟,`curl` + 手算)。同一份文档也列清了「证明了什么」和
+只做算术不相信脚本(5 分钟,`curl` + 手算)、一条命令跑完全部本地门禁
+(`./deploy/scripts/verify-all.sh`)。同一份文档也列清了「证明了什么」和
 「没证明什么」。**当前进度的单页快照**见 [`docs/STATUS.md`](docs/STATUS.md);12-09 → 12-12 这一轮做了什么见 [`docs/evidence/2026-12-12-progress-roundup.md`](docs/evidence/2026-12-12-progress-roundup.md)。
 
 今天能做的事:

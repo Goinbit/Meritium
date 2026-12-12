@@ -58,16 +58,26 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 
 ## 4. 本地零构建门禁
 
-仓库根目录执行,不需要 C++/Rust 编译产物:
+一条命令跑完全部本地检查(缺工具链会显式 SKIP,不会静默通过):
 
 ```bash
-./deploy/scripts/check-mainnet-blockers.sh           # 63 PASS / 0 FAIL
+./deploy/scripts/verify-all.sh            # 15 步全绿(offline gates + Rust + Solidity)
+./deploy/scripts/verify-all.sh --quick    # 只跑 offline gates
+```
+
+单独执行也可以在仓库根目录逐个跑:
+
+```bash
+./deploy/scripts/check-mainnet-blockers.sh            # 63 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
-./deploy/scripts/check-devnet-chain-config.sh        # 10 PASS / 0 FAIL
-./deploy/scripts/check-no-keystores.sh               # PASS(path + JSON shape)
-./deploy/scripts/sync-b1-mirror.sh                   # 12 files / 0 drift
-./deploy/scripts/validate-protocol-manifest.sh       # 跨语言地址/选择器绑定
-./deploy/scripts/check-key-isolation-readiness.sh    # 本地 4 PASS / 2 WARN;远端未验证
+./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
+./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)
+./deploy/scripts/sync-b1-mirror.sh                    # 13 files / 0 drift
+./deploy/scripts/validate-protocol-manifest.sh        # 跨语言地址/选择器绑定
+./deploy/scripts/check-key-isolation-readiness.sh     # 本地 4 PASS / 2 WARN;远端未验证
+./deploy/scripts/check-agent-registry-layout.sh       # 10 PASS / 0 FAIL(需 forge)
+cd contracts && forge test                            # 372 passed / 0 failed
+cd chain/meritium-node && cargo test --lib --tests     # 125 passed / 0 failed
 ```
 
 这些门禁覆盖:主网/测试网 `epoch_length` 无 `1_000_000` workaround、系统发送者

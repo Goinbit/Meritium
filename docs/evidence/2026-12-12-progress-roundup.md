@@ -30,6 +30,9 @@ GitHub run 链接前缀统一为 `https://github.com/Goinbit/Meritium/actions/ru
 ## 3. 本轮新增的可复现命令
 
 ```bash
+# 一条命令跑完本地全部检查(15 步;缺工具链显式 SKIP)
+./deploy/scripts/verify-all.sh                        # PASS=15 FAIL=0 SKIP=0
+
 # 零构建门禁(仓库根目录)
 ./deploy/scripts/check-mainnet-blockers.sh            # 63 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems

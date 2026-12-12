@@ -61,7 +61,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 一条命令跑完全部本地检查(缺工具链会显式 SKIP,不会静默通过):
 
 ```bash
-./deploy/scripts/verify-all.sh            # 15 步全绿(offline gates + Rust + Solidity)
+./deploy/scripts/verify-all.sh            # 16 步全绿(offline gates + Rust + Solidity)
 ./deploy/scripts/verify-all.sh --quick    # 只跑 offline gates
 ```
 
@@ -78,6 +78,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 ./deploy/scripts/check-agent-registry-layout.sh       # 10 PASS / 0 FAIL(需 forge)
 cd contracts && forge test                            # 372 passed / 0 failed
 cd chain/meritium-node && cargo test --lib --tests     # 125 passed / 0 failed
+cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib  # 29 passed / 0 failed
 ```
 
 这些门禁覆盖:主网/测试网 `epoch_length` 无 `1_000_000` workaround、系统发送者

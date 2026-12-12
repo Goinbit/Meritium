@@ -223,7 +223,7 @@
 - **仍未闭环**: 解码器尚未接入 bundle(模块已声明但未在
   `build_oracle_bundle` 中构造),也没有一次"部署 AgentRegistry →
   registerAgent → 节点读取 → 0x0101 可查"的真链 E2E。
-- **2026-12-12 复核后新增两道锁**:
+- **2026-12-12 复核后新增三道锁**:
   - `deploy/scripts/check-agent-registry-layout.sh` 不再依赖人写注释,而是
     跑 `forge inspect … storageLayout --json`,把 slot / 结构体偏移 / 打包字节
     位置从编译器输出反推,再与 Rust 常量逐项比对(10 项)。人为把
@@ -234,6 +234,15 @@
     两者已接入 `ci.yml` 的 Solidity job;CI run
     [48921130223](https://github.com/Goinbit/Meritium/actions/runs/48921130223)
     九个 job 全绿,布局门禁与 `forge test` 均实际执行(不再被 fmt 挡掉)。
+  - **验证路径的尾部顺序也被钉住**:`monad-system-calls/src/lib.rs` 新增两个
+    单测(`registration_tail_matches_the_bundle_order` /
+    `registration_on_one_side_only_is_a_length_mismatch`)。前者把验证者的
+    expected tail 与 proposer 的 bundle 用同一 seq num 各生成一遍,再逐项跑
+    `validate_system_transaction_input`;后者证明只上游、不装 oracle 的
+    proposer 产出的列表**正好少一笔**,即长度检查先失败。任何一侧改动顺序或
+    编码都会在这里红,而不是等出块时才 `UnexpectedSystemTransaction`。
+    跑在 `build-evidence.yml` 的 `cargo test -p … monad-system-calls --lib`
+    步骤里(本地 29 passed)。
 - **两个语义缺口(不是解码问题,单靠接 bundle 解决不了)**:
   1. **验证者是逐位比对 expected list**:`validate_system_transactions_input`
      调 `generate_expected_system_calls_for_validation`,注册项来自

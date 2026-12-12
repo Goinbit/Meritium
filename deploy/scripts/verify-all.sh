@@ -121,6 +121,17 @@ else
     skip_step "poaw-engine" "cargo not installed"
   fi
 
+  # M-13: the validator rebuilds the expected system-call list and compares it
+  # position-by-position with the proposer's, so the 0x1004 tail order is a
+  # consensus rule, not an implementation detail. These tests build both sides.
+  if have cargo && [[ -f monad-fork/monad-bft/Cargo.toml ]]; then
+    run_step "system-call tail order (M-13)" \
+      bash -c 'cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib'
+  else
+    skip_step "system-call tail order (M-13)" \
+      "cargo or the monad-bft submodule is missing"
+  fi
+
   # -------------------------------------------------------------------------
   # Solidity
   # -------------------------------------------------------------------------

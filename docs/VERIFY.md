@@ -29,7 +29,9 @@ It runs, in order: the mainnet-blocker gate, reward-schedule consistency, devnet
 chain-config wiring, the tracked-file keystore scan, key-isolation readiness,
 the B1 mirror check, then `cargo fmt --check` + tests for `meritium-node`,
 `chain/precompile` and `chain/poaw-engine`, then `forge fmt --check`,
-`forge test` and the `AgentRegistry` storage-layout gate. Missing toolchains
+`forge test`, the `AgentRegistry` storage-layout gate, and the
+`monad-system-calls` tests that pin the 0x1004 system-call tail order
+(the M-13 consensus constraint). Missing toolchains
 produce an explicit `SKIP`, never a silent pass; the exit code is non-zero if
 any required step fails, and the summary lists the failed steps.
 

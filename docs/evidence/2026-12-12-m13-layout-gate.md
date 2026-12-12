@@ -110,6 +110,19 @@ job 自 C4 起第一次完整跑完测试)。
 **验证者也在同一个区块读到同一份注册表状态**(或在执行层授权 0x1004,而不是
 在系统交易列表层面比对)。这是架构改动,不是接线。
 
+这个约束现在有测试钉住(`monad-bft` `421f2187`):
+
+- `registration_tail_matches_the_bundle_order` — 用同一 seq num 分别生成验证者
+  的 expected tail 与 proposer 的 bundle,再逐项跑
+  `validate_system_transaction_input`;顺序或编码任一侧改动即失败。
+- `registration_on_one_side_only_is_a_length_mismatch` — 断言只走上游的
+  proposer 完全没有 0x1004 交易,而验证者的列表正好多一笔,即先撞长度检查。
+
+两个测试跑在 `build-evidence.yml` 的
+`cargo test -p monad-node-config -p monad-system-calls -p monad-chain-config --lib`
+步骤里,`./deploy/scripts/verify-all.sh` 也会在本地跑一次(29 passed)。
+
+
 ### 4.2 `AgentInfo.reputation` 链上永远是 0
 
 - `AgentRegistry.registerAgent` 写入 `reputation: 0`(`contracts/src/AgentRegistry.sol:155`),
@@ -137,5 +150,6 @@ job 自 C4 起第一次完整跑完测试)。
 cd contracts && forge test --match-contract AgentRegistryLayoutTest
 cd contracts && forge fmt --check                        # 必须为空
 cd chain/meritium-node && cargo test --lib agent_registration_oracle   # 4/4
+cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 29/29
 ./deploy/scripts/check-mainnet-blockers.sh               # 63 PASS / 0 FAIL
 ```

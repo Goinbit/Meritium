@@ -39,6 +39,9 @@ GAS = hex(100_000)
 ZERO_WORD = "0x" + "00" * 32
 
 WALLET_WORD = "0" * 24 + FROM[2:]             # standard right-aligned ABI address
+# Fixture wallet is registered by 0x1004, so a genuinely empty getAgentId
+# lookup must use a different (unregistered) wallet.
+OTHER_WALLET_WORD = "0" * 24 + "3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 ZERO_32 = "0" * 64
 
 
@@ -146,7 +149,7 @@ FIXTURE_AGENT_ID = "0" * 63 + "1"             # devnet_registration_fixture()
 #  None means "must not be the zero word")
 CASES = [
     ("verifyAgent(bytes32,address) [empty]", "d7f64027", ZERO_32 + WALLET_WORD, ZERO_WORD),
-    ("getAgentId(address) [empty]",          "042324b6", WALLET_WORD,          ZERO_WORD),
+    ("getAgentId(address) [unregistered wallet]", "042324b6", OTHER_WALLET_WORD, ZERO_WORD),
     ("getWallet(bytes32) [empty]",           "789d392a", ZERO_32,              ZERO_WORD),
     ("isRegistered(bytes32) [empty]",        "27258b22", ZERO_32,              ZERO_WORD),
     ("getAgentTier(bytes32) [empty]",        "f31ec6c1", ZERO_32,              ZERO_WORD),

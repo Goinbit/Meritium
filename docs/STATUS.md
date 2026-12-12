@@ -60,7 +60,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | C4 链上验证者集 | ✅ 代码 + devnet 运行证据 | 主网 genesis 的注册表部署与 ≥15 个验证者注册未做 |
 | M-06 epoch 边界 | 🟡 PARTIAL | 只有单验证者 devnet；未覆盖集合切换、slash/exit 过滤、50,000 块公开测试网边界、多验证者轮换。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
 | M-08 `0x0101` E2E | ✅ RESOLVED（2026-12-12，run `48907748916`）— 0x1004 生产者落地，注册 Agent 可读；静态 fixture |
-| M-13 AgentRegistry live 存储 oracle | ❌ NOT IMPLEMENTED — 现用 devnet 静态注册 fixture;草稿 `agent_registration_oracle.rs` 的 slot 常量与真实合约不符;主网必须保持 `registrations_enabled=false` |
+| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / LIVE E2E PENDING — slot 常量与 `AgentInfo` 解码已按 `forge inspect` 修正并有 3 个单测;未接入 bundle,未做真链 E2E;主网保持 `registrations_enabled=false` |
 | M-01 密钥 | ✅ | 历史里的密钥已清除；devnet 只用公开 Anvil 测试密钥 |
 | M-02 VRF | ✅ | schnorrkel 已替换 placeholder |
 | M-10 `monad-node` 编译 | ✅ | run 48279604770 / 48295088926 |

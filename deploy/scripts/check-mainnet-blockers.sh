@@ -469,6 +469,20 @@ check_no_match \
   "bytes32[[:space:]]+secpPubkey[[:space:]]*;|bytes32 internal constant V[12]_SECP" \
   contracts/src/ValidatorRegistry.sol contracts/src/IValidatorRegistry.sol contracts/script contracts/test
 
+# M-13: the dormant AgentRegistry storage decoder used slots 0/1, but OZ's
+# _owner/_paused occupy slot 0 and the real _agents/_agentIds are at 1/3.
+# A drift back to the dead sketch's constants would silently emit zero 0x1004
+# txs, so pin them here (the decoder's unit tests assert the same values).
+check_has_match \
+  "M-13: AgentRegistry decoder uses the real _agents slot (1)" \
+  "pub const SLOT_AGENTS_MAPPING: u64 = 1;" \
+  chain/meritium-node/src/agent_registration_oracle.rs
+
+check_has_match \
+  "M-13: AgentRegistry decoder uses the real _agentIds slot (3)" \
+  "pub const SLOT_AGENT_IDS_ARRAY: u64 = 3;" \
+  chain/meritium-node/src/agent_registration_oracle.rs
+
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then
   exit 1

@@ -64,6 +64,7 @@ use meritium_poaw_engine::{
 };
 
 pub mod node_bundle;
+pub mod agent_registration_oracle;
 pub mod indexer_runner;
 pub mod metrics_exporter;
 pub mod validator_registry;

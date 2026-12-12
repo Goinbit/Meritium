@@ -204,21 +204,24 @@
   Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
 
-### M-13. AgentRegistry.sol live 存储 oracle ❌ NOT IMPLEMENTED (2026-12-12)
+### M-13. AgentRegistry.sol live 存储 oracle 🟡 DECODE FIXED / LIVE E2E PENDING (2026-12-12)
 
 - **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
   同一条目),不是从链上 `AgentRegistry.sol` 读状态。
-- **现状**: `chain/meritium-node/src/agent_registration_oracle.rs` 仍是未编译的
-  草稿(模块未声明、trait 不存在),其 slot 常量 `SLOT_AGENTS_MAPPING=0` /
-  `SLOT_AGENT_IDS_ARRAY=1` 与真实合约不符:OZ 5.6.1 的 `_owner` / `_paused`
-  占 slot 0/1,`_agents` 在 slot 2、`_agentIds` 在 slot 4;reputation 是
-  base+2 的 `uint256`,不是 base+1 的打包字节。照旧常量接 live 路径会读出
-  空数组 → 零笔 0x1004 → Chain 静默不注册。
-- **主网约束**: `monad-node-config` 已有 `registrations_enabled` / `agent_registry_address`,
-  但主网**必须保持 false** 直到本项关闭;需要一个 forge storage-layout 测试
-  与一次真链 E2E(部署 AgentRegistry → registerAgent → 节点重启后 0x0101
-  能查到),并由 `check-mainnet-blockers.sh` 加门禁。
-- **优先级**: 低于 M-06 多验证者与第三方审计;不可与主网静态 fixture 混淆。
+- **已修（2026-12-12）**: `chain/meritium-node/src/agent_registration_oracle.rs`
+  曾是不可编译草稿,slot 常量 0/1 与真实合约不符。按
+  `forge inspect src/AgentRegistry.sol:AgentRegistry storageLayout` 改成
+  `_agents` slot 1 / `_agentIds` slot 3,并按真实 `AgentInfo` 布局解码:
+  wallet+tier 在 base+1 打包字(bytes 12..32 / byte 11),**reputation 是
+  base+2 的完整 uint256**,`registeredAt`/`isActive` 在 base+4。
+  新增 3 个单测(常量钉死、完整解码、非活跃跳过),本地 `cargo test --lib
+  agent_registration_oracle` 3/3 通过;
+  `check-mainnet-blockers.sh` 加了两项常量门禁(现 PASS=63 / FAIL=0)。
+- **仍未闭环**: 解码器尚未接入 bundle(模块已声明但未在
+  `build_oracle_bundle` 中构造),也没有一次"部署 AgentRegistry →
+  registerAgent → 节点读取 → 0x0101 可查"的真链 E2E。
+- **主网约束**: `monad-node-config` 已有 `registrations_enabled` /
+  `agent_registry_address`,但主网**必须保持 false** 直到本项关闭。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

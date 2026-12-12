@@ -79,7 +79,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
 2. **多验证者 BFT 与故障节点**未在这些 run 中覆盖;devnet 只有一个验证者,epoch 边界两侧的验证者集都是同一条目。
-3. **AgentRegistry.sol 的 live storage oracle** 未实现:0x1004 写入→0x0101 读取已用 devnet 静态 fixture 证明(run `48907748916`),但草稿 `agent_registration_oracle.rs` 的 slot 常量与真实合约不符;主网必须保持 `registrations_enabled=false`(M-13)。
+3. **AgentRegistry.sol 的 live storage oracle** 尚未接入:解码器已按真实 layout 修正并有单测(run 见 `docs/evidence/2026-12-12-agent-registration-e2e.md`),但 bundle 仍用静态 fixture;主网必须保持 `registrations_enabled=false`(M-13)。
 4. **slash / exit-notice 过滤**未跑过。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。
@@ -91,5 +91,5 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 3. `monad-fork/monad/category/execution/monad/validate_monad_block.cpp`——每块 3 MTC 相等校验、99:1 协议费、多笔 reward 累计上限。
 4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp`——六个函数/选择器、ABI 编解码、块作用域 `AgentStateTable`;以及 `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:65-92` 的 0x1004 解析偏移(tier 在 byte 99、reputation 在 130..132)。
 5. `monad-fork/monad-bft/monad-system-calls/src/agent_registration_contract.rs` + `lib.rs`——Rust 侧 0x1004 生产者与验证者 expected-list 的位置一致性(逐位比较,顺序错即失 quorum)。
-6. `chain/meritium-node/src/agent_registration_oracle.rs`——未编译草稿,storage slot 与真实 `AgentRegistry.sol` 不符,主网前必须核对。
+6. `chain/meritium-node/src/agent_registration_oracle.rs`——slot 常量与 `AgentInfo` 解码已按真实 layout 修正并有单测,但尚未接入 bundle、未做真链 E2E(M-13)。
 7. `deploy/scripts/devnet.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。

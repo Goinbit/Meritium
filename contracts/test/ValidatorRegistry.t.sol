@@ -29,11 +29,15 @@ contract ValidatorRegistryTest is Test {
     // validator registers (the old 32-byte form silently dropped the parity bit
     // and could not be turned back into a node_id by a node that did not already
     // have the key).
-    bytes constant SECP_V1 = hex"021111111111111111111111111111111111111111111111111111111111111111";
-    bytes constant SECP_V2 = hex"022222222222222222222222222222222222222222222222222222222222222222";
-    bytes constant SECP_V3 = hex"023333333333333333333333333333333333333333333333333333333333333333";
+    bytes constant SECP_V1 =
+        hex"021111111111111111111111111111111111111111111111111111111111111111";
+    bytes constant SECP_V2 =
+        hex"022222222222222222222222222222222222222222222222222222222222222222";
+    bytes constant SECP_V3 =
+        hex"023333333333333333333333333333333333333333333333333333333333333333";
     // Same x as V1, odd prefix: the other encoding of the same key pair.
-    bytes constant SECP_V1_ODD = hex"031111111111111111111111111111111111111111111111111111111111111111";
+    bytes constant SECP_V1_ODD =
+        hex"031111111111111111111111111111111111111111111111111111111111111111";
 
     bytes constant BLS_48 =
         hex"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f";
@@ -381,9 +385,7 @@ contract ValidatorRegistryTest is Test {
             address op = address(uint160(0x10000 + i));
             vm.deal(op, 10_000 ether);
             vm.prank(op);
-            registry.register{ value: minStake }(
-                _key(i), BLS_48, SIG_64, "filler:8000"
-            );
+            registry.register{ value: minStake }(_key(i), BLS_48, SIG_64, "filler:8000");
         }
         // 101st registration must fail
         address op101 = address(0x99999);

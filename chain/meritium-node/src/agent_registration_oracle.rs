@@ -31,6 +31,21 @@
 //! a full `uint256` at base+2 — reading it from the packed word yields zero
 //! and the oracle would silently emit tier-only registrations.
 //!
+//! # Known gaps (read before enabling this on any network)
+//!
+//! * `AgentInfo.reputation` is written once as `0` by
+//!   `AgentRegistry.registerAgent` and never updated: the canonical score
+//!   lives in `ReputationOracle`, which does not mirror it back. A live
+//!   registration therefore carries `reputation = 0` into
+//!   `AgentStateTable`, and `AgentStateTable::update_reputation` has no
+//!   caller, so `0x0101.getReputation` would report zero forever. See M-13.
+//! * Validators rebuild the expected system-call list from node-local config
+//!   and compare it position-by-position (`validate_system_transactions_input`).
+//!   A proposer-only storage oracle cannot pass that check: every validator
+//!   would have to read the same registry state at the same block. Wiring this
+//!   into the bundle is therefore not enough; the validation path needs the
+//!   same source. See M-13 in `deploy/MAINNET_BLOCKERS.md`.
+//!
 //! Determinism: read the entire array, sort by agent_id through BTreeMap,
 //! skip inactive/zero-id entries, emit one entry per active Agent on every
 //! block. `AgentStateTable::register_agent` is idempotent for identical
@@ -55,6 +70,19 @@ const AGENT_OFFSET_WALLET_TIER: u64 = 1;
 const AGENT_OFFSET_REPUTATION: u64 = 2;
 /// `AgentInfo.registeredAt` / `isActive` relative to the struct base.
 const AGENT_OFFSET_REGISTRATION: u64 = 4;
+
+// Byte positions *inside* a 32-byte slot. Solidity packs from the low-order
+// (right) end, so a member at `offset` with `width` bytes occupies
+// `32 - offset - width .. 32 - offset`. `deploy/scripts/check-agent-registry-layout.sh`
+// re-derives these from `forge inspect` and fails if they stop matching.
+/// `masterWallet` bytes inside the packed `wallet | tier` word.
+const WALLET_BYTE_RANGE: std::ops::Range<usize> = 12..32;
+/// `tier` byte inside the packed `wallet | tier` word.
+const TIER_BYTE: usize = 11;
+/// `registeredAt` bytes inside the `registeredAt | isActive` word.
+const REGISTERED_AT_BYTE_RANGE: std::ops::Range<usize> = 24..32;
+/// `isActive` byte inside the `registeredAt | isActive` word.
+const IS_ACTIVE_BYTE: usize = 23;
 
 pub struct ContractAgentRegistrationOracle {
     registry_address: Address,
@@ -123,8 +151,10 @@ impl ContractAgentRegistrationOracle {
 
         let bytes = packed.0;
         // Big-endian word: address occupies the low 20 bytes, tier the next.
-        let wallet = Address::from(<[u8; 20]>::try_from(&bytes[12..32]).unwrap());
-        let tier = bytes[11]; // low-order byte is 31; offset 20 → byte 11
+        let wallet = Address::from(
+            <[u8; 20]>::try_from(&bytes[WALLET_BYTE_RANGE]).expect("20-byte wallet range"),
+        );
+        let tier = bytes[TIER_BYTE];
         // uint256 reputation is right-aligned: low 16 bits are bytes 30..32.
         let reputation = u16::from_be_bytes(
             reputation_word.0[30..32].try_into().expect("2 bytes"),
@@ -132,9 +162,11 @@ impl ContractAgentRegistrationOracle {
         // uint64 registeredAt is right-aligned in bytes 24..32; bool isActive
         // is the byte immediately above (offset 8 → byte 23).
         let registered_at = u64::from_be_bytes(
-            registration.0[24..32].try_into().expect("8 bytes"),
+            registration.0[REGISTERED_AT_BYTE_RANGE]
+                .try_into()
+                .expect("8-byte registeredAt range"),
         );
-        let is_active = registration.0[23] != 0;
+        let is_active = registration.0[IS_ACTIVE_BYTE] != 0;
         if registered_at == 0 || !is_active {
             return Ok(None);
         }
@@ -233,6 +265,26 @@ mod tests {
         // occupy slot 0. The dead sketch used 0/1 and always read zero.
         assert_eq!(SLOT_AGENTS_MAPPING, 1);
         assert_eq!(SLOT_AGENT_IDS_ARRAY, 3);
+    }
+
+    #[test]
+    fn packed_byte_positions_follow_solidity_offsets() {
+        // Solidity packs a member at `offset` with `width` bytes into
+        // `32 - offset - width .. 32 - offset` of the big-endian word. The
+        // offsets come from `forge inspect` (see the module docs):
+        //   masterWallet: offset 0, 20 bytes   tier:      offset 20, 1 byte
+        //   registeredAt: offset 0,  8 bytes   isActive:  offset 8,  1 byte
+        let span = |offset: usize, width: usize| (32 - offset - width, 32 - offset);
+        assert_eq!(span(0, 20), (WALLET_BYTE_RANGE.start, WALLET_BYTE_RANGE.end));
+        assert_eq!(span(20, 1), (TIER_BYTE, TIER_BYTE + 1));
+        assert_eq!(
+            span(0, 8),
+            (
+                REGISTERED_AT_BYTE_RANGE.start,
+                REGISTERED_AT_BYTE_RANGE.end
+            )
+        );
+        assert_eq!(span(8, 1), (IS_ACTIVE_BYTE, IS_ACTIVE_BYTE + 1));
     }
 
     #[test]

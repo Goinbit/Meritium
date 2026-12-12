@@ -21,7 +21,7 @@
 | M-06 epoch 边界(devnet 半) | 🟡 PARTIAL | [`48295003630`](https://github.com/Goinbit/Meritium/actions/runs/48295003630) 三次 64 块边界(块 63/127/191)、`585 = 3 × 195`、3/3 进程;不足:单验证者、没有集合切换、不是 50,000 块 |
 | M-08 `0x0101` 读路径 + 0x1004 写路径 | ✅ RESOLVED | [`48837588926`](https://github.com/Goinbit/Meritium/actions/runs/48837588926) 六选择器空态零字 + M-09 假选择器 revert;[`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916) 注册后 `verifyAgent`/`isRegistered`/`getAgentTier` = `0x01`;构建 [`48847143452`](https://github.com/Goinbit/Meritium/actions/runs/48847143452) 4/4 |
 | 注册状态跨重启持久化 | ✅ 新增证据 | [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) 注册表步骤重启节点/引擎后三项仍为 `0x01`,证明 `warm_from_triedb` 恢复 AgentStateTable,未重放 0x1004 |
-| M-13 AgentRegistry live 存储解码 | 🟡 DECODE FIXED | 按 `forge inspect` 修正 slot 1/3 与 `AgentInfo` 偏移,3 个单测;CI [`48911592134`](https://github.com/Goinbit/Meritium/actions/runs/48911592134) 4/4;**未接入 bundle、未做真链 E2E** |
+| M-13 AgentRegistry live 存储解码 | 🟡 DECODE FIXED / BLOCKED ON DESIGN | 布局从 `forge inspect` 反推并双向锁定:`check-agent-registry-layout.sh` 10/0(改常量即 FAIL)+ `AgentRegistryLayout.t.sol` 4/4;CI [`48911592134`](https://github.com/Goinbit/Meritium/actions/runs/48911592134) 4/4。**两个缺口不是解码问题**:验证者逐位比对 expected list(proposer-only oracle 必被拒)、`AgentInfo.reputation` 链上恒 0;详见 [`2026-12-12-m13-layout-gate.md`](2026-12-12-m13-layout-gate.md) |
 | H-02 就绪检查 | 🟡 工具修正 | 不再默认连已退役 43/47,远端失败改 FAIL,未指定目标时明确 WARN 物理隔离未验证;实际 HSM/Ledger 分离未做 |
 | AUDIT-01 第三方审计 | ❌ 未启动 | 资料包新增运行证据索引 `deploy/AUDIT-FIRM-PACKAGE/04-RUNTIME-EVIDENCE-INDEX.md`;RFP 占位符/预算/NDA 待创始人 |
 
@@ -36,6 +36,7 @@ GitHub run 链接前缀统一为 `https://github.com/Goinbit/Meritium/actions/ru
 ./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS
 ./deploy/scripts/sync-b1-mirror.sh                    # 13 files / 0 drift
+./deploy/scripts/check-agent-registry-layout.sh        # 10 PASS / 0 FAIL(需 forge)
 ./deploy/scripts/check-key-isolation-readiness.sh     # 本地 4 PASS / 2 WARN(远端未验证)
 
 # 真链(需要 Linux x86-64 + AVX2,512 huge pages)
@@ -54,13 +55,14 @@ sudo prlimit --pid $$ --memlock=unlimited:unlimited
 - [`2026-12-10-epoch-boundary.md`](2026-12-10-epoch-boundary.md) — 三次边界、链上注册表、六次失败根因
 - [`2026-12-11-agent-precompile.md`](2026-12-11-agent-precompile.md) — 0x0101 EVM 端到端、42 位地址 bug
 - [`2026-12-12-agent-registration-e2e.md`](2026-12-12-agent-registration-e2e.md) — 0x1004 写→0x0101 读、重启持久化
+- [`2026-12-12-m13-layout-gate.md`](2026-12-12-m13-layout-gate.md) — AgentRegistry 布局门禁、forge 布局测试、reputation 恒 0
 
 ## 5. 剩余阻塞与成本边界
 
 | 阻塞 | 为什么还没关 | 成本边界 |
 |---|---|---|
 | M-06 多验证者切换 / slash-exit / 50k 边界 | 现有 run 全是单验证者 64 块 devnet;需要三验证者独立密钥、不同集合、真 50,000 块或受控等价环境 | 零成本代码可做,但需要运行拓扑与长时间观察 |
-| M-13 live registry E2E | 解码已修,但没接入 bundle,StorageReader 需要从 triedb 透传;还需部署 AgentRegistry 注册后重启读 | 可零成本实现,预计多个 CI 周期 |
+| M-13 live registry E2E | 解码已用门禁锁住;但验证者逐位比对 `MeritiumSystemCallConfig.registration`,proposer-only oracle 必被拒;`AgentInfo.reputation` 链上恒 0(无写入者) | 代码可零成本做,但需要一次架构决策 + 多轮 CI |
 | H-02 物理隔离 | 脚本只能验证 env 文件权限,不能证明 HSM/Ledger 与运营者分离 | 需要硬件/KMS,非零成本 |
 | AUDIT-01 | 未签约;资料包与可复现证据已就绪 | 需要外部预算与 NDA,非零成本 |
 

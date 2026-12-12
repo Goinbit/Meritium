@@ -61,7 +61,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | C4 链上验证者集 | ✅ 代码 + devnet 运行证据 | 主网 genesis 的注册表部署与 ≥15 个验证者注册未做 |
 | M-06 epoch 边界 | 🟡 PARTIAL | 只有单验证者 devnet；未覆盖集合切换、slash/exit 过滤、50,000 块公开测试网边界、多验证者轮换。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
 | M-08 `0x0101` E2E | ✅ RESOLVED（2026-12-12，run `48907748916`）— 0x1004 生产者落地，注册 Agent 可读；静态 fixture |
-| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / LIVE E2E PENDING — slot 常量与 `AgentInfo` 解码已按 `forge inspect` 修正并有 3 个单测;CI [48911592134](https://github.com/Goinbit/Meritium/actions/runs/48911592134) 4/4;未接入 bundle,未做真链 E2E;主网保持 `registrations_enabled=false` |
+| M-13 AgentRegistry live 存储 oracle | 🟡 DECODE FIXED / BLOCKED ON DESIGN — 布局门禁 `check-agent-registry-layout.sh` 10/0 + `AgentRegistryLayout.t.sol` 4/4;两个缺口不是解码问题:验证者逐位比对 expected list(proposer-only oracle 必被拒)、`AgentInfo.reputation` 链上恒 0。主网保持 `registrations_enabled=false`;证据 [`2026-12-12-m13-layout-gate.md`](evidence/2026-12-12-m13-layout-gate.md) |
 | M-01 密钥 | ✅ | 历史里的密钥已清除；devnet 只用公开 Anvil 测试密钥 |
 | M-02 VRF | ✅ | schnorrkel 已替换 placeholder |
 | M-10 `monad-node` 编译 | ✅ | run 48279604770 / 48295088926 |
@@ -75,7 +75,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 - **不要引用 2026-04 测试网的块高/余额/守恒数字**——实例已回收，第三方无法复核。
 - **不要说"多验证者 BFT 已被证明"**——devnet 只有一个验证者，运行证据里的集合只有一条。
 - **不要把 devnet 的 335 块或 1005 MTC 当成主网数据**——它是 chain id 20260402 的本地测试链。
-- **不要说"Agent 注册读取未验证"**——devnet 的静态 0x1004 注册与 0x0101 读取已在真链往返证明;但**不要把它说成链上 `AgentRegistry.sol` 已接通**,那是 M-13,仍是草稿。
+- **不要说"Agent 注册读取未验证"**——devnet 的静态 0x1004 注册与 0x0101 读取已在真链往返证明;但**不要把它说成链上 `AgentRegistry.sol` 已接通**,那是 M-13:解码器已按真实布局锁定并接入门禁,但未接线,且验证者侧同源读取与 reputation 来源仍未定。
 - **不要说"epoch 边界已完全验证"**——只有 fallback 和注册表两条读取路径各跑过，没有集合切换。
 
 ## 已知未清理的工作区脏状态

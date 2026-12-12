@@ -99,9 +99,7 @@ contract ValidatorRegistry is IValidatorRegistry, ReentrancyGuard {
         // from the registry alone; a byte dropped here cannot be recovered by
         // any amount of local configuration on a node that does not have it.
         require(secpPubkey.length == 33, "VR: secp pubkey must be 33 bytes");
-        require(
-            secpPubkey[0] == 0x02 || secpPubkey[0] == 0x03, "VR: secp prefix must be 0x02/0x03"
-        );
+        require(secpPubkey[0] == 0x02 || secpPubkey[0] == 0x03, "VR: secp prefix must be 0x02/0x03");
         bytes32 xCoord = _xCoord(secpPubkey);
         require(secpToOperator[xCoord] == address(0), "VR: secp pubkey collision");
         require(blsPubkey.length == 48, "VR: bls pubkey must be 48 bytes");

@@ -223,6 +223,32 @@
 - **仍未闭环**: 解码器尚未接入 bundle(模块已声明但未在
   `build_oracle_bundle` 中构造),也没有一次"部署 AgentRegistry →
   registerAgent → 节点读取 → 0x0101 可查"的真链 E2E。
+- **2026-12-12 复核后新增两道锁**:
+  - `deploy/scripts/check-agent-registry-layout.sh` 不再依赖人写注释,而是
+    跑 `forge inspect … storageLayout --json`,把 slot / 结构体偏移 / 打包字节
+    位置从编译器输出反推,再与 Rust 常量逐项比对(10 项)。人为把
+    `SLOT_AGENTS_MAPPING` 改成 2 会立刻 FAIL,复原后 10/10 PASS。
+  - `contracts/test/AgentRegistryLayout.t.sol` 用真实注册流程 + `vm.load`
+    读出解码器会读的那几个字,与 `getAgent()` 逐字段对上,并断言 slot 0 仍是
+    OZ `_owner`、`_agentIds` 在 slot 3、reputation 在 base+2。
+    两者已接入 `ci.yml` 的 Solidity job。
+- **两个语义缺口(不是解码问题,单靠接 bundle 解决不了)**:
+  1. **验证者是逐位比对 expected list**:`validate_system_transactions_input`
+     调 `generate_expected_system_calls_for_validation`,注册项来自
+     `MeritiumSystemCallConfig.registration`(节点本地配置),数量/顺序必须
+     一致。只给 proposer 装 live oracle,验证者就少一笔 → 长度不匹配 →
+     `UnexpectedSystemTransaction`。所以 live 路径必须让验证者也读同一个
+     区块的同一份注册表状态,而不是"把 oracle 塞进 bundle"就完事。
+  2. **`AgentInfo.reputation` 在链上永远是 0**:`registerAgent` 写一次 0,
+     `ReputationOracle` 的分数(默认 500 + 30 天 1% 衰减)存在它自己的
+     mapping 里且不回写;`AgentStateTable::update_reputation` 也没有任何调用
+     者。于是 live 注册把 reputation=0 写进 AgentStateTable,
+     `0x0101.getReputation` 永远返回 0。需要产品决策:回写 registry、
+     解码时读 ReputationOracle、还是让注册交易不带 reputation。
+- **已顺带修复的 CI 红灯**: `ci.yml` 的 Solidity job 自 C4 改动后一直卡在
+  `forge fmt --check`(`ValidatorRegistry.sol` / `IValidatorRegistry.sol` /
+  `ValidatorRegistry.t.sol` 三处仅换行差异),导致 `forge test` 被跳过。
+  已 `forge fmt` 修复,本地全量 **372 tests passed / 0 failed**。
 - **主网约束**: `monad-node-config` 已有 `registrations_enabled` /
   `agent_registry_address`,但主网**必须保持 false** 直到本项关闭。
 

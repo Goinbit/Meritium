@@ -193,6 +193,11 @@ jobs:
       - name: Build contracts
         run: cd contracts && forge build
 
+      # M-13: the Rust 0x1004 oracle decodes AgentRegistry storage by raw slot.
+      # Its constants must match the compiled layout, not a comment.
+      - name: AgentRegistry storage-layout gate
+        run: ./deploy/scripts/check-agent-registry-layout.sh
+
       - name: Run tests
         run: cd contracts && forge test -vvv
 

@@ -39,10 +39,10 @@ interface IValidatorRegistry {
         // 33-byte compressed secp256k1 pubkey: 0x02/0x03 || x
         //
         // 这里曾经是 `bytes32 secpPubkey`(去掉 prefix 的 32 字节)。那是错的:
-        // BFT 的 node_id 就是这 33 字节(monad-secp 的序列化形式),去掉 prefix
-        // 等于丢掉 y 的奇偶位,链上就再也还原不出某个验证者到底是谁。恢复它需要
-        // 外部文件(validators.toml)或从 x 猜 prefix——主网不允许前者,后者约
-        // 一半验证者必错。
+        // BFT 的 node_id 就是这 33 字节(monad-secp 的序列化形式)。去掉
+        // prefix 等于丢掉 y 的奇偶位,链上就再也还原不出某个验证者到底
+        // 是谁。恢复它需要外部文件(validators.toml)或从 x 猜 prefix——
+        // 主网不允许前者,后者约一半验证者必错。
         bytes secpPubkey;
         bytes blsPubkey; // 48-byte BLS12-381 pubkey
         bytes nameRecordSig; // 64-byte NameRecord signature

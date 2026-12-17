@@ -180,6 +180,7 @@ contract CrossContractInvariantsTest is StdInvariant, Test {
         taskMarket = new TaskMarket(address(registry));
         reputationOracle = new ReputationOracle(address(registry));
         slashManager = new SlashManager(address(registry), address(reputationOracle));
+        registry.setReputationWriter(address(reputationOracle), true);
 
         agentId1 = keccak256("inv-agent-1");
         agentId2 = keccak256("inv-agent-2");

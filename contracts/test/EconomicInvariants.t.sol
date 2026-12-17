@@ -53,6 +53,7 @@ contract EconomicInvariantsTest is Test {
         mtc = new MTCToken(address(registry));
         reputation = new ReputationOracle(address(registry));
         taskMarket = new TaskMarket(address(registry));
+        registry.setReputationWriter(address(reputation), true);
 
         // Deploy ProtocolFund with 2-of-3 multisig
         address[] memory members = new address[](3);

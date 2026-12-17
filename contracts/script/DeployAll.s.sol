@@ -98,6 +98,11 @@ contract DeployAll is Script {
         reputationOracle.addAuthorizedCaller(address(taskMarket));
         console.log("[OK] TaskMarket authorized in ReputationOracle");
         emit AuthorizationSet(address(taskMarket), address(reputationOracle), block.timestamp);
+
+        // ===== Step 5: Let ReputationOracle mirror scores into AgentRegistry =====
+        console.log("Step 5: Authorizing ReputationOracle as reputation writer...");
+        agentRegistry.setReputationWriter(address(reputationOracle), true);
+        console.log("[OK] ReputationOracle can write through to AgentRegistry");
         console.log("");
 
         // ===== Deployment Summary =====

@@ -61,6 +61,9 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      */
     uint256 public constant INITIAL_REPUTATION = 500;
 
+    /// @dev 最大声誉分 (与 ReputationOracle.MAX_REPUTATION 一致) / Max reputation
+    uint256 public constant MAX_REPUTATION = 1000;
+
     // =========================================================================
     // Storage / 存储
     // =========================================================================
@@ -82,6 +85,9 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
 
     /// @dev 授权惩罚执行者映射 / Authorized slashers mapping
     mapping(address => bool) private _slashers;
+
+    /// @dev 授权声誉写入者映射 (ReputationOracle) / Authorized reputation writers
+    mapping(address => bool) private _reputationWriters;
 
     // =========================================================================
     // Events / 事件 (additional to IAgentRegistry)
@@ -107,6 +113,14 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
         bytes32 indexed agentId, uint256 amount, uint256 remainingStake, address indexed collector
     );
 
+    /// @dev 声誉写入者授权状态更新事件 / Reputation writer authorization updated
+    event ReputationWriterUpdated(address indexed writer, bool authorized);
+
+    /// @dev 声誉分回写事件 / Live reputation mirrored from ReputationOracle
+    event ReputationSynchronized(
+        bytes32 indexed agentId, uint256 oldReputation, uint256 newReputation
+    );
+
     // =========================================================================
     // Modifiers / 修饰符
     // =========================================================================
@@ -116,6 +130,12 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
         require(
             _slashers[msg.sender] || msg.sender == owner(), "AgentRegistry: unauthorized slasher"
         );
+        _;
+    }
+
+    /// @dev 仅授权声誉写入者 (ReputationOracle) / Only the authorized reputation writer
+    modifier onlyReputationWriter() {
+        require(_reputationWriters[msg.sender], "AgentRegistry: unauthorized reputation writer");
         _;
     }
 
@@ -330,6 +350,60 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
         require(slasher != address(0), "AgentRegistry: invalid slasher");
         _slashers[slasher] = authorized;
         emit SlasherAuthorizationUpdated(slasher, authorized);
+    }
+
+    /**
+     * @dev 设置声誉写入者授权状态 (仅 owner)
+     * Set reputation writer authorization status (owner only)
+     *
+     * 必须把 ReputationOracle 设为写入者,否则它的 `updateReputation` 会因
+     * registry 回写失败而 revert —— 这是故意的:宁可显式失败,也不要让
+     * `AgentInfo.reputation` 停在注册时的快照。
+     *
+     * The ReputationOracle must be authorized here, or its `updateReputation`
+     * reverts on the write-through — deliberately loud rather than leaving
+     * `AgentInfo.reputation` stuck at the registration-time snapshot.
+     *
+     * @param writer 写入者地址 / Writer address
+     * @param authorized 是否授权 / Authorization status
+     */
+    function setReputationWriter(address writer, bool authorized) external onlyOwner {
+        require(writer != address(0), "AgentRegistry: invalid reputation writer");
+        _reputationWriters[writer] = authorized;
+        emit ReputationWriterUpdated(writer, authorized);
+    }
+
+    /**
+     * @dev 查询地址是否为授权声誉写入者
+     * Check whether an address is an authorized reputation writer
+     *
+     * @param writer 待查询地址 / Address to check
+     * @return bool 是否授权 / Whether authorized
+     */
+    function isReputationWriter(address writer) external view returns (bool) {
+        return _reputationWriters[writer];
+    }
+
+    /**
+     * @dev 回写 Agent 实时声誉分 (仅 ReputationOracle)
+     * Mirror an Agent's live reputation score (ReputationOracle only)
+     *
+     * 不随 pause 停止:registry 暂停注册/质押时,评分仍应能同步,否则
+     * ReputationOracle 的更新路径会被 registry 的暂停状态连带 revert。
+     * Not gated by `whenNotPaused`: pausing registration must not freeze scoring.
+     *
+     * @param agentId Agent ID
+     * @param newReputation 新声誉分 (0..MAX_REPUTATION) / New reputation score
+     */
+    function setReputation(bytes32 agentId, uint256 newReputation) external onlyReputationWriter {
+        require(_isAgentExists(agentId), "AgentRegistry: agent not found");
+        require(newReputation <= MAX_REPUTATION, "AgentRegistry: reputation out of range");
+
+        AgentInfo storage agentInfo = _agents[agentId];
+        uint256 oldReputation = agentInfo.reputation;
+        agentInfo.reputation = newReputation;
+
+        emit ReputationSynchronized(agentId, oldReputation, newReputation);
     }
 
     /**

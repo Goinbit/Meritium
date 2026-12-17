@@ -45,6 +45,7 @@ contract GasReportTest is Test {
         oracle.addAuthorizedCaller(address(taskMarket));
         oracle.addAuthorizedCaller(address(slashManager));
         registry.setSlasher(address(slashManager), true);
+        registry.setReputationWriter(address(oracle), true);
     }
 
     function _registerTier3Agent() private {

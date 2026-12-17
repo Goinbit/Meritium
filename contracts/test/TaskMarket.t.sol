@@ -839,4 +839,17 @@ contract MockAgentRegistry is IAgentRegistry {
         require(_agents[agentId].agentId != bytes32(0), "MockAgentRegistry: agent not found");
         _agents[agentId].isActive = false;
     }
+
+    function setReputationWriter(address writer, bool authorized) external {
+        _slashers[writer] = authorized;
+    }
+
+    function isReputationWriter(address writer) external view returns (bool) {
+        return _slashers[writer];
+    }
+
+    function setReputation(bytes32 agentId, uint256 newReputation) external {
+        require(_agents[agentId].agentId != bytes32(0), "MockAgentRegistry: agent not found");
+        _agents[agentId].reputation = newReputation;
+    }
 }

@@ -192,7 +192,13 @@ contract DeployReputationOracle is Script {
         ReputationOracle reputationOracle = new ReputationOracle(agentRegistryAddress);
         deployedReputationOracle = address(reputationOracle);
 
+        // 允许 ReputationOracle 回写 AgentRegistry / Let the oracle mirror scores
+        // 需要 registry owner 是当前广播账户(本脚本默认如此)。
+        AgentRegistry(payable(agentRegistryAddress))
+            .setReputationWriter(deployedReputationOracle, true);
+
         console.log("ReputationOracle deployed at:", deployedReputationOracle);
+        console.log("ReputationOracle authorized as reputation writer in AgentRegistry");
     }
 
     /**

@@ -65,6 +65,9 @@ contract ReputationOracleTest is Test {
         reputationOracle.addAuthorizedCaller(taskMarket);
         reputationOracle.addAuthorizedCaller(address(this));
 
+        //          ReputationOracle  AgentRegistry     / Let the oracle mirror scores
+        agentRegistry.setReputationWriter(address(reputationOracle), true);
+
         vm.stopPrank();
 
         //              Agent (            ) / Register test agents (different tiers)

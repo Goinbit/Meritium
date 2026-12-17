@@ -43,6 +43,7 @@ contract CoreSmokeTest is Test {
         oracle.addAuthorizedCaller(address(taskMarket));
         oracle.addAuthorizedCaller(address(slashManager));
         registry.setSlasher(address(slashManager), true);
+        registry.setReputationWriter(address(oracle), true);
     }
 
     function test_smoke_task_flow() public {

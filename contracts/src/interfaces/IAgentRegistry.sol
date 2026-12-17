@@ -125,4 +125,34 @@ interface IAgentRegistry {
      * @param agentId Agent ID
      */
     function forceDeactivateAgent(bytes32 agentId) external;
+
+    /**
+     * @dev 授权声誉写入者（ReputationOracle） / Authorize a reputation writer
+     *
+     * 写入者是唯一可以把实时声誉分回写到 AgentInfo.reputation 的地址。
+     * 只有 owner 可以配置；未配置时 `ReputationOracle.updateReputation` 会 revert,
+     * 而不是静默留下过期的快照。
+     *
+     * The writer is the only address allowed to mirror the live score into
+     * `AgentInfo.reputation`. Owner-only, and absent wiring makes scoring revert
+     * loudly instead of silently keeping a stale snapshot.
+     *
+     * @param writer 写入者地址 / Writer address (the ReputationOracle)
+     * @param authorized 是否授权 / Authorization status
+     */
+    function setReputationWriter(address writer, bool authorized) external;
+
+    /**
+     * @dev 查询地址是否为授权声誉写入者 / Whether an address may write reputation
+     */
+    function isReputationWriter(address writer) external view returns (bool);
+
+    /**
+     * @dev 回写 Agent 实时声誉分（仅授权写入者）
+     * Mirror an Agent's live reputation score (authorized writer only)
+     *
+     * @param agentId Agent ID
+     * @param newReputation 新声誉分 / New reputation score
+     */
+    function setReputation(bytes32 agentId, uint256 newReputation) external;
 }

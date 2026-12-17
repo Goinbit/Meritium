@@ -507,6 +507,15 @@ configure_contract_permissions() {
         "setSlasher(address,bool)" "$slash_manager" true \
         2>&1 | tee -a "$DEPLOY_LOG"
 
+    # 允许 ReputationOracle 回写声誉分 / Let ReputationOracle mirror scores
+    log_info "配置 AgentRegistry ReputationWriter 权限..."
+    cast send \
+        --rpc-url "$rpc_url" \
+        --private-key "$deployer_key" \
+        "$agent_registry" \
+        "setReputationWriter(address,bool)" "$reputation_oracle" true \
+        2>&1 | tee -a "$DEPLOY_LOG"
+
     # 配置 MTCToken 铸造权限
     log_info "配置 MTCToken 铸造权限..."
     cast send \

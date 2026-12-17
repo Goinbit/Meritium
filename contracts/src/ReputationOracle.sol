@@ -222,6 +222,10 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
         // 更新最后活动时间 / Update last activity time
         _lastActivityTime[agentId] = block.timestamp;
 
+        // 回写 AgentRegistry,让 0x1004 读到的快照跟上实时分数 / Mirror the live
+        // score into AgentRegistry so the 0x1004 snapshot cannot go stale
+        agentRegistry.setReputation(agentId, clampedReputation);
+
         // 触发事件 / Emit event
         emit ReputationUpdated(agentId, clampedReputation, block.timestamp);
     }
@@ -401,6 +405,9 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
             _reputationInitialized[agentId] = true;
             _lastActivityTime[agentId] = block.timestamp;
 
+            // 回写 AgentRegistry / Mirror into AgentRegistry
+            agentRegistry.setReputation(agentId, clampedReputation);
+
             // 触发事件 / Emit event
             emit ReputationUpdated(agentId, clampedReputation, block.timestamp);
         }
@@ -487,6 +494,9 @@ contract ReputationOracle is IReputationOracle, Ownable, Pausable {
             _reputations[agentId] = newReputation;
             _reputationInitialized[agentId] = true;
             _lastActivityTime[agentId] = block.timestamp;
+
+            // 回写 AgentRegistry / Mirror into AgentRegistry
+            agentRegistry.setReputation(agentId, newReputation);
 
             // 触发事件 / Emit event
             emit ReputationDecayed(agentId, currentReputation, newReputation);

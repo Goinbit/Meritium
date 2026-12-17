@@ -152,6 +152,11 @@ contract MainnetDeploy is Script {
         ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(addresses.taskMarket);
         ReputationOracle(addresses.reputationOracle).addAuthorizedCaller(addresses.slashManager);
 
+        // AgentRegistry: let ReputationOracle mirror live scores into AgentInfo
+        console.log("Authorizing ReputationOracle as reputation writer...");
+        AgentRegistry(payable(addresses.agentRegistry))
+            .setReputationWriter(addresses.reputationOracle, true);
+
         // SlashManager: Allow owner (multi-sig) as slasher
         console.log("Setting SlashManager authorized slashers...");
         SlashManager(payable(addresses.slashManager)).addSlasher(MULTISIG_OWNER);

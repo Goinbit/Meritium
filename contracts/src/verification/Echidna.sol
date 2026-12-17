@@ -92,6 +92,7 @@ contract EchidnaHarness {
 
         // Initialize permissions and authorizations
         reputationOracle.addAuthorizedCaller(address(slashManager));
+        agentRegistry.setReputationWriter(address(reputationOracle), true);
         slashManager.addSlasher(owner);
     }
 

@@ -55,6 +55,7 @@ contract E2ERegression is Test {
         oracle.addAuthorizedCaller(address(taskMarket));
         oracle.addAuthorizedCaller(address(slashManager));
         registry.setSlasher(address(slashManager), true);
+        registry.setReputationWriter(address(oracle), true);
     }
 
     function test_regression_agent_task_reputation_dao_flow() public {

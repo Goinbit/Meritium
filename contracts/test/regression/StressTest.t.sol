@@ -51,6 +51,7 @@ contract MeritiumStressTest is Test {
         oracle.addAuthorizedCaller(address(taskMarket));
         oracle.addAuthorizedCaller(address(slashManager));
         registry.setSlasher(address(slashManager), true);
+        registry.setReputationWriter(address(oracle), true);
     }
 
     function test_stress_register_30_agents() public {

@@ -23,6 +23,11 @@ contract AgentRegistryTest is Test {
     bytes32 public agentId2;
     bytes32 public agentId3;
 
+    event ReputationWriterUpdated(address indexed writer, bool authorized);
+    event ReputationSynchronized(
+        bytes32 indexed agentId, uint256 oldReputation, uint256 newReputation
+    );
+
     // =========================================================================
     // Setup /
     // =========================================================================
@@ -798,5 +803,130 @@ contract AgentRegistryTest is Test {
         }
 
         assertEq(registry.totalAgents(), 50);
+    }
+
+    // =========================================================================
+    // Reputation write-through (M-13b) /
+    // =========================================================================
+
+    /**
+     * testSetReputationWriterOnlyOwner
+     * Registry owner alone configures who may mirror the live score.
+     */
+    function testSetReputationWriterOnlyOwner() public {
+        address writer = address(0xBEEF);
+        vm.prank(agent1);
+        vm.expectRevert();
+        registry.setReputationWriter(writer, true);
+        assertFalse(registry.isReputationWriter(writer));
+    }
+
+    /**
+     * testSetReputationWriterRejectsZeroAddress
+     */
+    function testSetReputationWriterRejectsZeroAddress() public {
+        vm.expectRevert(bytes("AgentRegistry: invalid reputation writer"));
+        registry.setReputationWriter(address(0), true);
+    }
+
+    /**
+     * testSetReputationWriterTogglesAndEmits
+     */
+    function testSetReputationWriterTogglesAndEmits() public {
+        address writer = address(0xBEEF);
+
+        vm.expectEmit(true, false, false, true);
+        emit ReputationWriterUpdated(writer, true);
+        registry.setReputationWriter(writer, true);
+        assertTrue(registry.isReputationWriter(writer));
+
+        vm.expectEmit(true, false, false, true);
+        emit ReputationWriterUpdated(writer, false);
+        registry.setReputationWriter(writer, false);
+        assertFalse(registry.isReputationWriter(writer));
+    }
+
+    /**
+     * testSetReputationOnlyAuthorizedWriter
+     * A random caller cannot move AgentInfo.reputation.
+     */
+    function testSetReputationOnlyAuthorizedWriter() public {
+        vm.prank(agent1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
+
+        vm.prank(agent2);
+        vm.expectRevert(bytes("AgentRegistry: unauthorized reputation writer"));
+        registry.setReputation(agentId1, 900);
+        assertEq(registry.getAgent(agentId1).reputation, 500);
+    }
+
+    /**
+     * testAuthorizedWriterUpdatesTheAndEmits
+     * The writer moves the getter and the exact storage word the 0x1004
+     * decoder reads (layout checked in AgentRegistryLayout.t.sol).
+     */
+    function testAuthorizedWriterUpdatesTheWordAndEmits() public {
+        vm.prank(agent1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
+
+        address writer = address(0xBEEF);
+        registry.setReputationWriter(writer, true);
+
+        vm.expectEmit(true, false, false, true);
+        emit ReputationSynchronized(agentId1, 500, 777);
+        vm.prank(writer);
+        registry.setReputation(agentId1, 777);
+
+        assertEq(registry.getAgent(agentId1).reputation, 777);
+        bytes32 word = vm.load(
+            address(registry),
+            bytes32(uint256(keccak256(abi.encode(agentId1, bytes32(uint256(1))))) + 2)
+        );
+        assertEq(uint256(word), 777);
+    }
+
+    /**
+     * testSetReputationRejectsUnknownAgent
+     */
+    function testSetReputationRejectsUnknownAgent() public {
+        address writer = address(0xBEEF);
+        registry.setReputationWriter(writer, true);
+
+        vm.prank(writer);
+        vm.expectRevert(bytes("AgentRegistry: agent not found"));
+        registry.setReputation(agentId1, 600);
+    }
+
+    /**
+     * testSetReputationRejectsOutOfRange
+     */
+    function testSetReputationRejectsOutOfRange() public {
+        vm.prank(agent1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
+
+        address writer = address(0xBEEF);
+        registry.setReputationWriter(writer, true);
+
+        vm.prank(writer);
+        vm.expectRevert(bytes("AgentRegistry: reputation out of range"));
+        registry.setReputation(agentId1, 1001);
+        assertEq(registry.getAgent(agentId1).reputation, 500);
+    }
+
+    /**
+     * testSetReputationWorksWhilePaused
+     * Pausing registration must not freeze scoring or make the oracle revert.
+     */
+    function testSetReputationWorksWhilePaused() public {
+        vm.prank(agent1);
+        registry.registerAgent{ value: 500 ether }(agentId1);
+
+        address writer = address(0xBEEF);
+        registry.setReputationWriter(writer, true);
+        registry.pause();
+
+        vm.prank(writer);
+        registry.setReputation(agentId1, 650);
+        assertEq(registry.getAgent(agentId1).reputation, 650);
     }
 }

@@ -509,6 +509,33 @@ check_has_match \
   "uint256 public constant DEFAULT_REPUTATION = 500;" \
   contracts/src/ReputationOracle.sol
 
+# M-13b: the live score must be mirrored into AgentRegistry, or 0x1004 keeps
+# emitting the registration-time snapshot forever. Each oracle write path has
+# its own call; the writer gate lives on AgentRegistry; the deploy paths must
+# grant the role or scoring reverts (deliberately loud, see ReputationSource).
+check_has_match \
+  "M-13b: AgentRegistry mirrors reputation only through the authorized writer" \
+  "function setReputation\\(bytes32 agentId, uint256 newReputation\\) external onlyReputationWriter" \
+  contracts/src/AgentRegistry.sol
+
+check_has_match \
+  "M-13b: updateReputation/batchUpdateReputation mirror the clamped score" \
+  "agentRegistry\\.setReputation\\(agentId, clampedReputation\\);" \
+  contracts/src/ReputationOracle.sol
+
+check_has_match \
+  "M-13b: applyReputationDecay mirrors the decayed score" \
+  "agentRegistry\\.setReputation\\(agentId, newReputation\\);" \
+  contracts/src/ReputationOracle.sol
+
+check_has_match \
+  "M-13b: every deploy path grants the ReputationOracle writer role" \
+  "setReputationWriter" \
+  contracts/script/MainnetDeploy.s.sol \
+  contracts/script/DeployAll.s.sol \
+  contracts/script/DeployReputationOracle.s.sol \
+  deploy/scripts/deploy-mainnet-ready.sh
+
 printf '\nSummary: PASS=%d FAIL=%d\n' "$pass_count" "$fail_count"
 if [[ "$fail_count" -ne 0 ]]; then
   exit 1

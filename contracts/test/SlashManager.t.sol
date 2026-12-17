@@ -72,6 +72,10 @@ contract SlashManagerTest is Test {
         vm.prank(owner);
         agentRegistry.setSlasher(address(slashManager), true);
 
+        // Let ReputationOracle mirror scores into AgentRegistry
+        vm.prank(owner);
+        agentRegistry.setReputationWriter(address(reputationOracle), true);
+
         //              Agent 1 (Tier 1, 500 MTC) / Register test agent 1
         vm.deal(agentWallet1, TIER1_STAKE + 10 ether);
         vm.prank(agentWallet1);

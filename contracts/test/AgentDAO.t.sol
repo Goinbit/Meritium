@@ -72,6 +72,9 @@ contract AgentDAOTest is Test {
         reputationOracle = new ReputationOracle(address(registry));
         dao = new AgentDAO(address(registry), address(reputationOracle));
 
+        // ReputationOracle 回写 AgentRegistry / Let the oracle mirror scores
+        registry.setReputationWriter(address(reputationOracle), true);
+
         //                       ETH / Allocate ETH to test accounts
         vm.deal(wallet1, 20_000 ether);
         vm.deal(wallet2, 20_000 ether);

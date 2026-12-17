@@ -222,7 +222,24 @@
   Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
 
-### M-13. AgentRegistry.sol live 存储 oracle 🟡 DECODE FIXED / LIVE E2E PENDING (2026-12-12)
+### M-13. AgentRegistry.sol live 存储 oracle 🟡 方案 D 已实施(C++ 待 CI 验证, 2026-12-17) / LIVE E2E PENDING (2026-12-12)
+
+- **2026-12-17 决策:方案 D** —— `0x0101` 预编译直接读 `AgentRegistry` 合约存储
+  (`State::get_storage`),不再读 `AgentStateTable`,从而删掉 0x1004 这条系统交易路径。
+  - A(验证者同源读取)不成立:`EthBlockPolicy` 没有 state 句柄,且 execution delay
+    让验证区块 N 时 N-1 的状态不一定已产生。
+  - B(0x1004 交执行层校验)在延迟执行下是 halt 风险,且不解决每块全量重发。
+  - 详细记录与复现命令:[`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)。
+  - C++ 改动(未本地验证,只能 Linux CI 构建):`precompiles_agent.{hpp,cpp}` 新增
+    `AgentStorageReader` + `agent_execute(input, reader)`;`precompiles.cpp` 移除
+    0x0101;`monad_precompiles.cpp` 拦截并按 `State &` 读槽;`test_agent_precompile.cpp`
+    改用 slot-map reader(测试自己重算槽位)。`AGENT_REGISTRY_ADDRESS =
+    0x663F3ad617193148711d28f5334eE4Ed07016602`(创世冻结参数,`cast compute-address`
+    可复算)。
+  - **过渡分支**:`AGENT_REGISTRY_ADDRESS` 上无字节码时仍回退 `AgentStateTable`,
+    以保现有 devnet smoke 绿;devnet 注册表 E2E 落地后与 `0x1004` 一起删。
+  - **待做**:C++ CI 绿 → `devnet-agent-registry.sh` 真链 E2E → 删过渡分支 → 移除
+    Rust 侧 0x1004 → gas 重定价 → 补 C++↔`forge inspect` 布局门禁。
 
 - **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
   同一条目),不是从链上 `AgentRegistry.sol` 读状态。

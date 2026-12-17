@@ -14,6 +14,7 @@
 | **Timelock** | All above | 72h governance delay; final owner after `TransferOwnershipToTimelock` |
 | **Minter** | MTCToken | Authorized to call `mintReward`; TaskMarket + ReputationOracle |
 | **Slasher** | AgentRegistry, SlashManager | Authorized to slash agents; set via `setSlasher`/`addSlasher` |
+| **Reputation Writer** | AgentRegistry | Only address allowed to mirror live scores via `setReputation`; must be `ReputationOracle`, set via `setReputationWriter` |
 | **Authorized Caller** | ReputationOracle | Can call scoring functions; TaskMarket + SlashManager |
 | **Verifier** | TaskMarket | Task verification authority; set via `setVerifier` |
 | **Multisig** | ProtocolFund | 2-of-3 multisig for fund transfers (48h timelock) |
@@ -31,6 +32,8 @@
 | `deactivateAgent(agentId)` | `msg.sender == masterWallet` | Agent owner |
 | `upgradeTier(agentId)` | `msg.sender == masterWallet`, `payable` | Agent owner |
 | `setSlasher(slasher, authorized)` | `onlyOwner` | Timelock |
+| `setReputationWriter(writer, authorized)` | `onlyOwner` | Timelock (must be granted to ReputationOracle before scoring; scoring reverts otherwise) |
+| `setReputation(agentId, reputation)` | `onlyReputationWriter` | ReputationOracle only |
 | `slashAgent(...)` | `onlySlasher` | SlashManager contract |
 | `pause()` / `unpause()` | `onlyOwner` | Timelock |
 | `transferOwnership(newOwner)` | `onlyOwner` (OZ) | Timelock |
@@ -63,6 +66,7 @@
 | `addAuthorizedCaller(caller)` | `onlyOwner` | Timelock |
 | `removeAuthorizedCaller(caller)` | `onlyOwner` | Timelock |
 | `calculatePoAWScore(...)` | `onlyAuthorized` + `onlyValidAgent` | TaskMarket + SlashManager |
+| `updateReputation(agentId, score)` / `batchUpdateReputation` | `onlyAuthorized` | TaskMarket + SlashManager |
 | `updateScore(...)` | `onlyAuthorized` | TaskMarket + SlashManager |
 | `pause()` / `unpause()` | `onlyOwner` (OZ Pausable) | Timelock |
 
@@ -127,8 +131,9 @@ Key assertions:
 4. MTCToken minters = TaskMarket + ReputationOracle
 5. SlashManager slashers = AgentRegistry + authorized addresses
 6. ReputationOracle authorized callers = TaskMarket + SlashManager
-7. TaskMarket verifier is set
-8. ValidatorRegistry slashManager == SlashManager address
+7. AgentRegistry reputation writer = ReputationOracle (`setReputationWriter(oracle, true)`)
+8. TaskMarket verifier is set
+9. ValidatorRegistry slashManager == SlashManager address
 
 ## 4. Configuration Checklist (Mainnet)
 
@@ -138,6 +143,7 @@ Key assertions:
 - [ ] MTCToken minters authorized (TaskMarket + ReputationOracle)
 - [ ] SlashManager slashers configured
 - [ ] ReputationOracle callers authorized
+- [ ] AgentRegistry reputation writer granted to ReputationOracle
 - [ ] TaskMarket verifier set
 - [ ] FounderVesting funded (ETH deposit)
 - [ ] All assertions pass via `check-permissions-config.sh --onchain`

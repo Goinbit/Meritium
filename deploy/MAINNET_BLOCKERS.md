@@ -3,9 +3,11 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-12-12 (M-08 已 RESOLVED:0x1004 写→0x0101 读 + 重启持久化;
-> M-13 解码已修、声誉语义已定、live E2E 待做(M-13b 记事件驱动同步);
-> M-06 保持 PARTIAL;门禁 65 PASS / 0 FAIL)。
+> 最后更新: 2026-12-17 (M-13b 写穿落地:`ReputationOracle` 三条写路径回写
+> `AgentRegistry.setReputation`,部署脚本全部授权,门禁 70 PASS / 0 FAIL,
+> `forge test` 388 passed;剩余 M-13b 事件驱动同步与 M-13 live E2E。
+> M-13 解码已修、声誉语义已定、live E2E 待验证者侧同源读取方案;
+> M-06 保持 PARTIAL)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -277,44 +279,75 @@
      `ReputationOracle.DEFAULT_REPUTATION` 同值;`0x1004` 的语义定义为**注册时刻
      快照**。未采纳"解码器读 ReputationOracle"(共识路径多一个合约地址 + 复制
      `!initialized → 500` 语义,而 wallet/tier 本来就得从 registry 读)。
-     `contracts/test/ReputationSource.t.sol`(4 项)从"钉住分裂"翻转为"钉住 t0 一致",
-     并保留"评分不会自动追到 registry"这一条作为写穿的动因;
-     `check-mainnet-blockers.sh` 加两条常量门禁(现 **65 PASS / 0 FAIL**);
-     本地 `forge test` **376 passed / 0 failed**;CI run
+     `contracts/test/ReputationSource.t.sol` 从"钉住分裂"翻转为"钉住 t0 一致",
+     并在 2026-12-17 写穿落地后扩到 8 项(写穿、clamp、批量、衰减、未授权 revert);
+     `check-mainnet-blockers.sh` 加两条常量门禁(现 **70 PASS / 0 FAIL**);
+     本地 `forge test` **388 passed / 0 failed**;CI run
      [48930382407](https://github.com/Goinbit/Meritium/actions/runs/48930382407)
      九个 job 全绿。
-     **仍未做(M-13b)**:`ReputationOracle.updateReputation` 写穿 registry(让快照
-     变实时);`registrations_for_block` 是每块全量重发,`AgentStateTable::register_agent`
-     每次覆盖并 `++version_`,即 `O(agents)` 笔系统交易/块,主网前必须改成事件驱动。
+     **写穿已做(2026-12-17,M-13b 第 1 项)**:`ReputationOracle` 的
+     `updateReputation` / `batchUpdateReputation` / `applyReputationDecay` 都调用
+     `agentRegistry.setReputation(agentId, …)`;`AgentRegistry` 新增 owner 授权的
+     `reputation writer` 角色(`setReputationWriter` / `isReputationWriter` /
+     `setReputation`),`setReputation` 不随 `pause` 停止、拒绝未注册 Agent 与
+     >1000 的分数。未授权时评分交易直接 revert(不静默留旧值)。部署脚本
+     (`DeployAll` / `MainnetDeploy` / `DeployReputationOracle` /
+     `deploy-mainnet-ready.sh`)都已授权。**仍未做**:`registrations_for_block`
+     是每块全量重发,`AgentStateTable::register_agent` 每次覆盖并 `++version_`,
+     即 `O(agents)` 笔系统交易/块,主网前必须改成事件驱动(见 M-13b)。
 - **已顺带修复的 CI 红灯**: `ci.yml` 的 Solidity job 自 C4 改动后一直卡在
   `forge fmt --check`(`ValidatorRegistry.sol` / `IValidatorRegistry.sol` /
   `ValidatorRegistry.t.sol` 三处仅换行差异),导致 `forge test` 被跳过。
-  已 `forge fmt` 修复,本地全量 **376 tests passed / 0 failed**。
+  已 `forge fmt` 修复,本地全量 **388 tests passed / 0 failed**。
 - **主网约束**: `monad-node-config` 已有 `registrations_enabled` /
   `agent_registry_address`,但主网**必须保持 false** 直到本项关闭。
 
-### M-13b. Agent 状态同步是每块全量重发 + 声誉不写穿 🟡 NEW (2026-12-12)
+### M-13b. Agent 状态同步是每块全量重发 + 声誉不写穿 🟡 PARTIAL (2026-12-12;写穿 2026-12-17)
 
 - **来源**: 复核 M-13 时读代码发现的两件事,与解码器无关,但都在主网路径上。
-- **事实 1 — `O(agents)` 笔系统交易/块**: `ContractAgentRegistrationOracle::
+- **事实 1 — `O(agents)` 笔系统交易/块(仍未做)**: `ContractAgentRegistrationOracle::
   registrations_for_block` 每个块把 `_agentIds` 全量读出并逐条 emit;
   `AgentStateTable::register_agent` 无条件下写 (`by_id_[id] = ...; ++version_`),
   并不因为内容相同而跳过。1 个 Agent 的 devnet 看不出问题,1000 个 Agent 就是
   每块 1000 笔 0x1004。
-- **事实 2 — 声誉是注册时刻快照**: `ReputationOracle.updateReputation` 只写自己的
-  `_reputations`,不回写 `AgentRegistry`,`isAuthorizedCaller(AgentRegistry) ==
-  false`;`AgentStateTable::update_reputation` 没有任何调用者。所以 0x0101 看到的
-  分数停在注册时的 500。
+- **事实 2 — 声誉曾是注册时刻快照(✅ 2026-12-17 写穿已落地)**:
+  原 `ReputationOracle.updateReputation` 只写自己的 `_reputations`,不回写
+  `AgentRegistry`,`isAuthorizedCaller(AgentRegistry) == false`;
+  `AgentStateTable::update_reputation` 没有调用者,所以 0x0101 看到的分数停在
+  注册时的 500。现在:
+  - `AgentRegistry` 新增 `_reputationWriters`(追加在 `_slashers` 之后,**不改**
+    任何既有 slot / 结构体偏移,布局门禁仍 10/10)与
+    `setReputationWriter(address,bool)`(onlyOwner)、`isReputationWriter(address)`、
+    `setReputation(bytes32,uint256)`(onlyReputationWriter);
+  - `setReputation` 校验 Agent 已注册、`newReputation <= MAX_REPUTATION = 1000`
+    (与 `ReputationOracle.MAX_REPUTATION` 钉平),**不**受 `whenNotPaused` 影响,
+    避免 registry 暂停连带冻结评分;发出 `ReputationSynchronized` 事件;
+  - `ReputationOracle.updateReputation` / `batchUpdateReputation` /
+    `applyReputationDecay` 在状态更新后调用 `agentRegistry.setReputation`;
+  - **fail loud**:未授权 writer 时评分路径 revert(不回滚出静默旧值),部署脚本
+    `DeployAll.s.sol` / `MainnetDeploy.s.sol` / `DeployReputationOracle.s.sol` /
+    `deploy/scripts/deploy-mainnet-ready.sh` 全部调用 `setReputationWriter`;
+  - 测试:`ReputationSource.t.sol` 8 项(注册一致、常量一致、oracle 布局、写穿、
+    clamp 后写穿、batch 写穿、decay 写穿、未授权 revert),`AgentRegistry.t.sol`
+    新增 8 项(角色仅 owner、零地址拒绝、开关与事件、仅 writer、存储字+事件,
+    未知 Agent、越界、暂停时仍可写);`forge test` **388 passed / 0 failed**;
+  - 门禁:`check-mainnet-blockers.sh` 新增 4 条(现 **70 PASS / 0 FAIL**);
+    `verify-all.sh` 17 步全绿;CI run
+    [49950272086](https://github.com/Goinbit/Meritium/actions/runs/49950272086)
+    见证据文档 [`docs/evidence/2026-12-17-m13b-reputation-write-through.md`](../docs/evidence/2026-12-17-m13b-reputation-write-through.md)。
+  - 语义边界:这修的是 **合约层**。当前 0x1004 仍是每块全量重发,所以一旦
+    live oracle 接通,写穿会在下一块被重发进 `AgentStateTable`;但 live oracle
+    本身仍被 M-13 的验证者侧同源读取阻塞,且全量重发本身是本项第 2 点。
 - **已决策的边界**: 注册时写 500(与 oracle 默认值同值)解决"新 Agent 两个答案";
-  实时性留到本项。**不**采用"解码器读 ReputationOracle"(共识路径多一个地址,
-  且要复制 `!initialized → 500` 语义)。
+  **不**采用"解码器读 ReputationOracle"(共识路径多一个地址,且要复制
+  `!initialized → 500` 语义)。
 - **待做**:
-  1. `ReputationOracle.updateReputation` 写穿 `AgentRegistry.setReputation`
-     (新角色,仅 oracle 可调),让 registry 成为实时镜像;
+  1. ~~`ReputationOracle` 写穿 `AgentRegistry.setReputation`~~ ✅ 2026-12-17;
   2. 0x1004 同步改为按变更/事件驱动(或按块增量游标),不再每块全量;
-  3. 两者都要有 devnet 证据:注册 → 打分 → 0x0101 读到新值,且块内系统交易数
-     不随 Agent 总数线性增长。
-- **零成本可做**,但需要多轮 Linux CI 才能给出真链证据。
+  3. 真链 devnet 证据:注册 → 打分 → 0x0101 读到新值,且块内系统交易数
+     不随 Agent 总数线性增长。这需要先解决 M-13 验证者侧架构选择并跑多轮
+     Linux CI。
+- **零成本可做**,但第 2、3 点需要多轮 Linux CI 才能给出真链证据。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

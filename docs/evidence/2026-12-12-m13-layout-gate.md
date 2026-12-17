@@ -142,7 +142,10 @@ CI 复核:Build Evidence
 **决策**(放弃的两条路与理由见下):注册时写 `INITIAL_REPUTATION = 500`,与
 `ReputationOracle.DEFAULT_REPUTATION` 同值;`0x1004` 携带的语义是**注册时刻快照**;
 实时分数仍在 `ReputationOracle`,后续通过"写穿回 registry"变成实时镜像
-(单独一项 M-13b,与事件驱动同步一起做)。
+(单独一项 M-13b,与事件驱动同步一起做)。**2026-12-17 更新**:写穿已落地
+(`ReputationOracle` 三条写路径回写 `AgentRegistry.setReputation`),见本文 §8 与
+[`2026-12-17-m13b-reputation-write-through.md`](2026-12-17-m13b-reputation-write-through.md);
+事件驱动同步仍未做。
 
 **未采纳**:
 
@@ -157,14 +160,15 @@ CI 复核:Build Evidence
 | 位置 | 改动 |
 |---|---|
 | `contracts/src/AgentRegistry.sol` | 新增 `INITIAL_REPUTATION = 500`,`registerAgent` 用它替换 `0` |
-| `contracts/test/ReputationSource.t.sol` | 从"钉住分裂"翻转为"钉住 t0 一致"(4 个测试):registry 字 / getter / oracle 三者都 500;`INITIAL_REPUTATION == DEFAULT_REPUTATION`;oracle 布局事实;评分后 registry 仍是快照(说明为什么还需写穿) |
+| `contracts/test/ReputationSource.t.sol` | 从"钉住分裂"翻转为"钉住 t0 一致"(当时 4 个测试;2026-12-17 写穿后扩到 8 个):registry 字 / getter / oracle 三者都 500;`INITIAL_REPUTATION == DEFAULT_REPUTATION`;oracle 布局事实;评分后 registry 仍是快照(说明为什么还需写穿) |
 | `contracts/test/AgentRegistry.t.sol` / `AgentRegistryLayout.t.sol` | 相应断言从 0 改为 500 / `INITIAL_REPUTATION()` |
 | `chain/meritium-node/src/agent_registration_oracle.rs` | 模块文档把"缺口"改成**语义**:快照,且注明每块全量重发是 `O(agents)`、主网前必须改事件驱动(M-13b) |
 | `deploy/scripts/check-mainnet-blockers.sh` | 两条新门禁:registry 常量 = 500、oracle 默认值 = 500(现 **65 PASS / 0 FAIL**) |
 | `deploy/scripts/check-agent-registry-layout.sh` | `forge inspect` 遇到"artifact 无 storageLayout"时自动 `forge clean && forge build` 重试一次,而不是把缓存问题甩给读者 |
 
 用测试固定下来的是**为什么它们仍会漂移**:`ReputationOracle` 不把分数写回 registry,
-且 `isAuthorizedCaller(AgentRegistry) == false`。写穿落地时这个测试要扩展,不是删除。
+且 `isAuthorizedCaller(AgentRegistry) == false`。写穿落地后这个测试已扩展为 8 项
+(2026-12-17),原来的"仍会漂移"一条翻转为"必须写穿、未授权就 revert"。
 
 CI 复核:run
 [`48930382407`](https://github.com/Goinbit/Meritium/actions/runs/48930382407) 九个 job
@@ -176,8 +180,9 @@ CI 复核:run
 - 解码器未接入 `build_oracle_bundle`(模块已声明、未构造);
 - 没有一次"部署 AgentRegistry → registerAgent → 节点读取 → 0x0101 可查"的真链 E2E;
 - 4.1 未定方案(已有尾部顺序测试,但那只把约束钉住,不是修复);
-- 4.2 已决策并改完"注册时一致"这一半;**仍缺**:评分写穿 registry、每块全量重发
-  改成事件驱动(M-13b),`AgentStateTable::update_reputation` 仍无调用者。
+- 4.2 已决策并改完"注册时一致"这一半;~~评分写穿 registry~~(2026-12-17 已做,
+  §8);**仍缺**:每块全量重发改成事件驱动(M-13b part 2),
+  `AgentStateTable::update_reputation` 仍无调用者。
 
 主网继续要求 `[meritium].registrations_enabled = false`。
 
@@ -220,7 +225,8 @@ Rust 侧另加两个单测(`monad-bft af485694`):
 - `out_of_range_tier_encodes_verbatim_and_decodes_to_the_sentinel` — tier > 4
   编码为原值,执行层折成 `AgentTier::Unregistered`。
 
-`check-mainnet-blockers.sh` 把它算作一条(现 **66 PASS / 0 FAIL**),
+`check-mainnet-blockers.sh` 把它算作一条(当时 **66 PASS / 0 FAIL**;2026-12-17
+M-13b 写穿再加 4 条后为 **70 PASS / 0 FAIL**),
 `verify-all.sh` 有自己的具名步骤(现 **17 步**),`cargo test -p monad-system-calls`
 **31 passed**。`ci.yml` 的 Protocol job 也给了它一个具名步骤
 (`0x1004 calldata ABI binding`),因为 `protocol-check.sh` 会把 blockers 的输出
@@ -234,11 +240,27 @@ Rust 侧另加两个单测(`monad-bft af485694`):
 ```bash
 ./deploy/scripts/check-agent-registry-layout.sh          # 10 PASS / 0 FAIL
 cd contracts && forge test --match-contract AgentRegistryLayoutTest   # 4/4
-cd contracts && forge test --match-contract ReputationSourceTest     # 4/4
+cd contracts && forge test --match-contract ReputationSourceTest     # 8/8
 cd contracts && forge fmt --check                        # 必须为空
 cd chain/meritium-node && cargo test --lib agent_registration_oracle   # 4/4
 cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib   # 31/31
 ./deploy/scripts/check-agent-registration-abi.sh         # 13 PASS / 0 FAIL
-./deploy/scripts/check-mainnet-blockers.sh               # 66 PASS / 0 FAIL
-cd contracts && forge test                               # 376 passed / 0 failed
+./deploy/scripts/check-mainnet-blockers.sh               # 70 PASS / 0 FAIL
+cd contracts && forge test                               # 388 passed / 0 failed
 ```
+
+## 8. 2026-12-17 更新:M-13b part 1 声誉写穿
+
+- 提交 `4e141fe`(`m13b: mirror ReputationOracle scores into AgentRegistry`)
+- 详见独立证据:[`2026-12-17-m13b-reputation-write-through.md`](2026-12-17-m13b-reputation-write-through.md)
+- 摘要:`AgentRegistry` 新增 owner 授权的 reputation writer 角色与
+  `setReputation`(拒绝未注册 / `> 1000`、不受 pause 影响);`ReputationOracle`
+  的 `updateReputation` / `batchUpdateReputation` / `applyReputationDecay` 全部
+  回写 `AgentRegistry`;未授权时评分 revert(不静默留旧值);四个部署入口都授权。
+- 本机验证:`forge test` **388 passed / 0 failed**(`ReputationSource.t.sol` 8/8,
+  `AgentRegistry.t.sol` 新增 8 项);`check-mainnet-blockers.sh` **70 PASS / 0 FAIL**;
+  `verify-all.sh` **PASS=17 FAIL=0 SKIP=0**;布局门禁仍 **10/0**(新 mapping 追加在
+  `_slashers` 之后,既有 slot 不动)。
+- CI:[`49950272086`](https://github.com/Goinbit/Meritium/actions/runs/49950272086)
+  (9/9 绿,见新证据文档 §4)。
+- 仍未做:M-13b part 2 事件驱动 `0x1004` 同步、M-13 live E2E(验证者侧同源读取)。

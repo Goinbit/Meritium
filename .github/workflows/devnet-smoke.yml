@@ -328,15 +328,27 @@ jobs:
           ulimit -l
           ./deploy/scripts/devnet-registry.sh run 2>&1 | tee "$DEVNET_DIR/logs/registry.log"
 
-      # M-06 B-06 / M-08 restart semantics: the registry step restarted the
-      # node and engine. Prove the AgentStateTable written by 0x1004 earlier
-      # was restored from triedb (warm_from_triedb) and is still readable —
-      # no RPC restart, no replay of the registration transactions.
-      - name: Agent registration survives node restart
+      # M-13 option D: deploy AgentRegistry to the genesis-frozen address the
+      # 0x0101 precompile reads (0x663F…6602), register an Agent, and assert
+      # that 0x0101 returns the contract-storage values. The earlier 0x0101
+      # step ran before any registry existed and exercised the transitional
+      # AgentStateTable fallback; this step exercises the storage path.
+      - name: Deploy AgentRegistry and read it through 0x0101
         run: |
           set -euo pipefail
-          ./deploy/scripts/devnet-agent-precompile.sh registered \
-            2>&1 | tee "$DEVNET_DIR/logs/agent-after-restart.log"
+          ./deploy/scripts/devnet-agent-registry.sh run \
+            2>&1 | tee "$DEVNET_DIR/logs/agent-registry.log"
+
+      # M-13b write-through + persistence: restart the node after the registry
+      # writes, then assert 0x0101 still serves the registered Agent (tier 1,
+      # reputation 750) from contract storage.
+      - name: AgentRegistry state survives node restart
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
+          ./deploy/scripts/devnet-agent-registry.sh restart \
+            2>&1 | tee "$DEVNET_DIR/logs/agent-registry-after-restart.log"
 
       - name: Status after the run
         if: always()

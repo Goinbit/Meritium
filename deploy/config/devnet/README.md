@@ -55,6 +55,25 @@ for the same reason as `system-sender.key`: the key and the address both sides
 must agree on cannot drift. It is not a secret and must never be used anywhere
 except a local devnet. For a real node see `deploy/RUNBOOK-NEW-VALIDATOR.md`.
 
+## `agent-registry-deployer.key`
+
+The private key of Anvil's **third** account,
+`0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`, also funded in the C++ devnet
+genesis alloc. It deploys `AgentRegistry` in
+`deploy/scripts/devnet-agent-registry.sh` at the genesis-frozen protocol
+address `0x663F3ad617193148711d28f5334eE4Ed07016602` (its CREATE address at
+nonce 0), which is also the address the `0x0101` precompile reads storage from
+(`precompiles_agent.hpp` `AGENT_REGISTRY_ADDRESS`). It is NOT the
+`registry-deployer.key` (key #1), which deploys `ValidatorRegistry`, and NOT
+the system sender (key #0).
+
+**This is a public Anvil key**, printed by `anvil` on every start and
+reproducible from Foundry's standard test mnemonic. It is committed for the
+same reason as `system-sender.key` and `registry-deployer.key`: the key and
+the address must agree, because deploying at any other address would miss the
+hard-coded precompile target. It is not a secret and must never be used
+anywhere except a local devnet.
+
 ## `chain-config.override.toml`
 
 The devnet's epoch length. `monad-node` reads it through

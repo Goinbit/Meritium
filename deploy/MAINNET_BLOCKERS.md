@@ -222,7 +222,7 @@
   Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
 
-### M-13. AgentRegistry.sol live 存储 oracle 🟡 方案 D 已实施(C++ 待 CI 验证, 2026-12-17) / LIVE E2E PENDING (2026-12-12)
+### M-13. AgentRegistry.sol live 存储 oracle 🟡 方案 D 已实施 (C++ CI 已过: `50095575630`) / LIVE E2E PENDING (2026-12-17)
 
 - **2026-12-17 决策:方案 D** —— `0x0101` 预编译直接读 `AgentRegistry` 合约存储
   (`State::get_storage`),不再读 `AgentStateTable`,从而删掉 0x1004 这条系统交易路径。
@@ -238,8 +238,12 @@
     可复算)。
   - **过渡分支**:`AGENT_REGISTRY_ADDRESS` 上无字节码时仍回退 `AgentStateTable`,
     以保现有 devnet smoke 绿;devnet 注册表 E2E 落地后与 `0x1004` 一起删。
-  - **待做**:C++ CI 绿 → `devnet-agent-registry.sh` 真链 E2E → 删过渡分支 → 移除
-    Rust 侧 0x1004 → gas 重定价 → 补 C++↔`forge inspect` 布局门禁。
+  - **CI 验证(2026-12-17)**:Build Evidence [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630)
+    四 job 全绿(monad release artifact + selector gate、monad-bft Rust + node、mirror crate、
+    C++ execution tests;`test_agent_precompile` 38/38),对应代码 commit `94139ea`。
+  - **待做**:devnet `AgentRegistry` 真链 E2E(部署到 `AGENT_REGISTRY_ADDRESS` → `registerAgent`
+    → 断言 `0x0101` 返回) → 删过渡分支 → 移除 Rust 侧 0x1004 → gas 重定价 → 补
+    C++↔`forge inspect` 布局门禁。
 
 - **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
   同一条目),不是从链上 `AgentRegistry.sol` 读状态。

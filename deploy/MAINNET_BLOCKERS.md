@@ -214,7 +214,7 @@
     Rust 编码器的书写顺序与 Rust 测试钉住的字面量(13 项)。
     负向验证:把 `cd[130]` 改成 `cd[131]`、`size() < 132` 改 136、目标地址改
     `0x1005`、Rust 两个 word 调序,四种改动各自都会 FAIL,复原后 13/13 PASS。
-    已接入 `check-mainnet-blockers.sh`(现 66 PASS / 0 FAIL)与 `verify-all.sh`;
+    已接入 `check-mainnet-blockers.sh`(现 70 PASS / 0 FAIL)与 `verify-all.sh`;
     `monad-bft af485694` 另加两个 Rust 测试:7 组边界值(0/1/255/256/500/1000/
     65535)按 C++ 规则往返解码,以及 tier > 4 编码为原值、执行层折成
     `Unregistered` 的哨兵语义。

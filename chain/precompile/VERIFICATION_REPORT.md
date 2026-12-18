@@ -40,7 +40,7 @@
 - **实现位置：** `agent_precompile.rs:178-210`
 - **功能：** 验证 agentId 和 wallet 是否绑定
 - **选择器：** 0x85504c3f
-- **Gas 成本：** 3000
+- **Gas 成本：** 4700
 - **测试：** ✓ test_execute_verify_agent (行 479)
 - **测试：** ✓ test_execute_verify_agent_mismatch (行 499)
 
@@ -48,14 +48,14 @@
 - **实现位置：** `agent_precompile.rs:212-235`
 - **功能：** 根据钱包查询 agentId
 - **选择器：** 0x736f42f1
-- **Gas 成本：** 2600
+- **Gas 成本：** 4700
 - **测试：** ✓ test_execute_get_agent_id (行 516)
 
 #### ✓ getWallet(bytes32 agentId) → address
 - **实现位置：** `agent_precompile.rs:237-261`
 - **功能：** 根据 agentId 查询钱包
 - **选择器：** 0x697b79e5
-- **Gas 成本：** 2600
+- **Gas 成本：** 4700
 - **测试：** ✓ test_execute_get_wallet (行 537)
 
 #### ✓ isRegistered(bytes32 agentId) → bool
@@ -70,14 +70,14 @@
 - **实现位置：** `agent_precompile.rs:287-314`
 - **功能：** 查询质押等级（1-4）
 - **选择器：** 0x8ca719ce
-- **Gas 成本：** 2600
+- **Gas 成本：** 4700
 - **测试：** ✓ test_execute_get_agent_tier (行 595)
 
 #### ✓ getReputation(bytes32 agentId) → uint16
 - **实现位置：** `agent_precompile.rs:316-348`
 - **功能：** 查询声誉分（0-500）
 - **选择器：** 0x5a1c253b
-- **Gas 成本：** 2600
+- **Gas 成本：** 4700
 - **测试：** ✓ test_execute_get_reputation (行 618)
 
 ### 2.2 ABI 编解码（8 个函数）
@@ -269,7 +269,7 @@
 | 六个预编译函数 | ✓ | verifyAgent, getAgentId, getWallet, isRegistered, getAgentTier, getReputation |
 | 函数选择器（4 字节） | ✓ | 基于 Keccak256 哈希的前 4 字节 |
 | ABI 编码/解码 | ✓ | 支持 address, bytes32, uint256, bool |
-| Gas 计量 | ✓ | 每个操作有明确成本（2600-3000） |
+| Gas 计量 | ✓ | 每个操作有明确成本（2600-4700） |
 | 错误处理 | ✓ | PrecompileError 枚举（9 个错误） |
 | 新增操作码 | ✓ | AGENT_COMPUTE_GAS, AGENT_MEMORY_GAS |
 
@@ -351,12 +351,12 @@
 
 | 操作 | 预期 | 验证 | 符合 |
 |------|------|------|------|
-| verifyAgent | 3000 | ✓ test_execute_verify_agent | ✓ |
-| getAgentId | 2600 | ✓ test_execute_get_agent_id | ✓ |
-| getWallet | 2600 | ✓ test_execute_get_wallet | ✓ |
+| verifyAgent | 4700 | ✓ test_execute_verify_agent | ✓ |
+| getAgentId | 4700 | ✓ test_execute_get_agent_id | ✓ |
+| getWallet | 4700 | ✓ test_execute_get_wallet | ✓ |
 | isRegistered | 2600 | ✓ test_execute_is_registered | ✓ |
-| getAgentTier | 2600 | ✓ test_execute_get_agent_tier | ✓ |
-| getReputation | 2600 | ✓ test_execute_get_reputation | ✓ |
+| getAgentTier | 4700 | ✓ test_execute_get_agent_tier | ✓ |
+| getReputation | 4700 | ✓ test_execute_get_reputation | ✓ |
 
 ### 时间复杂度
 

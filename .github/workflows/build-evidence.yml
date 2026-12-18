@@ -284,7 +284,7 @@ jobs:
 
       # These four crates hold the Meritium changes that need no C++ artifact:
       # the [meritium] config schema, the oracle/system-call validation split,
-      # the reward contract constants, and the chain config (888 / 20260401).
+      # the reward contract constants, and the chain config (888 / 20260402).
       - name: Test Meritium-touched pure-Rust crates
         working-directory: monad-fork/monad-bft
         run: |

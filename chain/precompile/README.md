@@ -53,16 +53,17 @@ precompile/
 所有操作的 Gas 成本常量：
 
 ```rust
-pub const AGENT_VERIFY_GAS: u64 = 3000;      // 验证身份绑定
-pub const AGENT_LOOKUP_GAS: u64 = 2600;      // 查询 agentId 或钱包
-pub const AGENT_TIER_GAS: u64 = 2600;        // 查询质押等级
-pub const AGENT_REPUTATION_GAS: u64 = 2600;  // 查询声誉分
+pub const AGENT_VERIFY_GAS: u64 = 4700;      // 验证身份绑定（最多 2 次冷 SLOAD）
+pub const AGENT_LOOKUP_GAS: u64 = 4700;      // 查询 agentId 或钱包（最多 2 次冷 SLOAD）
+pub const AGENT_TIER_GAS: u64 = 4700;        // 查询质押等级（2 次冷 SLOAD）
+pub const AGENT_REPUTATION_GAS: u64 = 4700;  // 查询声誉分（2 次冷 SLOAD）
+pub const AGENT_IS_REGISTERED_GAS: u64 = 2600; // 存在性检查（单次冷 SLOAD）
 pub const AGENT_COMPUTE_GAS: u64 = 15;       // 计算密集型操作
 pub const AGENT_MEMORY_GAS: u64 = 3;         // 内存使用
 ```
 
 **Gas 计算逻辑：**
-- 基础操作：3000 gas（验证）或 2600 gas（查询）
+- 基础操作：4700 gas（双槽读取）或 2600 gas（`isRegistered` 单槽读取）
 - 输入处理：每 32 字节 6 gas
 - Keccak256 哈希：30 + 6*words gas
 
@@ -109,7 +110,7 @@ pub fn compute_selector(signature: &str) -> [u8; 4]  // Keccak256 前 4 字节
 
 **返回值：** true 如果绑定关系正确，否则 false
 
-**Gas 成本：** 3000 gas
+**Gas 成本：** 4700 gas
 
 **用例：** Agent Registry 合约调用此函数确认身份
 
@@ -128,7 +129,7 @@ require(result, "Agent verification failed");
 
 **返回值：** 对应的 agentId（32 字节）；如未注册返回全零值
 
-**Gas 成本：** 2600 gas
+**Gas 成本：** 4700 gas
 
 **用例：** 快速查询钱包关联的 Agent
 
@@ -146,7 +147,7 @@ bytes32 agentId = IAgentPrecompile(0x10).getAgentId(msg.sender);
 
 **返回值：** 绑定的钱包地址（20 字节）；如未注册返回零地址
 
-**Gas 成本：** 2600 gas
+**Gas 成本：** 4700 gas
 
 **用例：** 逆向查询 Agent 所有者钱包
 
@@ -182,7 +183,7 @@ require(IAgentPrecompile(0x10).isRegistered(agentId), "Agent not registered");
 
 **返回值：** 质押等级（1-4）；如未注册返回 0
 
-**Gas 成本：** 2600 gas
+**Gas 成本：** 4700 gas
 
 **用例：** 任务分配时根据等级确定奖励倍数
 
@@ -201,7 +202,7 @@ uint256 multiplier = getTierMultiplier(tier);
 
 **返回值：** 声誉分（0-500）；如未注册返回 0
 
-**Gas 成本：** 2600 gas
+**Gas 成本：** 4700 gas
 
 **用例：** PoAW 评分计算中作为系数
 
@@ -287,15 +288,15 @@ cargo test
 
 | 操作 | Gas 成本 | 说明 |
 |------|---------|------|
-| verifyAgent | 3000 | 包括 Keccak256 + 状态读取 + 比较 |
-| getAgentId | 2600 | 反向索引查询 |
-| getWallet | 2600 | 状态读取 |
-| isRegistered | 2600 | 存在性检查 |
-| getAgentTier | 2600 | 单个字段读取 |
-| getReputation | 2600 | 单个字段读取 |
+| verifyAgent | 4700 | 2 次冷 SLOAD（4200）+ 500 计算余量 |
+| getAgentId | 4700 | 2 次冷 SLOAD（4200）+ 500 计算余量 |
+| getWallet | 4700 | 2 次冷 SLOAD（4200）+ 500 计算余量 |
+| isRegistered | 2600 | 1 次冷 SLOAD（2100）+ 500 计算余量 |
+| getAgentTier | 4700 | 2 次冷 SLOAD（4200）+ 500 计算余量 |
+| getReputation | 4700 | 2 次冷 SLOAD（4200）+ 500 计算余量 |
 
 **参考：**
-- EVM SLOAD（状态读取）：2600 gas
+- 冷 SLOAD（EIP-2929，状态读取）：2100 gas
 - Keccak256 哈希：30 + 6*words gas
 - KECCAK256(32 字节）：36 gas
 
@@ -347,7 +348,7 @@ cargo build --no-default-features
 
 - **时间复杂度：** O(1) 对所有操作
 - **空间复杂度：** O(n)，n = 注册的 Agent 数量
-- **典型 Gas 消耗：** 2600-3000 gas/调用
+- **典型 Gas 消耗：** 2600-4700 gas/调用
 
 ## 扩展性 / Extensibility
 

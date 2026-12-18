@@ -229,12 +229,12 @@ agent_precompile.rs        579 行 (34.7%)
 
 | 函数 | 选择器 | 参数 | 返回 | Gas |
 |------|--------|------|------|-----|
-| verifyAgent | 0x8550... | bytes32, address | bool | 3000 |
-| getAgentId | 0x736f... | address | bytes32 | 2600 |
-| getWallet | 0x697b... | bytes32 | address | 2600 |
+| verifyAgent | 0x8550... | bytes32, address | bool | 4700 |
+| getAgentId | 0x736f... | address | bytes32 | 4700 |
+| getWallet | 0x697b... | bytes32 | address | 4700 |
 | isRegistered | 0x3d3e... | bytes32 | bool | 2600 |
-| getAgentTier | 0x8ca7... | bytes32 | uint8 | 2600 |
-| getReputation | 0x5a1c... | bytes32 | uint16 | 2600 |
+| getAgentTier | 0x8ca7... | bytes32 | uint8 | 4700 |
+| getReputation | 0x5a1c... | bytes32 | uint16 | 4700 |
 
 ### AgentTier 属性
 

@@ -5,45 +5,53 @@
 //!
 //! Gas 成本参考：
 //! - EVM 基础操作：3 ~ 15000 gas
-//! - 存储读写：2600 ~ 20000 gas
+//! - 冷 SLOAD（EIP-2929 状态读取）：2100/槽
 //! - Keccak256：30 + 6 per word
 
 use crate::types::{AgentOperation, PrecompileError, PrecompileResult};
 
 /// Agent 身份验证操作的 Gas 成本
 ///
-/// 需要验证 agentId 和 wallet 是否绑定，涉及查表操作。
+/// 需要验证 agentId 和 wallet 是否绑定，直读 `AgentRegistry` 合约存储：
+/// 至多两次冷 `SLOAD`（`_walletToAgent[wallet]` + 注册记录槽）。
 /// 成本包括：
-/// - Keccak256 哈希计算：~30 gas
-/// - 状态读取（查询绑定关系）：~2600 gas
-/// - 比较操作：~370 gas
-/// 总计：~3000 gas
-pub const AGENT_VERIFY_GAS: u64 = 3000;
+/// - 2 × 冷 SLOAD（EIP-2929：2100/次）：4200 gas
+/// - 500 gas 计算/解码余量
+/// 总计：4700 gas（与 C++ `precompiles_agent.hpp` 的 `AGENT_VERIFY_GAS` 同步）
+pub const AGENT_VERIFY_GAS: u64 = 4700;
 
 /// Agent ID 查询操作的 Gas 成本
 ///
-/// 根据钱包地址查询对应的 agentId，涉及一次状态读取。
+/// 根据钱包地址查询对应的 agentId，至多两次冷 `SLOAD`（`_walletToAgent`
+/// + 注册记录槽）。
 /// 成本包括：
-/// - 状态读取：~2600 gas
-pub const AGENT_LOOKUP_GAS: u64 = 2600;
+/// - 2 × 冷 SLOAD：4200 gas
+/// - 500 gas 计算/解码余量
+pub const AGENT_LOOKUP_GAS: u64 = 4700;
 
 /// Agent 质押等级查询的 Gas 成本
 ///
-/// 根据 agentId 查询该 Agent 的质押等级，涉及一次状态读取。
+/// 根据 agentId 查询该 Agent 的质押等级，需要两次冷 `SLOAD`（注册记录槽
+/// + `wallet|tier` 槽）。
 /// 成本包括：
-/// - 状态读取：~2600 gas
-pub const AGENT_TIER_GAS: u64 = 2600;
+/// - 2 × 冷 SLOAD：4200 gas
+/// - 500 gas 计算/解码余量
+pub const AGENT_TIER_GAS: u64 = 4700;
 
 /// Agent 声誉分查询的 Gas 成本
 ///
-/// 根据 agentId 查询声誉分，涉及一次状态读取。
+/// 根据 agentId 查询声誉分，需要两次冷 `SLOAD`（注册记录槽 + 声誉槽）。
 /// 成本包括：
-/// - 状态读取：~2600 gas
-pub const AGENT_REPUTATION_GAS: u64 = 2600;
+/// - 2 × 冷 SLOAD：4200 gas
+/// - 500 gas 计算/解码余量
+pub const AGENT_REPUTATION_GAS: u64 = 4700;
 
 /// 检查 Agent 是否已注册的 Gas 成本
 ///
-/// 存在性检查，成本同其他查询操作。
+/// 只读取注册记录槽（一次冷 `SLOAD`）。
+/// 成本包括：
+/// - 1 × 冷 SLOAD：2100 gas
+/// - 500 gas 计算/解码余量
 pub const AGENT_IS_REGISTERED_GAS: u64 = 2600;
 
 /// 字节码长度处理的 Gas 成本基数
@@ -80,7 +88,7 @@ pub const AGENT_MEMORY_GAS: u64 = 3;
 /// # 示例
 /// ```ignore
 /// let gas_cost = calculate_gas(AgentOperation::Verify);
-/// assert_eq!(gas_cost, 3000);
+/// assert_eq!(gas_cost, 4700);
 /// ```
 pub fn calculate_gas(operation: AgentOperation) -> u64 {
     match operation {
@@ -157,7 +165,7 @@ mod tests {
     #[test]
     fn test_calculate_gas_verify() {
         assert_eq!(calculate_gas(AgentOperation::Verify), AGENT_VERIFY_GAS);
-        assert_eq!(calculate_gas(AgentOperation::Verify), 3000);
+        assert_eq!(calculate_gas(AgentOperation::Verify), 4700);
     }
 
     #[test]
@@ -167,13 +175,13 @@ mod tests {
             calculate_gas(AgentOperation::LookupWallet),
             AGENT_LOOKUP_GAS
         );
-        assert_eq!(calculate_gas(AgentOperation::LookupById), 2600);
+        assert_eq!(calculate_gas(AgentOperation::LookupById), 4700);
     }
 
     #[test]
     fn test_calculate_gas_tier() {
         assert_eq!(calculate_gas(AgentOperation::GetTier), AGENT_TIER_GAS);
-        assert_eq!(calculate_gas(AgentOperation::GetTier), 2600);
+        assert_eq!(calculate_gas(AgentOperation::GetTier), 4700);
     }
 
     #[test]
@@ -182,7 +190,7 @@ mod tests {
             calculate_gas(AgentOperation::GetReputation),
             AGENT_REPUTATION_GAS
         );
-        assert_eq!(calculate_gas(AgentOperation::GetReputation), 2600);
+        assert_eq!(calculate_gas(AgentOperation::GetReputation), 4700);
     }
 
     #[test]
@@ -240,10 +248,10 @@ mod tests {
 
     #[test]
     fn test_gas_constants() {
-        assert_eq!(AGENT_VERIFY_GAS, 3000);
-        assert_eq!(AGENT_LOOKUP_GAS, 2600);
-        assert_eq!(AGENT_TIER_GAS, 2600);
-        assert_eq!(AGENT_REPUTATION_GAS, 2600);
+        assert_eq!(AGENT_VERIFY_GAS, 4700);
+        assert_eq!(AGENT_LOOKUP_GAS, 4700);
+        assert_eq!(AGENT_TIER_GAS, 4700);
+        assert_eq!(AGENT_REPUTATION_GAS, 4700);
         assert_eq!(AGENT_IS_REGISTERED_GAS, 2600);
         assert_eq!(AGENT_COMPUTE_GAS, 15);
         assert_eq!(AGENT_MEMORY_GAS, 3);

@@ -23,8 +23,8 @@
 # and any unrecognised id resolves to the mainnet interval. Proposer and
 # validators both read it from here, so a node config with the wrong chain_id
 # produces a different reward list from its peers at the first halving boundary.
-chain_id = 20260401
-# protocol-manifest: sha256=4a7e211e9aa8f1a768f5b99d8a305a28679a2f9cf337615949aae0cfd9fbe638 version=1.0.0
+chain_id = 20260402
+# protocol-manifest: sha256=1ac6d30dfcdd34e9dfb9d6bc7d0acbca2d63e99d213bae0fa1ccefd3579ce124 version=1.0.0
 
 # -----------------------------------------------------------------------------
 # Meritium oracles — optional TOML section (M7 Day 1).

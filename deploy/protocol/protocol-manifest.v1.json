@@ -5,10 +5,10 @@
   "source_of_truth_note": "Canonical protocol constants for chain/contracts/deploy/ecosystem alignment. Update via PR with evidence when values change.",
   "networks": {
     "devnet": {
-      "chain_id_dec": 20260401,
-      "chain_id_hex": "0x1352631",
-      "rpc_hint": "http://43.103.2.62:8545",
-      "explorer_hint": "http://goinmax.com:3000",
+      "chain_id_dec": 20260402,
+      "chain_id_hex": "0x1352632",
+      "rpc_hint": null,
+      "explorer_hint": null,
       "block_time_seconds": 1,
       "consensus": "MonadBFT",
       "epoch_length_blocks": 50000,
@@ -59,16 +59,12 @@
     "agent_verification": {
       "address": "0x0000000000000000000000000000000000001003",
       "purpose": "Task verification system transaction target"
-    },
-    "agent_registration": {
-      "address": "0x0000000000000000000000000000000000001004",
-      "purpose": "Agent registration/state-write system transaction target"
     }
   },
   "precompiles": {
     "agent_identity": {
       "address": "0x0000000000000000000000000000000000000101",
-      "purpose": "Agent identity/state query precompile (M5 read path)"
+      "purpose": "Agent identity/state query precompile (reads AgentRegistry storage)"
     }
   },
   "economics": {

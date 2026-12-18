@@ -49,11 +49,11 @@ AgentRecord 可变方法：
 - **目的：** Gas 计量常量和函数
 - **Gas 成本表：**
   ```
-  AGENT_VERIFY_GAS = 3000      // 身份验证（包括 Keccak256）
-  AGENT_LOOKUP_GAS = 2600      // 查询操作
-  AGENT_TIER_GAS = 2600        // 等级查询
-  AGENT_REPUTATION_GAS = 2600  // 声誉分查询
-  AGENT_IS_REGISTERED_GAS = 2600
+  AGENT_VERIFY_GAS = 4700      // 身份验证（2 次冷 SLOAD + 500）
+  AGENT_LOOKUP_GAS = 4700      // 查询操作（2 次冷 SLOAD + 500）
+  AGENT_TIER_GAS = 4700        // 等级查询（2 次冷 SLOAD + 500）
+  AGENT_REPUTATION_GAS = 4700  // 声誉分查询（2 次冷 SLOAD + 500）
+  AGENT_IS_REGISTERED_GAS = 2600 // 单槽存在性检查
   AGENT_COMPUTE_GAS = 15       // 计算密集型操作码
   AGENT_MEMORY_GAS = 3         // 内存使用操作码
   ```
@@ -110,12 +110,12 @@ Keccak256: 30 + 6 * words
 
 | 函数 | 选择器 | 输入 | 输出 | Gas | 说明 |
 |------|--------|------|------|-----|------|
-| verifyAgent | 0x85504c3f | bytes32 agentId, address wallet | bool | 3000 | 验证身份绑定 |
-| getAgentId | 0x736f42f1 | address wallet | bytes32 agentId | 2600 | 钱包→agentId |
-| getWallet | 0x697b79e5 | bytes32 agentId | address wallet | 2600 | agentId→钱包 |
+| verifyAgent | 0x85504c3f | bytes32 agentId, address wallet | bool | 4700 | 验证身份绑定 |
+| getAgentId | 0x736f42f1 | address wallet | bytes32 agentId | 4700 | 钱包→agentId |
+| getWallet | 0x697b79e5 | bytes32 agentId | address wallet | 4700 | agentId→钱包 |
 | isRegistered | 0x3d3e1996 | bytes32 agentId | bool | 2600 | 检查是否注册 |
-| getAgentTier | 0x8ca719ce | bytes32 agentId | uint8 tier | 2600 | 查询质押等级 |
-| getReputation | 0x5a1c253b | bytes32 agentId | uint16 reputation | 2600 | 查询声誉分 |
+| getAgentTier | 0x8ca719ce | bytes32 agentId | uint8 tier | 4700 | 查询质押等级 |
+| getReputation | 0x5a1c253b | bytes32 agentId | uint16 reputation | 4700 | 查询声誉分 |
 
 **实现特点：**
 - 严格的输入验证和长度检查
@@ -301,12 +301,12 @@ keccak = ["tiny-keccak"]
 
 | 操作 | Gas | EVM 等效操作 |
 |------|-----|------------|
-| verifyAgent | 3000 | SLOAD(2600) + KECCAK256(36) + CMP(10) + 余量 |
-| getAgentId | 2600 | SLOAD 优化 |
-| getWallet | 2600 | SLOAD 优化 |
-| isRegistered | 2600 | 存在性检查 |
-| getAgentTier | 2600 | 单字段读取 |
-| getReputation | 2600 | 单字段读取 |
+| verifyAgent | 4700 | 2 次冷 SLOAD (4200) + 500 余量 |
+| getAgentId | 4700 | 2 次冷 SLOAD + 500 余量 |
+| getWallet | 4700 | 2 次冷 SLOAD + 500 余量 |
+| isRegistered | 2600 | 1 次冷 SLOAD (2100) + 500 余量 |
+| getAgentTier | 4700 | 2 次冷 SLOAD + 500 余量 |
+| getReputation | 4700 | 2 次冷 SLOAD + 500 余量 |
 
 ### 时间复杂度
 - **所有操作：** O(1)

@@ -44,13 +44,12 @@ export type ProtocolNetworkName = keyof typeof PROTOCOL_NETWORKS;
 export const SUPPORTED_CHAIN_IDS = [${supported}] as const;
 
 /** Default chain for current active development/test network (devnet). */
-export const DEFAULT_CHAIN_ID = ${networks.devnet?.chain_id_dec ?? '20260401'};
+export const DEFAULT_CHAIN_ID = ${networks.devnet?.chain_id_dec ?? '20260402'};
 
 export const SYSTEM_CONTRACTS = {
   agentReward: ${JSON.stringify(manifest.system_contracts.agent_reward.address)},
   agentAudit: ${JSON.stringify(manifest.system_contracts.agent_audit.address)},
   agentVerification: ${JSON.stringify(manifest.system_contracts.agent_verification.address)},
-  agentRegistration: ${JSON.stringify(manifest.system_contracts.agent_registration.address)},
 } as const;
 
 export const PRECOMPILES = {

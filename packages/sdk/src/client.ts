@@ -405,7 +405,7 @@ export class MeritiumClient {
    * @example
    * ```typescript
    * const client = await MeritiumClient.connect({
-   *   chainId: 20260401,
+   *   chainId: 20260402,
    *   rpcUrl: "https://testnet-rpc.meritium.io",
    *   contracts: {
    *     agentRegistry: "0x...",

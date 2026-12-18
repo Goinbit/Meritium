@@ -12,7 +12,7 @@ This directory contains the **canonical protocol manifest** used to align chain,
 
 Prevent cross-layer drift for:
 - chain IDs / network profiles
-- system contract addresses (`0x1001`–`0x1004`)
+- system contract addresses (`0x1001`–`0x1003`; `0x1004` retired by M-13 option D)
 - precompile addresses (`0x0101`)
 - canonical event signatures used by indexers/reward bridge
 - economics constants surfaced operationally (block reward, protocol fee)

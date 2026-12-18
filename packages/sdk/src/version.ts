@@ -123,7 +123,7 @@ export function isVersionCompatible(version: string, minVersion: string): boolea
  *
  * @example
  * ```typescript
- * isSupportedChain(20260401); // true
+ * isSupportedChain(20260402); // true
  * isSupportedChain(1); // false
  * ```
  */

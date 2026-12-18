@@ -7,7 +7,7 @@
 # Optional env:
 #   RPC_URL                          (explicit override, highest priority)
 #   RPC_URL_CANDIDATES               (default: http://47.82.156.191:8545,http://43.103.2.62:8545)
-#   EXPECTED_CHAIN_ID                (default: 20260401)
+#   EXPECTED_CHAIN_ID                (default: 20260402)
 #   FOUNDER_VESTING_BENEFICIARY      (default: founder wallet in founders.json)
 #   FOUNDER_VESTING_ADMIN            (default: same as beneficiary)
 #   FOUNDER_VESTING_START_TS         (default: current unix timestamp)
@@ -34,7 +34,7 @@ FOUNDERS_JSON="${PROJECT_ROOT}/deploy/config/founders.json"
 
 RPC_URL="${RPC_URL:-}"
 RPC_URL_CANDIDATES="${RPC_URL_CANDIDATES:-http://47.82.156.191:8545,http://43.103.2.62:8545}"
-EXPECTED_CHAIN_ID="${EXPECTED_CHAIN_ID:-20260401}"
+EXPECTED_CHAIN_ID="${EXPECTED_CHAIN_ID:-20260402}"
 FOUNDER_VESTING_BENEFICIARY="${FOUNDER_VESTING_BENEFICIARY:-0x2E84Cfb5d55F4C5d223ffD6f40137F6eC82102FA}"
 FOUNDER_VESTING_ADMIN="${FOUNDER_VESTING_ADMIN:-${FOUNDER_VESTING_BENEFICIARY}}"
 FOUNDER_VESTING_START_TS="${FOUNDER_VESTING_START_TS:-$(date +%s)}"

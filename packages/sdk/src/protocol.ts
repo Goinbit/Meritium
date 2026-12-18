@@ -8,10 +8,10 @@ export const PROTOCOL_MANIFEST_STATUS = "draft" as const;
 
 export const PROTOCOL_NETWORKS = {
   "devnet": {
-    chainIdDec: 20260401,
-    chainIdHex: "0x1352631",
-    rpcHint: "http://43.103.2.62:8545",
-    explorerHint: "http://goinmax.com:3000",
+    chainIdDec: 20260402,
+    chainIdHex: "0x1352632",
+    rpcHint: null,
+    explorerHint: null,
     blockTimeSeconds: 1,
     consensus: "MonadBFT",
     epochLengthBlocks: 50000,
@@ -41,16 +41,15 @@ export const PROTOCOL_NETWORKS = {
 
 export type ProtocolNetworkName = keyof typeof PROTOCOL_NETWORKS;
 
-export const SUPPORTED_CHAIN_IDS = [888, 5067844, 20260401] as const;
+export const SUPPORTED_CHAIN_IDS = [888, 5067844, 20260402] as const;
 
 /** Default chain for current active development/test network (devnet). */
-export const DEFAULT_CHAIN_ID = 20260401;
+export const DEFAULT_CHAIN_ID = 20260402;
 
 export const SYSTEM_CONTRACTS = {
   agentReward: "0x0000000000000000000000000000000000001001",
   agentAudit: "0x0000000000000000000000000000000000001002",
   agentVerification: "0x0000000000000000000000000000000000001003",
-  agentRegistration: "0x0000000000000000000000000000000000001004",
 } as const;
 
 export const PRECOMPILES = {

@@ -129,7 +129,6 @@ check_addr() {
 check_addr "system_contracts.agent_reward" "$(jq -r '.system_contracts.agent_reward.address' "$MANIFEST")"
 check_addr "system_contracts.agent_audit" "$(jq -r '.system_contracts.agent_audit.address' "$MANIFEST")"
 check_addr "system_contracts.agent_verification" "$(jq -r '.system_contracts.agent_verification.address' "$MANIFEST")"
-check_addr "system_contracts.agent_registration" "$(jq -r '.system_contracts.agent_registration.address' "$MANIFEST")"
 check_addr "precompiles.agent_identity" "$(jq -r '.precompiles.agent_identity.address' "$MANIFEST")"
 check_addr "known_addresses.protocol_fund" "$(jq -r '.known_addresses.protocol_fund' "$MANIFEST")"
 check_addr "known_addresses.founder_master_wallet" "$(jq -r '.known_addresses.founder_master_wallet' "$MANIFEST")"
@@ -149,7 +148,6 @@ expect_eq() {
 expect_eq "agent_reward" "$(jq -r '.system_contracts.agent_reward.address' "$MANIFEST")" "0x0000000000000000000000000000000000001001"
 expect_eq "agent_audit" "$(jq -r '.system_contracts.agent_audit.address' "$MANIFEST")" "0x0000000000000000000000000000000000001002"
 expect_eq "agent_verification" "$(jq -r '.system_contracts.agent_verification.address' "$MANIFEST")" "0x0000000000000000000000000000000000001003"
-expect_eq "agent_registration" "$(jq -r '.system_contracts.agent_registration.address' "$MANIFEST")" "0x0000000000000000000000000000000000001004"
 expect_eq "agent_identity precompile" "$(jq -r '.precompiles.agent_identity.address' "$MANIFEST")" "0x0000000000000000000000000000000000000101"
 
 # Event signature best-effort consistency

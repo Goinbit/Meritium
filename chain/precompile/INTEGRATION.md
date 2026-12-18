@@ -424,7 +424,7 @@ mod tests {
         ).unwrap();
 
         // 5. 验证结果
-        assert_eq!(gas_used, 2600);
+        assert_eq!(gas_used, 4700);
         assert_eq!(&output[..], agent_id.as_bytes());
     }
 }
@@ -503,7 +503,7 @@ A:
 
 **Q: Gas 成本是如何确定的？**
 A: 基于 EVM 预编译标准：
-- 状态读取：~2600 gas
+- 冷 SLOAD（每次）：2100 gas
 - 哈希计算：~30-40 gas
 - 比较操作：~3-10 gas
 

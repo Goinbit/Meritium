@@ -1,4 +1,4 @@
-# Meritium 当前进度快照（2026-12-10）
+# Meritium 当前进度快照（2026-12-18）
 
 这份文档是**给下一个人接手用的状态**，不是设计稿。每一行结论都挂着一个 run id
 或一条任何人都能执行的命令；无法复核的数字不写在这里。历史细节在
@@ -8,10 +8,11 @@
 
 ## 一句话
 
-一个单验证者 devnet 能在原生 x86-64 Linux 上从源码编译、出块、逐笔对账；
-epoch 边界在真链上跨过了，且验证者集既从 `validators.toml` 兜底、也从**真实部署的
-链上 `ValidatorRegistry`** 读到过。**公网主网不存在，第三方审计没做，
-多验证者切换没有证据。**
+一个 3 验证者 devnet 能在原生 x86-64 Linux 上从源码编译、以 3-of-3 法定人数出块、跨过
+3 次 64 块 epoch 边界并观察到全部 3 个 proposer/voter（单机 loopback，run `50310480047`）；
+单验证者 devnet 能逐笔对账，且验证者集既从 `validators.toml` 兜底、也从**真实部署的
+链上 `ValidatorRegistry`** 读到过。**公网主网不存在，第三方审计没做；集合成员增删/退出、
+slash/exit 过滤、故障节点、多机部署和 50,000 块公开测试网边界仍未验证。**
 
 ## 版本锚点
 
@@ -32,10 +33,11 @@ commit 只会得到红跑。
 | 链能出块，且每块 6 笔系统交易严格按 5 × 0.594 + 0.03 = 3 MTC 分账 | Devnet Smoke [`48295003630`](https://github.com/Goinbit/Meritium/actions/runs/48295003630)，`verify` 逐笔到 wei |
 | 多笔 reward 被 C++ 接受，是因为它们的金额与其自己算出的排放表**相等**（M-11 B-1），不是因为没校验 | `validate_monad_block_test` 的 20 个用例 × 11 个 revision；详见 [`docs/VERIFY.md`](VERIFY.md) |
 | epoch 边界能在真链上执行并跨过 3 次 | 同一 run 的 `verify-epoch`：边界块 63/127/191，3 次 validator-set 读取，块高 195 时 `585 MTC = 3 × 195`，3/3 进程存活。该次集合来自 `validators.toml` 兜底 |
+| 3 个独立验证者的 BFT 出块 + leader 轮换 + 3 次 epoch 边界 | Devnet Smoke [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047)（`b7da177`，28m20s 全绿）：每节点独立 BLS+secp 密钥、name record、triedb/ledger/socket、C++ 引擎，loopback 端口 8000/8001、9000/9001、10000/10001；stake 各 1 → 阈值 3-of-3。`verify` 在块 49 逐笔 `147 MTC = 3 × 49`，5s 内 36→49；`verify-epoch` 到块 195：每节点日志 3 次边界读取（63/127/191）各含全部 3 个 secp + 3 个 BLS 公钥、3 次 `fallback_len=3`、3 次 `received validator set data`，每个节点都看到 3/3 验证者的 proposal 和 vote 作者，`585 MTC = 3 × 195`，3 节点进程对 + RPC 全存活。证据：[`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](evidence/2026-12-18-m06-multi-validator-devnet.md) |
 | C4 的 `ValidatorRegistry` → BFT 验证者集路径在真链上跑通 | Devnet Smoke [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128)：部署 `0x8464135c8F25Da09e49BC8782676a84730C318bC`、注册 33 字节 secp 公钥的验证者、带地址重启节点，边界块 319 日志 `valset sourced from C4 oracle (option B)`、`valset_len=1`，到块 335 仍 `1005 MTC = 3 × 335` |
 | `0x0101` Agent 预编译 + 注册写入 | **RESOLVED** — run [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916):六个真实选择器在空态返回零字;devnet 的 0x1004 静态注册使 `verifyAgent`/`isRegistered`/`getAgentTier` 返回 `0x01`,未注册对照仍为零字,M-09 假选择器 revert。run [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) 进一步证明节点重启后三项仍为 `0x01`(`warm_from_triedb` 持久化)。证据:[`docs/evidence/2026-12-12-agent-registration-e2e.md`](evidence/2026-12-12-agent-registration-e2e.md) |
 | devnet 的 chain id / epoch override 不会漂移 | `check-devnet-chain-config.sh` 比对 C++、Rust、`devnet.sh`、TOML 四处，并校验 TOML 字段集等于 `MonadChainConfig`；Rust 测试 `cargo test -p monad-chain-config --test devnet_override` 用真实反序列化器解析该文件 |
-| 本地门禁全绿 | `./deploy/scripts/verify-all.sh` 一条命令跑完 16 步全绿（offline gates + Rust 121 tests + monad-system-calls 24 tests + Solidity 388 tests + 布局门禁）；单跑：`check-mainnet-blockers.sh` 72/0、`check-agent-registry-layout.sh` 11/0、`check-devnet-chain-config.sh` 10/0、`check-reward-schedule-consistency.sh` 23/0、B1 镜像 12 文件 0 漂移 |
+| 本地门禁全绿 | `./deploy/scripts/verify-all.sh` 一条命令跑完 16 步全绿（offline gates + Rust 121 tests + monad-system-calls 24 tests + Solidity 388 tests + 布局门禁）；单跑：`check-mainnet-blockers.sh` 72/0、`check-agent-registry-layout.sh` 11/0、`check-devnet-chain-config.sh` 13/0（含 `devnet-multi.sh` 的 chain id / override / verify-epoch 接线）、`check-reward-schedule-consistency.sh` 23/0、B1 镜像 12 文件 0 漂移 |
 
 复现入口（全部命令都在仓库根目录）：
 
@@ -46,6 +48,7 @@ commit 只会得到红跑。
 ./deploy/scripts/check-no-keystores.sh
 ./deploy/scripts/sync-b1-mirror.sh
 
+gh run download 50310480047 -R Goinbit/Meritium -n devnet-multi-smoke-logs -D /tmp/m06-multi
 gh run download 48464997128 -R Goinbit/Meritium -n devnet-smoke-logs
 gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 ```
@@ -59,7 +62,7 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 | 项 | 状态 | 缺口 |
 |---|---|---|
 | C4 链上验证者集 | ✅ 代码 + devnet 运行证据 | 主网 genesis 的注册表部署与 ≥15 个验证者注册未做 |
-| M-06 epoch 边界 | 🟡 PARTIAL | 只有单验证者 devnet；未覆盖集合切换、slash/exit 过滤、50,000 块公开测试网边界、多验证者轮换。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
+| M-06 epoch 边界 | 🟡 PARTIAL | 单验证者 devnet 已有 fallback + `ValidatorRegistry` 两条路径；2026-12-18 run `50310480047` 用 3 个独立验证者（3-of-3）在单机 devnet 上跨 3 次 64 块边界并观察到 3 个 proposer/voter，但边界集合仍是同 3 个验证者（无增删）、未覆盖故障/离线节点、slash/exit-notice 过滤、50,000 块公开测试网边界、多机部署。按 [`M06-epoch-boundary-validation-runbook.md`](../deploy/mainnet/M06-epoch-boundary-validation-runbook.md) 补 |
 | M-08 `0x0101` E2E | ✅ RESOLVED（2026-12-12，run `48907748916`）— 历史静态 0x1004 注册 fixture 路径；2026-12-18 起由 M-13 方案 D 取代（0x1004 已删除） |
 | M-13 AgentRegistry live 存储 oracle | ✅ RESOLVED（2026-12-18）— 方案 D：`0x0101` 预编译经 `State::get_storage` 直读 `AgentRegistry` 存储（槽 1 `_agents` / 槽 2 `_walletToAgent`，`base+1` 钱包\|tier、`base+2` 声誉、`base+4` registeredAt\|isActive），`AGENT_REGISTRY_ADDRESS=0x663F3ad617193148711d28f5334eE4Ed07016602`（创世冻结，Anvil key #2 nonce 0）。真链 E2E：[`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641)（`e864cfa`，21m27s 全绿）：部署注册表 → `registerAgent`（500 MTC Tier1）→ `0x0101` 返回 tier=1 / reputation=500 / `verifyAgent=true` / 未注册零字 → `setReputationWriter` + `setReputation(750)` 后 `0x0101.getReputation` 立刻返回 750（13 断言）→ `devnet.sh down/up` 重启后仍为 tier 1 / 750。过渡分支与 0x1004 系统交易已在 `monad 0df5e68` 与 `monad-bft 139801fa` 删除；`State` 未缓存账户零字回退 `monad c71f5f3` + `cc5aa5b`。最终复验（gas 重定价 + 协议 manifest 同步，父 `2c5e6d6` / monad `ba43936`）：Build Evidence [`50262296105`](https://github.com/Goinbit/Meritium/actions/runs/50262296105)（4/4 绿，`test_agent_precompile` 38/38 含 `GasConstantsMatchRust`）、Devnet Smoke [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164)（全绿：六选择器/假选择器、三次 epoch 边界、`ValidatorRegistry`、AgentRegistry 部署/注册/读存储/写 750/重启保留）、CI [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270)（9/9 绿）。gas 已重定价为 4700（2 次冷 SLOAD + 500）/ 2600（`isRegistered` 1 次冷 SLOAD + 500），C++ 与 `chain/precompile/gas.rs` 同步；协议 manifest 已切 devnet 20260402、删除 0x1004 `agent_registration`，`manifest.sha256` / `protocol.ts` / config markers 同步。声誉写穿（M-13b part 1，`4e141fe`，CI [`49950272086`](https://github.com/Goinbit/Meritium/actions/runs/49950272086)）保留，part 2 随 0x1004 退役消解。本地门禁 `check-mainnet-blockers.sh` 72/0、`check-agent-registry-layout.sh` 11/0（C++ 常量 ↔ `forge inspect`）、`forge test` 388 passed；证据 [`2026-12-17-m13-option-d-precompile-reads-registry.md`](evidence/2026-12-17-m13-option-d-precompile-reads-registry.md) |
 | M-01 密钥 | ✅ | 历史里的密钥已清除；devnet 只用公开 Anvil 测试密钥 |
@@ -73,10 +76,10 @@ gh run download 48295088926 -R Goinbit/Meritium   # 各 job 的构建日志
 
 - **不要说"主网已上线"**——没有公网 RPC，也没有审计。
 - **不要引用 2026-04 测试网的块高/余额/守恒数字**——实例已回收，第三方无法复核。
-- **不要说"多验证者 BFT 已被证明"**——devnet 只有一个验证者，运行证据里的集合只有一条。
+- **不要说"多验证者 BFT 已完全证明"**——2026-12-18 devnet run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者（独立密钥/name record/执行引擎）以 3-of-3 跨 3 次 epoch 边界并观察到全部 3 个 proposer/voter；但这是单机 loopback、所有节点都在线（无故障节点/离线容错）、边界集合成员始终是同样 3 个验证者，不是主网/公开测试网，也没有 slash/exit 过滤或第三方审计。
 - **不要把 devnet 的 335 块或 1005 MTC 当成主网数据**——它是 chain id 20260402 的本地测试链。
 - **不要说"Agent 注册读取未验证"**——devnet 真链 E2E run [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641) 已证明部署真实 `AgentRegistry`、`registerAgent`、经 `0x0101` 读出合约存储值（tier=1 / reputation=500）、写声誉 750 后立刻读到 750、并跨 `devnet.sh down/up` 重启保留；0x1004 与过渡分支已删。但**不要把它说成主网已验证**：只有单验证者 devnet、临时 Agent id/测试密钥（公开 Anvil key #2）、未做多验证者切换、未上公网主网、未审计；gas 已重定价（4700/2600），协议 manifest 已同步 devnet 20260402 并移除 0x1004。
-- **不要说"epoch 边界已完全验证"**——只有 fallback 和注册表两条读取路径各跑过，没有集合切换。
+- **不要说"epoch 边界已完全验证"**——只有 fallback 和注册表两条读取路径在单验证者上各跑过，外加 3 验证者 devnet 的 3 次 fallback 边界；没有集合成员增删/退出切换、没有故障节点、没有 slash/exit-notice 过滤、没有 50,000 块公开测试网边界。
 
 ## 已知未清理的工作区脏状态
 

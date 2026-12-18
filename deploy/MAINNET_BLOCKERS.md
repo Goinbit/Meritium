@@ -16,7 +16,13 @@
 > CI [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270) 9/9 绿。
 > 本地门禁 `check-mainnet-blockers.sh` 72 PASS / 0 FAIL,`forge test` 388 passed。
 > gas 已重定价为 4700/2600(C++ + `chain/precompile/gas.rs` 同步),协议 manifest 已切
-> devnet 20260402 并删除 0x1004 `agent_registration`;M-06 保持 PARTIAL,H-02/第三方审计未做)。
+> devnet 20260402 并删除 0x1004 `agent_registration`;2026-12-18 Devnet Smoke
+> [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 在
+> 3 验证者 devnet(独立密钥/name record/triedb/C++ 引擎,stake 1 each → 3-of-3)
+> 上出块并跨 3 次 64 块边界,观察到 3/3 proposer 与 voter、`585 MTC = 3 × 195`
+> (详见 [`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](../docs/evidence/2026-12-18-m06-multi-validator-devnet.md));
+> M-06 仍 PARTIAL(边界集合成员未变化、无故障节点、无 slash/exit 过滤、无 50,000 块
+> 公开测试网边界),H-02/第三方审计未做)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -466,7 +472,7 @@
   - 比例错误拒绝: `meritium_phase_a_reward_ratio_invalid`
   - 缺失 protocol fund 拒绝: `meritium_phase_a_missing_protocol_fund_fails`
 
-### M-06. `epoch_length` 目标值恢复（50k）🟡 PARTIAL / DEVNET RUNTIME EVIDENCE (Option B, D-008 2026-11-13; 2026-12-10)
+### M-06. `epoch_length` 目标值恢复（50k）🟡 PARTIAL / DEVNET RUNTIME EVIDENCE (Option B, D-008 2026-11-13; 2026-12-10; 2026-12-18 multi-validator devnet)
 - **修复位置/相关代码**:
   - `monad-fork/monad-bft/monad-chain-config/src/lib.rs`（`MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 已改为 `SeqNum(50_000)`，对齐 Monad mainnet/testnet 基线；`MERITIUM_DEVNET_CHAIN_CONFIG` 仍为 `SeqNum(10_000)`）
   - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs`（epoch 边界读取/验证者集切换路径需与实际配置联动验证）
@@ -495,10 +501,22 @@
     仍满足 `1005 MTC = 3 × 335`。即 Solidity 存储布局解码 → BFT 安装 → 继续出块
     的完整路径已在真链执行。复现见
     [`docs/evidence/2026-12-10-epoch-boundary.md`](../docs/evidence/2026-12-10-epoch-boundary.md)。
-- **仍未消除（因此保持 PARTIAL，不能标 RESOLVED）**: 单验证者 devnet 没有
-  验证者集合切换（新旧集合都是同一条目），未覆盖 slash / exit-notice 过滤、
-  多验证者 leader 轮换、50,000 块 epoch 的公开测试网跨边界，以及主网部署脚本
-  部署的注册表。这些需要种子验证者上线后按
+  - run [50310480047](https://github.com/Goinbit/Meritium/actions/runs/50310480047)
+    (2026-12-18, `b7da177`): 新增 `deploy/scripts/devnet-multi.sh`,在同机 loopback
+    上启动 3 个独立验证者(各自 BLS+secp 密钥、签名 name record、triedb/ledger/socket、
+    C++ 执行引擎;p2p/auth 8000/8001、9000/9001、10000/10001;stake 1 each,QC 阈值
+    3-of-3)。`verify` 在块 49 逐笔 `147 MTC = 3 × 49`,5s 内 36→49;`verify-epoch` 到
+    块 195:每节点日志 3 次边界读取(63/127/191)各含全部 3 个 secp + 3 个 BLS 公钥、
+    3 次 `fallback_len=3`、3 次 `received validator set data`,每个节点都看到 3/3
+    验证者的 proposal/vote 作者,`585 MTC = 3 × 195`,3 个节点进程对 + RPC 全存活。
+    该 devnet 未配置 `validator_registry_address`,边界集合来自 `validators.toml` 兜底。
+    复现与原始日志摘要见
+    [`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](../docs/evidence/2026-12-18-m06-multi-validator-devnet.md)。
+- **仍未消除（因此保持 PARTIAL，不能标 RESOLVED）**: 3 验证者 devnet 只覆盖了单机
+  loopback 上集合成员不变的边界(3 个验证者每次都是同一集合),没有验证者集合增删/退出
+  切换、slash / exit-notice 过滤、故障/离线节点容错(3-of-3 时任一节点离线即停)、
+  50,000 块 epoch 的公开测试网/主网跨边界,以及主网部署脚本部署的注册表给多验证者
+  提供集合。这些需要种子验证者/多机上线后按
   [`M06-epoch-boundary-validation-runbook.md`](mainnet/M06-epoch-boundary-validation-runbook.md)
   补证据。
 

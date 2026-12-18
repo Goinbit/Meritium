@@ -53,6 +53,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641) | M-13 方案 D 真链 E2E(`e864cfa`,21m27s 全绿) | Anvil key #2 nonce 0 部署真实 `AgentRegistry` 到 `0x663F…6602`;`registerAgent` 500 MTC Tier1;`0x0101` 读存储返回 tier=1 / reputation=500 / `verifyAgent=true` / 未注册零字;`setReputationWriter` + `setReputation(750)` 后立即读到 750(13 断言);`devnet.sh down/up` 重启后仍为 tier 1 / 750 |
 | [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568) | M-13 方案 D 删除 0x1004/过渡分支后的最终 devnet 复验(`5af585e` / monad `c71f5f3`,全绿) | 空态 `0x0101` 六选择器零字 + M-09 假选择器 revert;三次 epoch 边界;真实 `ValidatorRegistry`;`AgentRegistry` 部署/`registerAgent`/读存储/写 750/`devnet.sh down/up` 重启保留(tier 1 / reputation 750) |
 | [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164) | M-13 gas/manifest 后最终 devnet 复验(`2c5e6d6`,全绿) | 空态六选择器零字 + M-09 假选择器 revert;三次 epoch 边界;真实 `ValidatorRegistry`;`AgentRegistry` 部署/`registerAgent`/读存储/写 750/重启保留;13 项 `0x0101` 断言在注册后/写 750 后/重启后各跑一遍 |
+| [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) | 2026-12-18 3 验证者 devnet(`b7da177`,全绿,单+多验证者各一步) | `devnet-multi.sh` 起 3 个独立验证者(各自 BLS+secp 密钥、签名 name record、triedb/ledger/socket、C++ 引擎;3-of-3 阈值)。块 49 `147 MTC = 3 × 49`,5s 内 36→49;块 195 时 3 次边界读取(63/127/191)每节点日志各含全部 3 secp + 3 BLS 公钥、`fallback_len=3`、`received validator set data`,每节点看到 3/3 验证者的 proposal/vote 作者,`585 MTC = 3 × 195`,3 节点进程对 + RPC 存活。单验证者半程仍全绿 |
 
 完整原始输出与失败分析:
 
@@ -63,6 +64,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 - [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../../docs/evidence/2026-12-12-agent-registration-e2e.md)
 - [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)
 - [`docs/evidence/2026-12-17-m13b-reputation-write-through.md`](../../docs/evidence/2026-12-17-m13b-reputation-write-through.md)
+- [`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](../../docs/evidence/2026-12-18-m06-multi-validator-devnet.md)
 
 ## 4. 本地零构建门禁
 
@@ -78,7 +80,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 ```bash
 ./deploy/scripts/check-mainnet-blockers.sh            # 72 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
-./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
+./deploy/scripts/check-devnet-chain-config.sh         # 13 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)
 ./deploy/scripts/sync-b1-mirror.sh                    # 12 files / 0 drift
 ./deploy/scripts/validate-protocol-manifest.sh        # 跨语言地址/选择器绑定
@@ -98,7 +100,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 以下事项**没有**运行证据,不要把它们当成已验证事实:
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
-2. **多验证者 BFT 与故障节点**未在这些 run 中覆盖;devnet 只有一个验证者,epoch 边界两侧的验证者集都是同一条目。
+2. **多验证者 BFT 仅在单机 devnet 验证到 3-of-3 范围**:run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者(独立密钥/name record/triedb/C++ 引擎)跨 3 次 64 块边界并观察到 3/3 proposer/voter,但仍是同机 loopback、全部在线(无故障/离线节点或分区证据)、每次边界安装同一个 3 成员 fallback 集合(未配置注册表,无成员增删/退出切换)、无 slash/exit-notice 过滤、无 50,000 块公开测试网/主网。历史单验证者 run 的边界集合只有一条。
 3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`;删除 0x1004/过渡分支后复验 `50262301164` + Build Evidence `50262296105`):`0x0101` 预编译直读 `AgentRegistry` 存储(`StateAgentStorageReader` 先 `account_exists`,未部署返回零字),0x1004 系统交易与过渡分支已删(`monad 0df5e68`/`c71f5f3`, `monad-bft 139801fa`)。gas 已重定价为 4700/2600(`monad ba43936` + `chain/precompile/gas.rs`),协议 manifest 已切 devnet 20260402 并移除 0x1004(`2c5e6d6`)。但未在公网主网、多验证者或审计过的环境复现。
 4. **slash / exit-notice 过滤**未跑过。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
@@ -112,4 +114,4 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.{hpp,cpp}`——六个函数/选择器、ABI 编解码、直读 `AgentRegistry` 存储的槽/偏移/打包字节解码(方案 D);以及 `category/execution/monad/monad_precompiles.cpp` 的 `State &` 拦截与 gas 计费。`execute_system_transaction.cpp` / `validate_system_transaction.cpp` 已删除 0x1004 解析与白名单。
 5. `monad-fork/monad-bft/monad-system-calls/src/lib.rs`——系统交易 expected-list 的 reward/audit/verification 位置一致性(逐位比较,顺序错即失 quorum);0x1004 生产者已删除。
 6. `deploy/scripts/devnet-agent-registry.sh` + `deploy/config/devnet/agent-registry-deployer.key`(公开 Anvil key #2) + `.github/workflows/devnet-smoke.yml`——真链部署/注册/读取/重启断言及冻结地址推导(`0x663F…6602`, nonce 0 from Anvil key #2)。
-7. `deploy/scripts/devnet.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。
+7. `deploy/scripts/devnet.sh` / `devnet-multi.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。

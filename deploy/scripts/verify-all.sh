@@ -12,12 +12,15 @@
 #   ./deploy/scripts/verify-all.sh --full     # same as default, named explicitly
 #
 # What it does NOT cover (and must not be read as covered):
-#   * a running devnet (`devnet.sh up`, the 0x0101 E2E) — needs Linux
-#     x86-64 with AVX2 and 512 huge pages, see docs/VERIFY.md;
+#   * a running devnet (`devnet.sh up`, the 0x0101 E2E, `devnet-multi.sh`) —
+#     needs Linux x86-64 with AVX2 and huge pages; verified by
+#     `.github/workflows/devnet-smoke.yml` (e.g. run 50310480047 for the
+#     3-validator epoch-boundary devnet);
 #   * the C++ execution engine and `monad-node` — Linux-only build, verified by
 #     `.github/workflows/build-evidence.yml`;
-#   * third-party audit, physical key custody (H-02), multi-validator epoch
-#     transitions (M-06).
+#   * third-party audit, physical key custody (H-02), fault-tolerant or
+#     membership-changing multi-validator epoch transitions (M-06 stays PARTIAL
+#     after the single-host 3-of-3 devnet run).
 #
 # Exit: 0 only if every required step passed. SKIPs are printed, not hidden.
 # -----------------------------------------------------------------------------
@@ -159,5 +162,6 @@ if [[ "$fail" -ne 0 ]]; then
 fi
 
 printf 'All required local checks passed.\n'
-printf 'Still NOT verified here: running devnet E2E, C++/monad-node build,\n'
-printf 'multi-validator epoch transitions, third-party audit, physical key custody.\n'
+printf 'Still NOT verified here: running devnet E2E and 3-validator epoch boundaries\n'
+printf '(CI Devnet Smoke), C++/monad-node build (CI Build Evidence), fault-tolerant or\n'
+printf 'membership-changing epoch transitions, third-party audit, physical key custody.\n'

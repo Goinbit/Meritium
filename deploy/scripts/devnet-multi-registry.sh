@@ -1,0 +1,612 @@
+#!/usr/bin/env bash
+# -----------------------------------------------------------------------------
+# M-06 registry half on the N-validator devnet: a ValidatorRegistry-sourced
+# validator set actually changes membership at an epoch boundary.
+#
+#   ./deploy/scripts/devnet-multi-registry.sh run     # deploy + attach + verify
+#   ./deploy/scripts/devnet-multi-registry.sh deploy  # deploy + register only
+#   ./deploy/scripts/devnet-multi-registry.sh attach  # restart nodes with address
+#   ./deploy/scripts/devnet-multi-registry.sh verify  # grow to N+1, exit, shrink
+#   ./deploy/scripts/devnet-multi-registry.sh status
+#
+# Precondition: a chain booted by deploy/scripts/devnet-multi.sh is running
+# (normally after its `verify-epoch` step). This script uses the public
+# deployments' operator keys (Anvil accounts 1..N+1, all funded in the C++
+# devnet genesis alloc; index 0 is the system sender and cannot send user txs):
+#
+#   1. Deploy ValidatorRegistry(EPOCH_LENGTH, deployer) from Anvil key #1.
+#   2. Register each live node's secp/BLS/name-record key from its own operator
+#      key (#1..#N), plus one spare operator key (#N+1) with deterministic
+#      throwaway keys that is never started.
+#   3. Write $DEVNET_DIR/config/validator-registry-address, rotate the old
+#      logs, restart all nodes. Every node now has
+#      [meritium].validator_registry_address and reads the set from storage.
+#   4. At an epoch boundary every node installs the N+1 member set decoded from
+#      the registry, including the spare key. The N live stakes (5000 MTC each)
+#      exceed the N/(N+1) supermajority threshold, so the chain keeps
+#      committing with the spare offline (exercising missing-leader rounds).
+#   5. Call requestExit() for the spare. At a later boundary its exitsAtEpoch
+#      makes the oracle filter it out, and every node installs the N-member set
+#      again. The exact emission equality is re-checked at the end.
+#
+# All keys are public devnet test keys with no security value. Never use this
+# against a public network. Requires: cast + forge (foundry), the devnet-multi
+# binaries (for up/down and monad-keystore/sign-name-record), and x86-64 Linux
+# with AVX2 (only up is executable there; the log checks themselves are plain
+# python).
+# -----------------------------------------------------------------------------
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+MULTI_SH="$ROOT/deploy/scripts/devnet-multi.sh"
+OVERRIDE="${OVERRIDE:-$ROOT/deploy/config/devnet/chain-config.override.toml}"
+
+DEVNET_DIR="${DEVNET_DIR:-$HOME/.meritium/devnet-multi}"
+RPC_ADDR="${RPC_ADDR:-127.0.0.1}"
+RPC_PORT="${RPC_PORT:-8545}"
+RPC="http://${RPC_ADDR}:${RPC_PORT}"
+NODE_COUNT="${NODE_COUNT:-3}"
+BASE_P2P_PORT="${BASE_P2P_PORT:-8000}"
+CHAIN_ID="${CHAIN_ID:-20260402}"
+WAIT_SECONDS="${REGISTRY_WAIT_SECONDS:-420}"
+
+CAST_BIN="${CAST_BIN:-cast}"
+FORGE_BIN="${FORGE_BIN:-forge}"
+MONAD_KEYSTORE_BIN="${MONAD_KEYSTORE_BIN:-$ROOT/monad-fork/monad-bft/target/release/monad-keystore}"
+SIGN_NAME_RECORD_BIN="${SIGN_NAME_RECORD_BIN:-$ROOT/monad-fork/monad-bft/target/release/examples/sign-name-record}"
+
+DEPLOYER_KEY_FILE="$ROOT/deploy/config/devnet/registry-deployer.key"
+# Foundry's public test mnemonic: accounts 0.. are funded in the C++ devnet
+# genesis alloc (deploy/config/devnet/README.md). Index 0 is the system sender
+# and is rejected by the txpool, so operators start at index 1.
+DEVNET_MNEMONIC="${DEVNET_MNEMONIC:-test test test test test test test test test test test junk}"
+
+REGISTER_STAKE="5000ether"
+MIN_STAKE_WEI="5000000000000000000000"
+GAS_PRICE="${GAS_PRICE:-200000000000}"
+
+log()  { printf '[multi-registry] %s\n' "$*"; }
+warn() { printf '[multi-registry] WARNING: %s\n' "$*" >&2; }
+die()  { printf '[multi-registry] ERROR: %s\n' "$*" >&2; exit 1; }
+
+registry_file() { printf '%s/config/validator-registry-address' "$DEVNET_DIR"; }
+spare_tsv()     { printf '%s/registry-spare.tsv' "$DEVNET_DIR"; }
+operators_tsv() { printf '%s/registry-operators.tsv' "$DEVNET_DIR"; }
+spare_dir()     { printf '%s/registry-spare' "$DEVNET_DIR"; }
+
+rpc() {
+  local method="$1"; shift
+  local params="${1:-[]}"
+  curl -s --connect-timeout 5 --max-time 30 -X POST \
+    -H 'Content-Type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params},\"id\":1}" \
+    "$RPC"
+}
+
+block_number() {
+  rpc eth_blockNumber '[]' 2>/dev/null \
+    | python3 -c 'import sys,json
+try:
+    print(int(json.load(sys.stdin)["result"], 16))
+except Exception:
+    pass' 2>/dev/null || true
+}
+
+epoch_length() {
+  python3 -c 'import sys,tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["epoch_length"])' "$OVERRIDE"
+}
+
+parse_keystore_pubkey() {
+  local kind="$1" out="$2" hex len
+  case "$kind" in
+    secp) hex="$(printf '%s\n' "$out" | sed -n 's/^Secp public key: //p' | tail -1)"; len=66 ;;
+    bls)  hex="$(printf '%s\n' "$out" | sed -n 's/^BLS public key: //p' | tail -1)"; len=96 ;;
+    *) die "parse_keystore_pubkey: bad kind $kind" ;;
+  esac
+  hex="$(printf '%s' "$hex" | tr -d '[:space:]"')"
+  hex="${hex#0x}"
+  [[ "$hex" =~ ^[0-9a-fA-F]+$ && ${#hex} -eq "$len" ]] \
+    || die "could not parse a $kind public key (expected $len hex chars, got '$hex')"
+  printf '0x%s' "$(printf '%s' "$hex" | tr 'A-F' 'a-f')"
+}
+
+require_rpc_tools() {
+  for tool in "$CAST_BIN" curl python3; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required (cast comes with foundry: https://getfoundry.sh)"
+  done
+  [[ "$NODE_COUNT" =~ ^[0-9]+$ && "$NODE_COUNT" -ge 3 && "$NODE_COUNT" -le 6 ]] \
+    || die "NODE_COUNT must be an integer between 3 and 6 (got '$NODE_COUNT'): with N+1 equal-stake members, N live members must still exceed the 2/3 threshold"
+  [[ -f "$DEPLOYER_KEY_FILE" ]] || die "missing $DEPLOYER_KEY_FILE"
+  [[ -f "$DEVNET_DIR/config/node.toml" || -f "$DEVNET_DIR/node-1/config/node.toml" ]] \
+    || die "no multi-validator devnet in $DEVNET_DIR — run devnet-multi.sh up first"
+  [[ -f "$DEVNET_DIR/keys.tsv" ]] || die "missing $DEVNET_DIR/keys.tsv — run devnet-multi.sh up first"
+  local h
+  h="$(block_number)"
+  [[ -n "$h" ]] || die "RPC unavailable at $RPC — is the multi-validator devnet up?"
+}
+
+require_deploy_tools() {
+  require_rpc_tools
+  command -v "$FORGE_BIN" >/dev/null 2>&1 || die "forge is required (install foundry: https://getfoundry.sh)"
+  for bin in "$MONAD_KEYSTORE_BIN" "$SIGN_NAME_RECORD_BIN"; do
+    [[ -x "$bin" ]] || die "required binary not executable: $bin
+Set MONAD_KEYSTORE_BIN / SIGN_NAME_RECORD_BIN like devnet-multi.sh expects."
+  done
+  [[ -f "$OVERRIDE" ]] || die "missing $OVERRIDE"
+}
+
+operator_key() {
+  local idx="$1"
+  if [[ "$idx" == "1" ]]; then
+    tr -d '[:space:]' < "$DEPLOYER_KEY_FILE"
+  else
+    "$CAST_BIN" wallet private-key "$DEVNET_MNEMONIC" "$idx"
+  fi
+}
+
+nonce_of() {
+  "$CAST_BIN" nonce --rpc-url "$RPC" "$1" \
+    | python3 -c 'import sys; print(int(sys.stdin.read().strip(), 0))'
+}
+
+wait_receipt() {
+  local hash="$1" deadline status
+  deadline=$(( $(date +%s) + 180 ))
+  while [[ $(date +%s) -lt $deadline ]]; do
+    status="$(rpc eth_getTransactionReceipt "[\"$hash\"]" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin).get("result")
+    s = (r or {}).get("status", "")
+    if s:
+        print(int(s, 16))
+except Exception:
+    pass
+' 2>/dev/null || true)"
+    case "${status:-}" in
+      1) return 0 ;;
+      0) die "transaction $hash reverted (receipt status 0x0)" ;;
+    esac
+    sleep 1
+  done
+  die "no receipt for transaction $hash after 180s"
+}
+
+# Sends a transaction with an explicit nonce, waits for a successful receipt,
+# and prints the transaction hash. `value` may be empty for no-value calls.
+send_and_wait() {
+  local key="$1" nonce="$2" gas="$3" value="$4"; shift 4
+  local -a args=(send --rpc-url "$RPC" --private-key "$key" --nonce "$nonce"
+    --gas-limit "$gas" --gas-price "$GAS_PRICE" --priority-gas-price 0)
+  [[ -n "$value" ]] && args+=(--value "$value")
+  args+=(--async "$@")
+  local out hash
+  if ! out="$("$CAST_BIN" "${args[@]}" 2>&1)"; then
+    die "transaction submission failed: $out"
+  fi
+  hash="$(printf '%s\n' "$out" | grep -oE '0x[0-9a-fA-F]{64}' | head -1 || true)"
+  [[ -n "$hash" ]] || die "cast send printed no transaction hash: $out"
+  wait_receipt "$hash"
+  printf '%s' "$hash"
+}
+
+stake_of() {
+  local address="$1" operator="$2" out
+  out="$("$CAST_BIN" call --rpc-url "$RPC" "$address" \
+    'stakeOf(address)(uint128)' "$operator" 2>/dev/null || true)"
+  printf '%s' "$out" | awk 'NR==1{print $1}'
+}
+
+exits_at_epoch() {
+  local address="$1" operator="$2"
+  "$CAST_BIN" call --rpc-url "$RPC" "$address" \
+    'validators(address)((bytes,bytes,bytes,uint128,uint64,uint64,address,string))' \
+    "$operator" 2>/dev/null \
+    | python3 -c '
+import re, sys
+s = sys.stdin.read()
+m = re.search(r",\s*(\d+),\s*(\d+),\s*0x[0-9a-fA-F]{40},\s*\"", s)
+print(m.group(2) if m else "")
+'
+}
+
+# The spare is one extra deterministic throwaway identity (IKM index N+1) that
+# is registered in the registry but never started as a node.
+ensure_spare_keys() {
+  local sp idx ikm out secp bls p2p auth sig
+  sp="$(spare_dir)"
+  mkdir -p "$sp"
+  chmod 700 "$sp"
+  idx=$((NODE_COUNT + 1))
+  ikm="$(python3 -c 'import sys; print(sys.argv[1] * 32)' "$(printf '%02x' "$idx")")"
+  if [[ ! -f "$sp/id-secp" ]]; then
+    "$MONAD_KEYSTORE_BIN" import --ikm "$ikm" --keystore-path "$sp/id-secp" \
+      --password "" --key-type secp >/dev/null \
+      || die "monad-keystore import (spare secp) failed"
+  fi
+  if [[ ! -f "$sp/id-bls" ]]; then
+    "$MONAD_KEYSTORE_BIN" import --ikm "$ikm" --keystore-path "$sp/id-bls" \
+      --password "" --key-type bls >/dev/null \
+      || die "monad-keystore import (spare bls) failed"
+  fi
+  chmod 600 "$sp/id-secp" "$sp/id-bls"
+  out="$("$MONAD_KEYSTORE_BIN" recover --keystore-path "$sp/id-secp" --password "" --key-type secp)"
+  secp="$(parse_keystore_pubkey secp "$out")"
+  out="$("$MONAD_KEYSTORE_BIN" recover --keystore-path "$sp/id-bls" --password "" --key-type bls)"
+  bls="$(parse_keystore_pubkey bls "$out")"
+
+  p2p=$(( BASE_P2P_PORT + 1000 * NODE_COUNT ))
+  auth=$(( p2p + 1 ))
+  if [[ ! -f "$sp/name-record.txt" ]]; then
+    "$SIGN_NAME_RECORD_BIN" \
+      --address "127.0.0.1:${p2p}" \
+      --authenticated-udp-port "$auth" \
+      --self-record-seq-num 0 \
+      --keystore-path "$sp/id-secp" \
+      --password "" > "$sp/name-record.txt" \
+      || die "sign-name-record failed for the spare validator"
+  fi
+  sig="$(sed -n 's/^self_name_record_sig = "\(.*\)"$/\1/p' "$sp/name-record.txt" | tail -1)"
+  sig="${sig#0x}"
+  [[ "$sig" =~ ^[0-9a-fA-F]{130}$ ]] \
+    || die "spare name-record signature is not 65 bytes (got ${#sig} hex chars)"
+  # ValidatorRegistry stores 64 bytes (r||s); drop the 65-byte recovery byte.
+  printf '%s\t%s\t%s\t%s\n' "$secp" "$bls" "0x${sig:0:128}" "127.0.0.1:${p2p}" > "$(spare_tsv)"
+  chmod 600 "$(spare_tsv)"
+}
+
+build_operators_tsv() {
+  local out="$1" i secp bls sig raw p2p auth spare_secp spare_bls spare_sig spare_ip rows
+  : > "$out"
+  while IFS=$'\t' read -r i secp bls sig p2p auth; do
+    [[ -n "${i:-}" ]] || continue
+    raw="${sig#0x}"
+    [[ "$raw" =~ ^[0-9a-fA-F]{130}$ ]] || die "node-$i name-record signature is not 65 bytes"
+    printf '%s\t%s\t%s\t%s\t%s\n' \
+      "$i" "$secp" "$bls" "0x${raw:0:128}" "127.0.0.1:${p2p}" >> "$out"
+  done < "$DEVNET_DIR/keys.tsv"
+  IFS=$'\t' read -r spare_secp spare_bls spare_sig spare_ip < "$(spare_tsv)"
+  printf '%s\t%s\t%s\t%s\t%s\n' \
+    "$((NODE_COUNT + 1))" "$spare_secp" "$spare_bls" "$spare_sig" "$spare_ip" >> "$out"
+  chmod 600 "$out"
+  rows="$(wc -l < "$out" | tr -d ' ')"
+  [[ "$rows" == "$((NODE_COUNT + 1))" ]] \
+    || die "expected $((NODE_COUNT + 1)) operator rows, got $rows"
+}
+
+cmd_deploy() {
+  require_deploy_tools
+  local epoch bytecode constructor artifact nonce address tx code deadline
+  local dep_key dep_addr idx secp bls sig ip_port key op_addr stake
+
+  log "building contracts (forge build)"
+  (cd "$ROOT/contracts" && "$FORGE_BIN" build) >&2
+  artifact="$ROOT/contracts/out/ValidatorRegistry.sol/ValidatorRegistry.json"
+  [[ -f "$artifact" ]] || die "forge build did not produce $artifact"
+
+  ensure_spare_keys
+  build_operators_tsv "$(operators_tsv)"
+
+  epoch="$(epoch_length)"
+  bytecode="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bytecode"]["object"])' "$artifact")"
+  dep_key="$(operator_key 1)"
+  dep_addr="$("$CAST_BIN" wallet address --private-key "$dep_key")"
+  constructor="$("$CAST_BIN" abi-encode 'constructor(uint256,address)' "$epoch" "$dep_addr")"
+  constructor="${constructor#0x}"
+  nonce="$(nonce_of "$dep_addr")"
+  address="$("$CAST_BIN" compute-address --nonce "$nonce" "$dep_addr" | awk '{print $NF}')"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "bad computed registry address: '$address'"
+  log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$dep_addr) at nonce $nonce -> $address"
+
+  tx="$(send_and_wait "$dep_key" "$nonce" 5000000 "" --create "${bytecode}${constructor}")"
+  log "deployment tx $tx"
+
+  deadline=$(( $(date +%s) + 120 ))
+  code=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    code="$("$CAST_BIN" code --rpc-url "$RPC" "$address" 2>/dev/null || true)"
+    [[ -n "$code" && "$code" != "0x" ]] && break
+    sleep 2
+  done
+  [[ -n "$code" && "$code" != "0x" ]] \
+    || die "no code at $address after deployment tx $tx"
+  log "deployed (code ${#code} hex chars)"
+
+  while IFS=$'\t' read -r idx secp bls sig ip_port; do
+    [[ -n "${idx:-}" ]] || continue
+    key="$(operator_key "$idx")"
+    op_addr="$("$CAST_BIN" wallet address --private-key "$key")"
+    local op_nonce
+    if [[ "$idx" == "1" ]]; then
+      # Operator 1 is the deployer itself. The deployment receipt is already
+      # confirmed, so the next nonce is locally known — no RPC read can race
+      # the receipt's state update.
+      op_nonce=$((nonce + 1))
+    else
+      op_nonce="$(nonce_of "$op_addr")"
+      [[ "$op_nonce" =~ ^[0-9]+$ ]] || die "could not read nonce for operator $idx ($op_addr): '$op_nonce'"
+    fi
+    log "operator $idx ($op_addr): registering ${ip_port} (stake $REGISTER_STAKE)"
+    tx="$(send_and_wait "$key" "$op_nonce" 2000000 "$REGISTER_STAKE" \
+      "$address" 'register(bytes,bytes,bytes,string)' "$secp" "$bls" "$sig" "$ip_port")"
+    stake="$(stake_of "$address" "$op_addr")"
+    if [[ "$stake" != "$MIN_STAKE_WEI" ]]; then
+      # State can trail the receipt by a block; poll briefly.
+      deadline=$(( $(date +%s) + 60 ))
+      while [[ $(date +%s) -lt $deadline ]]; do
+        stake="$(stake_of "$address" "$op_addr")"
+        [[ "$stake" == "$MIN_STAKE_WEI" ]] && break
+        sleep 2
+      done
+    fi
+    [[ "$stake" == "$MIN_STAKE_WEI" ]] \
+      || die "operator $idx stake is '$stake', expected $MIN_STAKE_WEI after tx $tx"
+    log "registered operator $idx (tx $tx)"
+  done < "$(operators_tsv)"
+
+  # Only publish the address after every registration landed: `attach` trusts
+  # this file, and a partial registry would make the nodes install a set with
+  # missing live validators.
+  printf '%s\n' "$address" > "$(registry_file)"
+  chmod 600 "$(registry_file)"
+  log "registry ready at $address with $((NODE_COUNT + 1)) operators (one is the offline spare)"
+}
+
+cmd_attach() {
+  require_rpc_tools
+  local address i p logf
+  address="$(cat "$(registry_file)" 2>/dev/null || true)"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] \
+    || die "no registry address in $(registry_file) — run '$0 deploy' first"
+
+  # Preserve the fallback-boundary logs from before the restart.
+  for i in $(seq 1 "$NODE_COUNT"); do
+    for p in monad-node monad-exec; do
+      logf="$DEVNET_DIR/node-$i/logs/$p.log"
+      if [[ -f "$logf" ]]; then mv -f "$logf" "$logf.pre-registry"; fi
+    done
+  done
+  logf="$DEVNET_DIR/node-1/logs/monad-rpc.log"
+  if [[ -f "$logf" ]]; then mv -f "$logf" "$logf.pre-registry"; fi
+
+  log "restarting $NODE_COUNT nodes with validator_registry_address=$address (chain data kept)"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" down
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" up
+
+  # `up` returns as soon as blocks exist (the chain already had data), so give
+  # each node time to flush its startup log line. Poll instead of grepping once.
+  local deadline=$(( $(date +%s) + 90 )) ready=0
+  while [[ $(date +%s) -lt $deadline ]]; do
+    ready=1
+    for i in $(seq 1 "$NODE_COUNT"); do
+      grep -qF "validator_registry_address = \"$address\"" "$DEVNET_DIR/node-$i/config/node.toml" \
+        || ready=0
+      grep -qF 'sourcing BFT validator sets from on-chain ValidatorRegistry' \
+        "$DEVNET_DIR/node-$i/logs/monad-node.log" 2>/dev/null || ready=0
+    done
+    [[ "$ready" == "1" ]] && break
+    sleep 1
+  done
+  if [[ "$ready" != "1" ]]; then
+    for i in $(seq 1 "$NODE_COUNT"); do
+      echo "--- node-$i monad-node.log head ---" >&2
+      head -n 40 "$DEVNET_DIR/node-$i/logs/monad-node.log" >&2 2>/dev/null || true
+    done
+    die "all $NODE_COUNT nodes did not load validator_registry_address=$address within 90s"
+  fi
+  log "all $NODE_COUNT nodes now source validator sets from $address"
+}
+
+# Parse post-restart JSON logs for a registry-sourced boundary. `grown` wants a
+# (N+1)-member set whose read event names every live + spare key; `shrunk`
+# wants an N-member set with only the live keys and a block_num > min_block.
+registry_log_check() {
+  local mode="$1" min_block="$2" i
+  local -a logs=()
+  for i in $(seq 1 "$NODE_COUNT"); do
+    logs+=("$DEVNET_DIR/node-$i/logs/monad-node.log")
+  done
+  python3 - "$mode" "$min_block" "$DEVNET_DIR/keys.tsv" "$(spare_tsv)" "$NODE_COUNT" "${logs[@]}" <<'PY'
+import json, sys
+
+mode, min_block, keys_tsv, spare_tsv, n_nodes = (
+    sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4], int(sys.argv[5]))
+log_paths = sys.argv[6:]
+if len(log_paths) != n_nodes:
+    raise SystemExit(f"FAIL: expected {n_nodes} node logs, got {len(log_paths)}")
+
+def canon(value):
+    value = str(value).strip().lower()
+    return value[2:] if value.startswith("0x") else value
+
+live_secp, live_bls = set(), set()
+for line in open(keys_tsv):
+    parts = line.rstrip("\n").split("\t")
+    if len(parts) < 6:
+        continue
+    live_secp.add(canon(parts[1]))
+    live_bls.add(canon(parts[2]))
+if len(live_secp) != n_nodes or len(live_bls) != n_nodes:
+    raise SystemExit(f"FAIL: keys.tsv has {len(live_secp)} secp / {len(live_bls)} BLS keys for {n_nodes} nodes")
+
+spare = open(spare_tsv).read().rstrip("\n").split("\t")
+if len(spare) < 2:
+    raise SystemExit(f"FAIL: malformed spare metadata: {spare!r}")
+spare_secp, spare_bls = canon(spare[0]), canon(spare[1])
+
+want_len = n_nodes + 1 if mode == "grown" else n_nodes
+if mode == "grown":
+    required = live_secp | live_bls | {spare_secp, spare_bls}
+else:
+    required = live_secp | live_bls
+
+failures = []
+blocks_by_node = {}
+for idx, path in enumerate(log_paths, start=1):
+    pending = []
+    blocks = set()
+    events = 0
+    try:
+        lines = open(path, errors="replace")
+    except OSError as exc:
+        failures.append(f"node-{idx}: cannot read log {path}: {exc}")
+        blocks_by_node[idx] = blocks
+        continue
+    for raw in lines:
+        raw = raw.strip()
+        if not raw.startswith("{"):
+            continue
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        fields = obj.get("fields")
+        if not isinstance(fields, dict):
+            continue
+        msg = str(fields.get("message", ""))
+        if msg == "validator set sourced from on-chain ValidatorRegistry":
+            vl, bn = fields.get("valset_len"), fields.get("block_num")
+            if isinstance(vl, int) and isinstance(bn, int):
+                pending.append((vl, bn))
+            continue
+        if msg != "read next validator set from triedb":
+            continue
+        if not pending:
+            continue
+        vl, bn = pending.pop(0)
+        if vl != want_len or bn <= min_block:
+            continue
+        low = raw.lower()
+        missing = [k for k in required if k not in low]
+        if mode == "shrunk":
+            if spare_secp in low:
+                missing.append("spare-secp-present")
+            if spare_bls in low:
+                missing.append("spare-bls-present")
+        if missing:
+            failures.append(
+                f"node-{idx}: boundary block {bn} valset_len={vl} read event missing {missing[:4]}"
+            )
+            continue
+        blocks.add(bn)
+        events += 1
+    blocks_by_node[idx] = blocks
+    print(f"  node-{idx}: {events} registry-sourced {want_len}-member boundary event(s) at blocks {sorted(blocks)}")
+    if not blocks:
+        failures.append(
+            f"node-{idx}: no registry-sourced {want_len}-member boundary with block_num > {min_block}"
+        )
+
+nonempty = [blocks_by_node[i] for i in range(1, n_nodes + 1) if blocks_by_node.get(i)]
+if len(nonempty) == n_nodes:
+    common = set.intersection(*nonempty)
+    if not common:
+        failures.append(
+            f"no single boundary block carried the {want_len}-member set on all {n_nodes} nodes"
+        )
+    else:
+        print(f"  common {want_len}-member boundary blocks across all nodes: {sorted(common)}")
+
+if failures:
+    for f in failures:
+        print(f"  FAIL: {f}")
+    sys.exit(1)
+print(f"MAX_BLOCK={max(common)}")
+PY
+}
+
+wait_stage() {
+  local mode="$1" min_block="$2" label="$3" deadline out i
+  deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  while [[ $(date +%s) -lt $deadline ]]; do
+    if out="$(registry_log_check "$mode" "$min_block" 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    sleep 2
+  done
+  printf '%s\n' "$out" >&2 || true
+  for i in $(seq 1 "$NODE_COUNT"); do
+    echo "--- node-$i monad-node.log tail ---" >&2
+    tail -n 30 "$DEVNET_DIR/node-$i/logs/monad-node.log" >&2 2>/dev/null || true
+  done
+  die "timed out after ${WAIT_SECONDS}s waiting for a registry-sourced ${label} validator set"
+}
+
+cmd_verify() {
+  require_rpc_tools
+  local address grown_out cutoff spare_idx spare_key spare_addr nonce tx exits
+  local deadline shrunk_out
+  address="$(cat "$(registry_file)" 2>/dev/null || true)"
+  [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] \
+    || die "no registry address in $(registry_file) — run '$0 deploy' first"
+
+  log "waiting for every node to install a $((NODE_COUNT + 1))-member registry set at a boundary"
+  grown_out="$(wait_stage grown 0 "grown")"
+  printf '%s\n' "$grown_out"
+  cutoff="$(printf '%s\n' "$grown_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1)"
+  [[ "$cutoff" =~ ^[0-9]+$ ]] || die "could not read grown boundary block from verifier output"
+
+  spare_idx=$((NODE_COUNT + 1))
+  spare_key="$(operator_key "$spare_idx")"
+  spare_addr="$("$CAST_BIN" wallet address --private-key "$spare_key")"
+  nonce="$(nonce_of "$spare_addr")"
+  log "requesting exit for offline spare operator $spare_addr (operator index $spare_idx)"
+  tx="$(send_and_wait "$spare_key" "$nonce" 200000 "" "$address" 'requestExit()')"
+  log "requestExit tx $tx; waiting for exitsAtEpoch > 0"
+
+  deadline=$(( $(date +%s) + 120 ))
+  exits=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    exits="$(exits_at_epoch "$address" "$spare_addr" || true)"
+    [[ "$exits" =~ ^[0-9]+$ && "$exits" -gt 0 ]] && break
+    sleep 2
+  done
+  [[ "$exits" =~ ^[0-9]+$ && "$exits" -gt 0 ]] \
+    || die "spare validator exitsAtEpoch did not become nonzero after tx $tx"
+  log "spare validator exitsAtEpoch=$exits; waiting for the oracle to filter it out at a later boundary"
+
+  shrunk_out="$(wait_stage shrunk "$cutoff" "shrunk")"
+  printf '%s\n' "$shrunk_out"
+
+  log "checking emission equality and process liveness after the set shrank"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" verify
+
+  echo
+  echo "validator-set membership change via on-chain ValidatorRegistry"
+  echo "  registry address       : $address"
+  echo "  live validators        : $NODE_COUNT (stake 5000 MTC each, registered on-chain)"
+  echo "  spare validator        : offline, registered then requestExit()"
+  echo "  grown boundary block   : $cutoff ($((NODE_COUNT + 1))-member set installed)"
+  echo "  shrunk boundary block  : $(printf '%s\n' "$shrunk_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1) ($NODE_COUNT-member set installed)"
+  echo
+  echo "PASS: every node installed a $((NODE_COUNT + 1))-member validator set decoded from ValidatorRegistry"
+  echo "      while only $NODE_COUNT members were online, kept committing, then installed the"
+  echo "      $NODE_COUNT-member set again after exitsAtEpoch filtered the spare out, with exact emission."
+  echo
+  echo "NOT proven here: slash(), fault injection on a previously voting member, or a public network."
+}
+
+cmd_status() {
+  echo "registry: $(cat "$(registry_file)" 2>/dev/null || echo '(not deployed)')"
+  echo "block:    $(block_number || echo '(RPC down)')"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" status
+}
+
+case "${1:-}" in
+  deploy) cmd_deploy ;;
+  attach) cmd_attach ;;
+  verify) cmd_verify ;;
+  run)    cmd_deploy; cmd_attach; cmd_verify ;;
+  status) cmd_status ;;
+  *) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \?//'; exit 2 ;;
+esac

@@ -35,6 +35,7 @@ RUST_CHAIN_CONFIG="monad-fork/monad-bft/monad-chain-config/src/lib.rs"
 RUST_STAKING_CONFIG="monad-fork/monad-bft/monad-chain-config/src/staking_config.rs"
 DEVNET_SH="deploy/scripts/devnet.sh"
 DEVNET_MULTI_SH="deploy/scripts/devnet-multi.sh"
+DEVNET_MULTI_REGISTRY_SH="deploy/scripts/devnet-multi-registry.sh"
 OVERRIDE="deploy/config/devnet/chain-config.override.toml"
 
 pass=0
@@ -42,16 +43,20 @@ fail=0
 ok()   { pass=$((pass + 1)); printf '[PASS] %s\n' "$1"; }
 bad()  { fail=$((fail + 1)); printf '[FAIL] %s\n' "$1"; }
 
-for f in "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$OVERRIDE"; do
+for f in "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$DEVNET_MULTI_REGISTRY_SH" "$OVERRIDE"; do
   [[ -f "$f" ]] || { bad "missing $f"; printf '\nSummary: PASS=%d FAIL=%d\n' "$pass" "$fail"; exit 1; }
 done
 
-python3 - "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$OVERRIDE" <<'PY'
+python3 - "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$DEVNET_MULTI_REGISTRY_SH" "$OVERRIDE" <<'PY'
+import os
 import re
+import stat
+import subprocess
 import sys
 import tomllib
 
-cpp_hpp, rust_lib, rust_staking, devnet_sh, devnet_multi_sh, override_path = sys.argv[1:7]
+(cpp_hpp, rust_lib, rust_staking, devnet_sh, devnet_multi_sh,
+ registry_sh_p, override_path) = sys.argv[1:8]
 failures = []
 passes = []
 
@@ -206,6 +211,55 @@ else:
         bad("block_reward_v_one keys do not match BlockRewardConfig: "
             f"missing={sorted(reward_fields - set(reward if isinstance(reward, dict) else {}))} "
             f"unknown={sorted(set(reward if isinstance(reward, dict) else {}) - reward_fields)}")
+
+# ---------------------------------------- M-06 registry membership scenario --
+registry_sh = read(registry_sh_p)
+if os.stat(registry_sh_p).st_mode & stat.S_IXUSR:
+    ok("devnet-multi-registry.sh is executable")
+else:
+    bad("devnet-multi-registry.sh is not executable")
+
+syntax = subprocess.run(["bash", "-n", devnet_multi_sh, registry_sh_p],
+                        capture_output=True, text=True)
+if syntax.returncode == 0:
+    ok("devnet-multi.sh and devnet-multi-registry.sh pass bash -n")
+else:
+    bad("bash -n failed: " + (syntax.stderr.strip() or syntax.stdout.strip()))
+
+if "validator-registry-address" in multi and "validator_registry_address" in multi:
+    ok("devnet-multi.sh injects [meritium].validator_registry_address from the address file")
+else:
+    bad("devnet-multi.sh does not wire validator-registry-address into node.toml")
+
+if 'rm -f "$DEVNET_DIR/config/validator-registry-address"' in multi:
+    ok("devnet-multi.sh reset drops the registry address together with the chain data")
+else:
+    bad("devnet-multi.sh reset does not remove the stale registry address")
+
+m = re.search(r'CHAIN_ID="\$\{CHAIN_ID:-([0-9]+)\}"', registry_sh)
+registry_chain = int(m.group(1)) if m else None
+if registry_chain == override.get("chain_id"):
+    ok("devnet-multi-registry.sh default CHAIN_ID matches the devnet chain id")
+else:
+    bad(f"devnet-multi-registry.sh default CHAIN_ID={registry_chain!r} != override "
+        f"chain_id {override.get('chain_id')!r}")
+
+registry_requirements = {
+    "address file + config injection": (
+        "validator-registry-address" in registry_sh and "validator_registry_address" in registry_sh),
+    "epoch_length from the devnet override": (
+        "chain-config.override.toml" in registry_sh and "epoch_length" in registry_sh),
+    "restart through devnet-multi.sh down/up": (
+        '"$MULTI_SH" down' in registry_sh and '"$MULTI_SH" up' in registry_sh),
+    "membership grow/exit/shrink verification": (
+        "requestExit()" in registry_sh and "registry_log_check" in registry_sh
+        and "valset_len" in registry_sh),
+}
+for label, present in registry_requirements.items():
+    if present:
+        ok(f"devnet-multi-registry.sh covers {label}")
+    else:
+        bad(f"devnet-multi-registry.sh is missing coverage for {label}")
 
 for msg in passes:
     print(f"[PASS] {msg}")

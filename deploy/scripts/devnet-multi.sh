@@ -39,6 +39,12 @@
 # The system sender is the same throwaway Anvil key that devnet.sh uses (see
 # deploy/config/devnet/README.md); every node's Rust txpool and C++ engine read
 # the same MERITIUM_SYSTEM_SENDER_ADDRESS and key.
+#
+# If $DEVNET_DIR/config/validator-registry-address exists (written by
+# deploy/scripts/devnet-multi-registry.sh after it deploys ValidatorRegistry),
+# `up` adds [meritium].validator_registry_address to every node.toml and the
+# epoch boundary reads its validator set from that contract. `reset` removes
+# the file because the chain data (and the contract) are wiped.
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
@@ -450,13 +456,32 @@ for n in nodes:
         s = re.sub(r'(?m)^rewards_enabled\s*=.*$',
                    'rewards_enabled = true', s, count=1)
 
+    # C4 registry mode: devnet-multi-registry.sh writes the deployed contract
+    # address before restarting the nodes. Inject it on every `up` so a normal
+    # restart keeps sourcing the validator set from the same registry.
+    reg_file = pathlib.Path(devnet_dir) / "config" / "validator-registry-address"
+    if reg_file.exists():
+        reg = reg_file.read_text().strip()
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", reg):
+            raise SystemExit(f"bad validator-registry-address: {reg!r}")
+        if re.search(r'(?m)^validator_registry_address\s*=', s):
+            s = re.sub(r'(?m)^validator_registry_address\s*=.*$',
+                       f'validator_registry_address = "{reg}"', s, count=1)
+        else:
+            s = s.replace("[meritium]\n",
+                          f'[meritium]\nvalidator_registry_address = "{reg}"\n', 1)
+
     ndir = pathlib.Path(devnet_dir) / f"node-{n['i']}"
     (ndir / "config").mkdir(parents=True, exist_ok=True)
     (ndir / "config" / "node.toml").write_text(s)
-    (ndir / "config" / "validators.toml").write_text(validators_toml)
-    # Only seed the forkpoint on a fresh node. On a restart with live chain
-    # data the node has rewritten it with its latest checkpoint; overwriting it
-    # with genesis would make BFT disagree with its own triedb/ledger.
+    # Seed validators.toml and the forkpoint only on a fresh node. On a restart
+    # with live chain data BFT has rewritten both (validators.toml holds the
+    # last two epoch sets, forkpoint.genesis.toml the latest checkpoint);
+    # overwriting them with the epoch-1 genesis fixture would make the node
+    # panic with InvalidQC or disagree with its own triedb/ledger.
+    val_toml = ndir / "config" / "validators.toml"
+    if not val_toml.exists():
+        val_toml.write_text(validators_toml)
     fp = ndir / "config" / "forkpoint.genesis.toml"
     if not fp.exists():
         fp.write_text(open(forkpoint).read())
@@ -468,6 +493,9 @@ for n in nodes:
 PY
 
   chmod 600 "$DEVNET_DIR"/node-*/config/node.toml
+  if [[ -f "$DEVNET_DIR/config/validator-registry-address" ]]; then
+    log "node configs source BFT validator sets from ValidatorRegistry $(cat "$DEVNET_DIR/config/validator-registry-address")"
+  fi
   log "wrote $NODE_COUNT validator sets + node configs under $DEVNET_DIR"
 }
 
@@ -759,13 +787,21 @@ cmd_down() {
 cmd_reset() {
   cmd_down
   log "wiping chain data in $DEVNET_DIR"
+  # The ValidatorRegistry contract lives in the chain data being wiped; a
+  # stale address would make the fresh chain fail to read its set at the next
+  # boundary (it would fall through, but the config would be lying).
+  rm -f "$DEVNET_DIR/config/validator-registry-address"
   local i
   for i in $(seq 1 "$NODE_COUNT"); do
     rm -rf "$(node_dir "$i")/triedb" "$(node_dir "$i")/data" "$(node_dir "$i")/logs"
-    # A wiped triedb means BFT must restart from the genesis forkpoint, which
-    # the node rewrites while running. Remove it so write_configs restores the
-    # pristine fixture.
-    rm -f "$(node_dir "$i")/config/forkpoint.genesis.toml"
+    # A wiped triedb means BFT must restart from the genesis forkpoint and the
+    # epoch-1 validators.toml fixture. While running the node rewrote both
+    # (replacing the forkpoint and keeping only the last two epoch sets in
+    # validators.toml); remove them all so write_configs restores the pristine
+    # fixtures on the next up.
+    find "$(node_dir "$i")/config" -maxdepth 1 -type f \
+      \( -name 'forkpoint.genesis.*' -o -name 'validators.toml' -o -name 'validators.toml.*' \) \
+      -delete
   done
   cmd_up
 }

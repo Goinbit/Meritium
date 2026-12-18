@@ -12,6 +12,11 @@ name: Devnet Smoke (boot a chain, read the balances)
 # all three nodes agreed. That job must also cross three epoch boundaries with
 # a 3-member validator set and show distinct proposers and voters.
 #
+# Finally devnet-multi-registry.sh deploys ValidatorRegistry on that live
+# 3-validator chain, registers the 3 live identities plus one offline spare,
+# restarts every node against the contract, and requires a boundary to install
+# the 4-member set and a later boundary to install 3 again after requestExit().
+#
 # Why this exists as its own workflow: nothing else in CI ever runs the chain.
 # Every claim of the form "the emission schedule is enforced at runtime" rests
 # on either a test binary or a script that has never been executed. This is the
@@ -428,6 +433,21 @@ jobs:
           set -euo pipefail
           DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh verify-epoch \
             2>&1 | tee "$DEVNET_MULTI_DIR/logs/epoch.log"
+
+      # M-06 registry half: the boundary validator set must come from on-chain
+      # ValidatorRegistry storage and actually change membership. Deploy the
+      # contract, register the 3 live identities plus one offline spare,
+      # restart all nodes with validator_registry_address, require every node
+      # to install the 4-member set at a boundary (3 live stakes still exceed
+      # the 2/3 threshold), requestExit() the spare, then require a later
+      # boundary to install the 3-member set again with exact emission.
+      - name: Registry-sourced validator set changes membership at epoch boundaries
+        env:
+          REGISTRY_WAIT_SECONDS: '420'
+        run: |
+          set -euo pipefail
+          DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi-registry.sh run \
+            2>&1 | tee "$DEVNET_MULTI_DIR/logs/registry-membership.log"
 
       - name: Multi-validator status after the run
         if: always()

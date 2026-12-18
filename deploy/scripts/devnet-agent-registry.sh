@@ -133,10 +133,6 @@ import urllib.request
 rpc, wallet, agent_id, stage, expected_rep = (
     sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
 PRECOMPILE = "0x" + "0" * 37 + "101"          # 0x0000…0101 (40 hex digits)
-# Anvil key #1, funded in genesis. Same eth_call shape the M-08 script proved
-# through monad-rpc: `from`, EIP-1559 fee, BOTH input and data, chainId 0x0.
-CALL_FROM = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"
-FEE = hex(200_000_000_000)
 ZERO_WORD = "0x" + "00" * 32
 
 # Anvil key #3 (funded in alloc, no Agent registered on this devnet) and an
@@ -180,14 +176,11 @@ def rpc_call(method, params):
 
 def eth_call(selector, words):
     cd = selector + words
-    tx = {
-        "from": CALL_FROM,
-        "to": PRECOMPILE,
-        "maxFeePerGas": FEE,
-        "input": "0x" + cd,
-        "data": "0x" + cd,
-        "chainId": "0x0",
-    }
+    # monad-rpc accepts only this minimal shape for eth_call: adding `from`,
+    # an EIP-1559 fee or `chainId` makes it answer
+    # "Invalid chain ID: expected 20260402, got 0". `devnet-agent-precompile.sh`
+    # probes six shapes and selected this one on run 50100878896.
+    tx = {"to": PRECOMPILE, "input": "0x" + cd}
     return rpc_call("eth_call", [tx, "latest"])
 
 

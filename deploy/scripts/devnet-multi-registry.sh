@@ -347,7 +347,9 @@ cmd_deploy() {
 
   # Only publish the address after every registration landed: `attach` trusts
   # this file, and a partial registry would make the nodes install a set with
-  # missing live validators.
+  # missing live validators. The multi-validator devnet keeps per-node configs
+  # under node-*/config and has no shared config dir until now; create it.
+  mkdir -p "$DEVNET_DIR/config"
   printf '%s\n' "$address" > "$(registry_file)"
   chmod 600 "$(registry_file)"
   log "registry ready at $address with $((NODE_COUNT + 1)) operators (one is the offline spare)"

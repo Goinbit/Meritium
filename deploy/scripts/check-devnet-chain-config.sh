@@ -247,6 +247,8 @@ else:
 registry_requirements = {
     "address file + config injection": (
         "validator-registry-address" in registry_sh and "validator_registry_address" in registry_sh),
+    "creates the shared config dir before writing the address": (
+        'mkdir -p "$DEVNET_DIR/config"' in registry_sh),
     "epoch_length from the devnet override": (
         "chain-config.override.toml" in registry_sh and "epoch_length" in registry_sh),
     "restart through devnet-multi.sh down/up": (

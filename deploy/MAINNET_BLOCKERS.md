@@ -3,14 +3,19 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-12-18 (M-13 方案 D 闭环:devnet 真链 E2E run
+> 最后更新: 2026-12-18 (M-13 方案 D 闭环并复验:devnet 真链 E2E run
 > [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641)
 > 通过——部署 `AgentRegistry` 到冻结地址、注册 Agent、经 `0x0101` 读到存储值、
 > 写声誉 750、`devnet.sh down/up` 重启后仍保留;过渡分支与 0x1004 在 C++
 > (`monad 0df5e68`) 与 Rust (`monad-bft 139801fa`) 两侧删除;M-13b 随 0x1004
-> 退役而消解。本地门禁 `check-mainnet-blockers.sh` 72 PASS / 0 FAIL,
-> `forge test` 388 passed。剩余跟进:gas 重定价、协议 manifest 同步;
-> M-06 保持 PARTIAL,H-02/第三方审计未做)。
+> 退役而消解。删除后修 `State::get_storage` 未缓存账户断言(`monad c71f5f3` +
+> `cc5aa5b`),最终代码复验:Build Evidence
+> [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636) 4/4 绿
+> (`test_agent_precompile` 38/38 含新回归测试)、Devnet Smoke
+> [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568) 全绿、
+> CI [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972) 9/9 绿。
+> 本地门禁 `check-mainnet-blockers.sh` 72 PASS / 0 FAIL,`forge test` 388 passed。
+> 剩余跟进:gas 重定价、协议 manifest 同步;M-06 保持 PARTIAL,H-02/第三方审计未做)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -259,9 +264,19 @@
     `registrations_enabled`。
   - **CI 验证**:初始 C++ 实现由 Build Evidence
     [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630)
-    四 job 全绿验证(代码 commit `94139ea`, `test_agent_precompile` 38/38);
-    `0df5e68`/`139801fa` 删除后的 Build Evidence 与 Devnet Smoke 在 push 后
-    重新 dispatch,run id 记入 `docs/STATUS.md`。
+    四 job 全绿验证(代码 commit `94139ea`, `test_agent_precompile` 38/38)。
+    删除后首跑 devnet smoke(`50251835240`)在空链第一条 `getAgentId` 上暴露
+    `State::get_storage` 未缓存账户断言(`it2 != original_.end()`);`monad c71f5f3`
+    在 `StateAgentStorageReader::read_storage` 先 `account_exists`,未部署返回零字,
+    `cc5aa5b` 修新回归测试 `Address` 构造。最终代码复验:Build Evidence
+    [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636)
+    (`000ccf9`,4/4 绿,`test_agent_precompile` 38/38 含新测试
+    `StateBackedReadOfUndeployedRegistryDoesNotAbort`)、Devnet Smoke
+    [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568)
+    (`5af585e`,全绿:空态六选择器 + M-09 假选择器、三次 epoch 边界、
+    `ValidatorRegistry`、AgentRegistry 部署/注册/读存储/写 750/重启保留)、CI
+    [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972)
+    (9/9 绿)。
   - **本地门禁**:`check-agent-registry-layout.sh` 11/11(C++ 常量 ↔ `forge inspect`),
     `check-mainnet-blockers.sh` 72/0,`forge test` 388 passed,
     `verify-all.sh --quick` 6 PASS/0 FAIL/1 SKIP;证据文档

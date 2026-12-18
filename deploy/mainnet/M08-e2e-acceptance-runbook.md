@@ -30,7 +30,10 @@ the genesis-frozen address `0x663F3ad617193148711d28f5334eE4Ed07016602` from
 Anvil key #2 nonce 0, registers an Agent (500 MTC Tier 1), asserts tier=1 /
 reputation=500 / `verifyAgent=true` / unregistered zero words, writes
 reputation 750 and reads it back through `0x0101`, then restarts via
-`devnet.sh down/up` and confirms tier 1 / 750 persist. See
+`devnet.sh down/up` and confirms tier 1 / 750 persist. Post-removal
+re-verification (state-read priming `monad c71f5f3`/`cc5aa5b`) is Devnet Smoke
+`50255917568` (all green) and Build Evidence `50257964636` (4/4 green,
+`test_agent_precompile` 38/38). See
 [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md).
 
 ## 1. Scope & Exit Criteria

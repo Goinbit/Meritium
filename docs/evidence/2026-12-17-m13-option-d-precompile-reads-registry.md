@@ -16,6 +16,16 @@ Rust 侧的「先修验证者」两条路线（A：验证者同源读取；B：0
   `devnet.sh down/up` 重启后仍保留。
 - `0x1004` 退役 + 过渡分支删除：`monad` commit `0df5e68`（C++）、
   `monad-bft` commit `139801fa`（Rust），父仓库脚本/门禁/文档同步。
+- 删除后 `State::get_storage` 断言修复：`monad c71f5f3`（`read_storage` 先
+  `account_exists`，未部署/未缓存返回零字）与 `cc5aa5b`（新测试 `Address`
+  构造）；最终代码复验 Build Evidence
+  [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636)
+  （`000ccf9`，4/4 绿，`test_agent_precompile` 38/38 含新回归测试
+  `StateBackedReadOfUndeployedRegistryDoesNotAbort`）、Devnet Smoke
+  [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568)
+  （`5af585e`，全绿）、CI
+  [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972)
+  （9/9 绿）。
 
 本地 macOS ARM 仍无法构建 C++；后续任何 C++ 改动仍须走 Build Evidence CI。
 
@@ -117,9 +127,26 @@ Anvil key #2，见 `deploy/config/devnet/README.md`）。
 时运行，验证空状态六个真实选择器返回零字、M-09 假选择器非零字；
 `devnet.sh` 不再写 `registrations_enabled`。
 
-**事后 CI（验证删除后的最终代码）**：push 后重新 dispatch Build Evidence 与
-Devnet Smoke；实际 run id 见
-[`docs/STATUS.md`](../STATUS.md) 与 `deploy/MAINNET_BLOCKERS.md` M-13 条目。
+**事后复验（验证删除后的最终代码）**：
+- `monad c71f5f3`：`StateAgentStorageReader::read_storage` 先
+  `state_.account_exists(account)`，账户不存在/未部署即返回零字——删除过渡分支
+  后首跑 devnet smoke（run `50251835240`）在第一条 `getAgentId` 上触发
+  `State::get_storage` 的 `it2 != original_.end()` 断言；`cc5aa5b` 修新回归
+  测试中的 `Address` 构造。
+- Build Evidence
+  [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636)
+  （父 commit `000ccf9`，monad `cc5aa5b`）：4/4 绿，C++ execution tests
+  `test_agent_precompile` 38/38（含新增
+  `AgentPrecompile.StateBackedReadOfUndeployedRegistryDoesNotAbort`）。
+- Devnet Smoke
+  [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568)
+  （父 commit `5af585e`，monad `c71f5f3` 生产代码与 `cc5aa5b` 相同）：全绿——
+  空态六选择器零字 + M-09 假选择器 revert、三次 epoch 边界、真实部署
+  `ValidatorRegistry`、部署 `AgentRegistry` 到冻结地址、注册/读存储/写 750/
+  `devnet.sh down/up` 重启保留。
+- CI
+  [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972)
+  （`000ccf9`）：9/9 绿。
 
 ## 5. 本地门禁与验证
 

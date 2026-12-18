@@ -34,6 +34,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48279604770`](https://github.com/Goinbit/Meritium/actions/runs/48279604770) | 同一组 job,在 C4 接线 commit `e888f63` 上 | 4/4 success |
 | [`47249584006`](https://github.com/Goinbit/Meritium/actions/runs/47249584006) | M-09 修复后的 C++ 单测(`test_agent_precompile` / `test_agent_sync` / `test_call_trace` / `test_db` / `monad_executor_test` / `test_statesync`)与 67 个 Rust 镜像测试 | success |
 | [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630) | M-13 方案 D 初始实现(`94139ea`):monad release + selector gate、monad-bft Rust + integrated node、mirror crate、C++ execution tests | 4/4 全绿,`test_agent_precompile` 38/38 |
+| [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636) | M-13 方案 D 删除 0x1004/过渡分支并修 `State` 账户预热(`000ccf9` / monad `cc5aa5b`):monad release + selector gate、monad-bft Rust + integrated node、mirror crate、C++ execution tests | 4/4 全绿,`test_agent_precompile` 38/38 含新回归测试 `StateBackedReadOfUndeployedRegistryDoesNotAbort` |
 
 >  macOS 本地不能替代这些 job:Linux-only 的 `mpscbuf` / `monoio` / `monad-dataplane`,以及 AVX2 汇编。
 
@@ -49,6 +50,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916) | 上述全部 + 0x1004 注册写入→读取往返 | 注册后 `verifyAgent` / `isRegistered` / `getAgentTier` 均为 `0x01`,未注册对照仍为零字;同一运行排放 `588 = 3×196`、注册表边界 `1005 = 3×335` |
 | [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) | 上述全部 + 重启后持久化 | 注册表步骤重启节点/引擎后再次查询,三项仍为 `0x01`,证明 `warm_from_triedb` 恢复了已持久化的 AgentStateTable(历史静态 0x1004 路径;已由下条取代) |
 | [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641) | M-13 方案 D 真链 E2E(`e864cfa`,21m27s 全绿) | Anvil key #2 nonce 0 部署真实 `AgentRegistry` 到 `0x663F…6602`;`registerAgent` 500 MTC Tier1;`0x0101` 读存储返回 tier=1 / reputation=500 / `verifyAgent=true` / 未注册零字;`setReputationWriter` + `setReputation(750)` 后立即读到 750(13 断言);`devnet.sh down/up` 重启后仍为 tier 1 / 750 |
+| [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568) | M-13 方案 D 删除 0x1004/过渡分支后的最终 devnet 复验(`5af585e` / monad `c71f5f3`,全绿) | 空态 `0x0101` 六选择器零字 + M-09 假选择器 revert;三次 epoch 边界;真实 `ValidatorRegistry`;`AgentRegistry` 部署/`registerAgent`/读存储/写 750/`devnet.sh down/up` 重启保留(tier 1 / reputation 750) |
 
 完整原始输出与失败分析:
 
@@ -95,7 +97,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
 2. **多验证者 BFT 与故障节点**未在这些 run 中覆盖;devnet 只有一个验证者,epoch 边界两侧的验证者集都是同一条目。
-3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`):`0x0101` 预编译直读 `AgentRegistry` 存储,0x1004 系统交易与过渡分支已删(`monad 0df5e68` / `monad-bft 139801fa`)。但未在公网主网、多验证者或审计过的环境复现;gas 仍待重定价(C++ 与 `chain/precompile/gas.rs` 同步)。
+3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`,删除 0x1004/过渡分支后复验 run `50255917568` + Build Evidence `50257964636`):`0x0101` 预编译直读 `AgentRegistry` 存储(`StateAgentStorageReader` 先 `account_exists`,未部署返回零字),0x1004 系统交易与过渡分支已删(`monad 0df5e68`/`c71f5f3`, `monad-bft 139801fa`)。但未在公网主网、多验证者或审计过的环境复现;gas 仍待重定价(C++ 与 `chain/precompile/gas.rs` 同步)。
 4. **slash / exit-notice 过滤**未跑过。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。

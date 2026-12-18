@@ -446,6 +446,11 @@ jobs:
           REGISTRY_WAIT_SECONDS: '420'
         run: |
           set -euo pipefail
+          # attach restarts monad-node and every C++ engine. A step gets a
+          # fresh shell, so the boot step's memlock raise is not inherited;
+          # without this the restarted HugeMem::mlock aborts.
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
           DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi-registry.sh run \
             2>&1 | tee "$DEVNET_MULTI_DIR/logs/registry-membership.log"
 

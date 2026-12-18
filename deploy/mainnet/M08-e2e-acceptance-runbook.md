@@ -1,6 +1,6 @@
 # M-08 E2E Acceptance Runbook (Agent State Read Path / 0x0101)
 
-- **Status**: RESOLVED (2026-12-12, runs [48847143452](https://github.com/Goinbit/Meritium/actions/runs/48847143452) + [48907748916](https://github.com/Goinbit/Meritium/actions/runs/48907748916)); live AgentRegistry storage oracle tracked separately as M-13
+- **Status**: RESOLVED (2026-12-12, runs [48847143452](https://github.com/Goinbit/Meritium/actions/runs/48847143452) + [48907748916](https://github.com/Goinbit/Meritium/actions/runs/48907748916)); live AgentRegistry storage oracle tracked separately as M-13 and closed 2026-12-18 by option D (devnet run [50247631641](https://github.com/Goinbit/Meritium/actions/runs/50247631641))
 - **Blocker**: `deploy/MAINNET_BLOCKERS.md` — M-08 RESOLVED 2026-12-12; live registry oracle is M-13
 - **Goal**: Produce reproducible evidence that Agent state read path works end-to-end in a running node/RPC context and survives restart semantics as specified.
 
@@ -21,6 +21,17 @@ fixture shared by proposer and validator, and run `48907748916` proves
 restart while unregistered controls stay zero. Full record:
 [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../../docs/evidence/2026-12-12-agent-registration-e2e.md).
 The fixture is static, not a live AgentRegistry storage read; that gap is M-13.
+
+**2026-12-18 — M-13 option D closed:** 0x1004 producer/parser and the
+AgentStateTable precompile fallback were deleted (`monad-bft 139801fa`,
+`monad 0df5e68`). `0x0101` now always reads `AgentRegistry` contract storage
+through `State::get_storage`. Run `50247631641` deploys the real contract to
+the genesis-frozen address `0x663F3ad617193148711d28f5334eE4Ed07016602` from
+Anvil key #2 nonce 0, registers an Agent (500 MTC Tier 1), asserts tier=1 /
+reputation=500 / `verifyAgent=true` / unregistered zero words, writes
+reputation 750 and reads it back through `0x0101`, then restarts via
+`devnet.sh down/up` and confirms tier 1 / 750 persist. See
+[`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md).
 
 ## 1. Scope & Exit Criteria
 
@@ -126,7 +137,7 @@ Create: `reports/audit/<date>/evidence/M08/`
 ## 8. Open Dependencies
 
 - **O-001**: execution environment — resolved: GitHub Actions `ubuntu-24.04` is native x86-64 + AVX2 and builds the binaries in each run.
-- **O-002**: registration write path — no live producer emits `0x1004`; apply the proposed `agent_registration_contract.rs` and wire a fourth oracle iterator through `node_bundle.rs` / txpool before the non-zero E2E case can be written.
+- **O-002**: registration write path — **closed 2026-12-18 by M-13 option D**: the 0x1004 path was retired instead of wired live; `registerAgent` on the deployed `AgentRegistry` contract is observed through `0x0101` reading contract storage (run `50247631641`).
 - **O-003**: selector/address drift — guarded by `validate-protocol-manifest.sh` (C++ ↔ Rust ↔ manifest) and `verify-release-artifact.sh` (binary-level); the E2E check also asserts the fake M-09 selector fails.
 - **O-004**: submodule revision pinning — CI checks out by SHA; push both submodules before dispatch.
 

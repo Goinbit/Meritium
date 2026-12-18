@@ -40,6 +40,8 @@ Validate that epoch boundaries at `epoch_length=50_000` are safe for Meritium ch
 > **2026-12-10 accelerated evidence (non-production-equivalent):** `deploy/scripts/devnet.sh verify-epoch` + `deploy/scripts/devnet-registry.sh run` on chain id 20260402 with `epoch_length=64`, `epoch_start_delay=32`. Runs `48295003630` / `48464997128` cover B-01, B-02, B-03, B-05 (single-entry set, both fallback and registry source), B-07 (exact `3 MTC × height` at 195 and 335) and a restart-with-registry variant of B-04. B-06 and multi-validator/slash cases are still open.
 >
 > **2026-12-12 partial B-06:** run `48913647594` restarted `monad-node` and the C++ engine after a 0x1004 registration and confirmed `0x0101` still returned `verifyAgent/isRegistered/tier = 0x01`, i.e. `warm_from_triedb` restored the AgentStateTable without replaying the registration. This is a single-validator restart, not a snapshot/restore drill or a multi-validator restart.
+>
+> **2026-12-18 update:** 0x1004 and AgentStateTable precompile reads were retired by M-13 option D (`monad 0df5e68`, `monad-bft 139801fa`); run `50247631641` restarts via `devnet.sh down/up` and `0x0101` still reads the real `AgentRegistry` contract storage (tier 1 / reputation 750). This is still a single-validator restart, not an epoch-boundary matrix or snapshot/restore drill; M-06 stays PARTIAL.
 
 ## 4. Evidence to capture
 

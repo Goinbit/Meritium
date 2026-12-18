@@ -33,7 +33,10 @@ reputation 750 and reads it back through `0x0101`, then restarts via
 `devnet.sh down/up` and confirms tier 1 / 750 persist. Post-removal
 re-verification (state-read priming `monad c71f5f3`/`cc5aa5b`) is Devnet Smoke
 `50255917568` (all green) and Build Evidence `50257964636` (4/4 green,
-`test_agent_precompile` 38/38). See
+`test_agent_precompile` 38/38). After the gas repricing and manifest sync, the
+final re-verification is Devnet Smoke `50262301164` (all green, 13 `0x0101`
+assertions after register / after `setReputation(750)` / after restart) and
+Build Evidence `50262296105` (4/4 green, `GasConstantsMatchRust`). See
 [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md).
 
 ## 1. Scope & Exit Criteria

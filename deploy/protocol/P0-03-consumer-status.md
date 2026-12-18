@@ -2,6 +2,11 @@
 
 - **Date**: 2026-12-01
 - **Manifest**: `deploy/protocol/protocol-manifest.v1.json` (sha256=4a7e211e...)
+- **Update (2026-12-18)**: current manifest sha256 is
+  `1ac6d30dfcdd34e9dfb9d6bc7d0acbca2d63e99d213bae0fa1ccefd3579ce124`
+  (devnet chain id 20260402 / `0x1352632`; retired `system_contracts.agent_registration`
+  / 0x1004 removed). `validate-protocol-manifest.sh` PASS=37 / FAIL=0; config
+  markers and `packages/sdk/src/protocol.ts` regenerated in commit `2c5e6d6`.
 - **Purpose**: Track which consumers reference the protocol manifest and
   whether their constants are synchronized.
 

@@ -1,4 +1,4 @@
-# M-13 决策记录 — 方案 D：`0x0101` 直接读 `AgentRegistry` 存储（2026-12-17；2026-12-18 真链 E2E + 0x1004 退役完成）
+# M-13 决策记录 — 方案 D：`0x0101` 直接读 `AgentRegistry` 存储（2026-12-17；2026-12-18 真链 E2E + 0x1004 退役 + gas/manifest 同步完成）
 
 Rust 侧的「先修验证者」两条路线（A：验证者同源读取；B：0x1004 交执行层校验）
 都被执行延迟挡住或只是把风险搬了个位置。已选 **方案 D：删掉 0x1004 这条
@@ -18,13 +18,15 @@ Rust 侧的「先修验证者」两条路线（A：验证者同源读取；B：0
   `monad-bft` commit `139801fa`（Rust），父仓库脚本/门禁/文档同步。
 - 删除后 `State::get_storage` 断言修复：`monad c71f5f3`（`read_storage` 先
   `account_exists`，未部署/未缓存返回零字）与 `cc5aa5b`（新测试 `Address`
-  构造）；最终代码复验 Build Evidence
-  [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636)
-  （`000ccf9`，4/4 绿，`test_agent_precompile` 38/38 含新回归测试
-  `StateBackedReadOfUndeployedRegistryDoesNotAbort`）、Devnet Smoke
-  [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568)
-  （`5af585e`，全绿）、CI
-  [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972)
+  构造）。
+- gas 重定价 + 协议 manifest 同步（父 `2c5e6d6` / monad `ba43936`）：最终复验
+  Build Evidence
+  [`50262296105`](https://github.com/Goinbit/Meritium/actions/runs/50262296105)
+  （4/4 绿，`test_agent_precompile` 38/38 含 `GasConstantsMatchRust`）、Devnet Smoke
+  [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164)
+  （全绿：空态六选择器 + M-09 假选择器、三次 epoch 边界、`ValidatorRegistry`、
+  AgentRegistry 部署/注册/读存储/写 750/重启保留）、CI
+  [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270)
   （9/9 绿）。
 
 本地 macOS ARM 仍无法构建 C++；后续任何 C++ 改动仍须走 Build Evidence CI。
@@ -170,14 +172,24 @@ cd monad-fork/monad-bft && \
 monoio `io_uring`、`libc::SOL_TCP` 等），无 Meritium 侧新错误；节点二进制只由
 Linux CI 构建。
 
-## 6. 剩余跟进（不阻塞 M-13 结案）
+## 6. 后续闭环与仍需注意（2026-12-18）
 
-1. **gas 重定价**：`AGENT_VERIFY_GAS=3000` / 其余 2600 仍是表查询定价；直读
-   每次查找需 1–2 个冷 `SLOAD`（2100/个）。当前有界折扣，不是 DoS 向量，但主网
-   前要与 `chain/precompile/gas.rs` 同步调整。
-2. **协议 manifest 同步**：`deploy/protocol/protocol-manifest.v1.json`、
-   `manifest.sha256`、SDK `packages/sdk/src/protocol.ts` 仍列 0x1004 和旧
-   devnet chain id 20260401；改动前先核对 `validate-protocol-manifest.sh`。
+1. **gas 重定价 — 已完成**：`monad ba43936` + `chain/precompile/gas.rs` 将
+   `AGENT_VERIFY_GAS` / `AGENT_LOOKUP_GAS` / `AGENT_TIER_GAS` /
+   `AGENT_REPUTATION_GAS` 调到 4700（2 × 2100 冷 `SLOAD` + 500），
+   `AGENT_IS_REGISTERED_GAS` 2600（1 × 2100 + 500）；C++ `GasConstantsMatchRust`
+   与 Rust 单测同步。复验 Build Evidence
+   [`50262296105`](https://github.com/Goinbit/Meritium/actions/runs/50262296105)
+   （4/4 绿，`test_agent_precompile` 38/38）、Devnet Smoke
+   [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164)
+   （全绿）、CI [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270)
+   （9/9 绿）。
+2. **协议 manifest 同步 — 已完成**：`2c5e6d6` 将 devnet chain id 改为
+   20260402（`0x1352632`），删除 `system_contracts.agent_registration`（0x1004），
+   重新生成 `manifest.sha256`、`packages/sdk/src/protocol.ts` 与 config markers；
+   SDK/skill/faucet/validator-cli/explorer 的 devnet 默认值同步为 20260402。
+   `validate-protocol-manifest.sh` 37 PASS / 0 FAIL；`protocol-check.sh`
+   8 PASS / 0 FAIL / 9 WARN（WARN 均为已知本地 artifact/证据分类）。
 3. **历史文档**：`deploy/mainnet/M08-e2e-acceptance-runbook.md`、
    `deploy/M5-READ-PATH-*.md` 等描述旧 0x1004 静态注册路径的文档保持历史原文，
    新读者以本文件与 `deploy/MAINNET_BLOCKERS.md` M-13 为准。

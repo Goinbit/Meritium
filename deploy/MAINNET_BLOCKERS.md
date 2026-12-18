@@ -10,12 +10,13 @@
 > (`monad 0df5e68`) 与 Rust (`monad-bft 139801fa`) 两侧删除;M-13b 随 0x1004
 > 退役而消解。删除后修 `State::get_storage` 未缓存账户断言(`monad c71f5f3` +
 > `cc5aa5b`),最终代码复验:Build Evidence
-> [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636) 4/4 绿
-> (`test_agent_precompile` 38/38 含新回归测试)、Devnet Smoke
-> [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568) 全绿、
-> CI [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972) 9/9 绿。
+> [`50262296105`](https://github.com/Goinbit/Meritium/actions/runs/50262296105) 4/4 绿
+> (`test_agent_precompile` 38/38 含 `GasConstantsMatchRust`)、Devnet Smoke
+> [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164) 全绿、
+> CI [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270) 9/9 绿。
 > 本地门禁 `check-mainnet-blockers.sh` 72 PASS / 0 FAIL,`forge test` 388 passed。
-> 剩余跟进:gas 重定价、协议 manifest 同步;M-06 保持 PARTIAL,H-02/第三方审计未做)。
+> gas 已重定价为 4700/2600(C++ + `chain/precompile/gas.rs` 同步),协议 manifest 已切
+> devnet 20260402 并删除 0x1004 `agent_registration`;M-06 保持 PARTIAL,H-02/第三方审计未做)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -268,23 +269,26 @@
     删除后首跑 devnet smoke(`50251835240`)在空链第一条 `getAgentId` 上暴露
     `State::get_storage` 未缓存账户断言(`it2 != original_.end()`);`monad c71f5f3`
     在 `StateAgentStorageReader::read_storage` 先 `account_exists`,未部署返回零字,
-    `cc5aa5b` 修新回归测试 `Address` 构造。最终代码复验:Build Evidence
-    [`50257964636`](https://github.com/Goinbit/Meritium/actions/runs/50257964636)
-    (`000ccf9`,4/4 绿,`test_agent_precompile` 38/38 含新测试
-    `StateBackedReadOfUndeployedRegistryDoesNotAbort`)、Devnet Smoke
-    [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568)
-    (`5af585e`,全绿:空态六选择器 + M-09 假选择器、三次 epoch 边界、
-    `ValidatorRegistry`、AgentRegistry 部署/注册/读存储/写 750/重启保留)、CI
-    [`50257964972`](https://github.com/Goinbit/Meritium/actions/runs/50257964972)
+    `cc5aa5b` 修新回归测试 `Address` 构造。最终代码复验(gas 重定价 + manifest
+    同步,父 `2c5e6d6` / monad `ba43936`):Build Evidence
+    [`50262296105`](https://github.com/Goinbit/Meritium/actions/runs/50262296105)
+    (4/4 绿,`test_agent_precompile` 38/38 含 `GasConstantsMatchRust`)、Devnet Smoke
+    [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164)
+    (全绿:空态六选择器 + M-09 假选择器、三次 epoch 边界、`ValidatorRegistry`、
+    AgentRegistry 部署/注册/读存储/写 750/重启保留)、CI
+    [`50262283270`](https://github.com/Goinbit/Meritium/actions/runs/50262283270)
     (9/9 绿)。
   - **本地门禁**:`check-agent-registry-layout.sh` 11/11(C++ 常量 ↔ `forge inspect`),
     `check-mainnet-blockers.sh` 72/0,`forge test` 388 passed,
     `verify-all.sh --quick` 6 PASS/0 FAIL/1 SKIP;证据文档
     [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)。
-  - **剩余跟进(不阻塞结案)**:gas 重定价(C++ `precompiles_agent.hpp` +
-    `chain/precompile/gas.rs` 同步;当前每次查找 1–2 个冷 SLOAD 2100/个,
-    是有界折扣非 DoS 向量);协议 manifest/SDK 仍列 0x1004 与旧 devnet chain id
-    20260401,待同步。
+  - **gas 重定价已完成**:`monad ba43936` + `chain/precompile/gas.rs` 将双槽
+    选择器定价 4700(2 × 2100 冷 SLOAD + 500),`isRegistered` 2600(1 × 2100 + 500);
+    C++ `GasConstantsMatchRust` 与 Rust 单测同步。
+  - **协议 manifest 已同步**:`2c5e6d6` 将 devnet chain id 改为 20260402
+    (`0x1352632`),删除 0x1004 `agent_registration`,重新生成 `manifest.sha256`、
+    `packages/sdk/src/protocol.ts` 与 config markers;SDK/skill/faucet/
+    validator-cli/explorer 的 devnet 默认值同步。
 
 - **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
   同一条目),不是从链上 `AgentRegistry.sol` 读状态。

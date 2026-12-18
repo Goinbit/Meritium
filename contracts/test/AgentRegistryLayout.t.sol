@@ -7,20 +7,22 @@ import { IAgentRegistry } from "../src/interfaces/IAgentRegistry.sol";
 
 /**
  * @title AgentRegistry raw storage layout (M-13)
- * @dev The Rust 0x1004 registration oracle reads `AgentRegistry` storage
- *      directly instead of calling the ABI:
+ * @dev The C++ 0x0101 precompile reads `AgentRegistry` storage directly
+ *      instead of calling the ABI. Its constants live in:
  *
- *        chain/meritium-node/src/agent_registration_oracle.rs
+ *        monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
  *
- *      It assumes `_agents` is slot 1, `_agentIds` is slot 3, and inside
- *      `AgentInfo` that wallet+tier share one packed word, reputation is a
- *      full word at base+2, and registeredAt+isActive share a word at base+4.
+ *      It assumes `_agents` is slot 1, `_walletToAgent` is slot 2, `_agentIds`
+ *      is slot 3, and inside `AgentInfo` that wallet+tier share one packed
+ *      word, reputation is a full word at base+2, and registeredAt+isActive
+ *      share a word at base+4.
  *
  *      `deploy/scripts/check-agent-registry-layout.sh` compares those
  *      constants with `forge inspect`. This test covers the other half: it
  *      registers an Agent through the public API and decodes the exact words
- *      the oracle would read, then checks them against the contract getters.
- *      If the struct or the inherited OZ slots move, one of the two fails.
+ *      the precompile would read, then checks them against the contract
+ *      getters. If the struct or the inherited OZ slots move, one of the two
+ *      fails.
  */
 contract AgentRegistryLayoutTest is Test {
     uint256 internal constant SLOT_AGENTS = 1;
@@ -89,8 +91,9 @@ contract AgentRegistryLayoutTest is Test {
     }
 
     function testReputationWordIsTheFieldTheContractServes() public {
-        // Registering seeds `INITIAL_REPUTATION`, so the word the 0x1004 oracle
-        // decodes starts at the same value `ReputationOracle` serves for an
+        // Registering seeds `INITIAL_REPUTATION`, so the word the 0x0101
+        // precompile decodes starts at the same value `ReputationOracle`
+        // serves for an
         // Agent it has never scored. Nothing else writes the field yet, so it
         // stays a registration-time snapshot (see M-13); this test proves both
         // the starting value and that base+2 is the word the getter reads.

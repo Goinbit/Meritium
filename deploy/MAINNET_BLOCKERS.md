@@ -3,11 +3,14 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-12-17 (M-13b 写穿落地:`ReputationOracle` 三条写路径回写
-> `AgentRegistry.setReputation`,部署脚本全部授权,门禁 70 PASS / 0 FAIL,
-> `forge test` 388 passed;剩余 M-13b 事件驱动同步与 M-13 live E2E。
-> M-13 解码已修、声誉语义已定、live E2E 待验证者侧同源读取方案;
-> M-06 保持 PARTIAL)。
+> 最后更新: 2026-12-18 (M-13 方案 D 闭环:devnet 真链 E2E run
+> [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641)
+> 通过——部署 `AgentRegistry` 到冻结地址、注册 Agent、经 `0x0101` 读到存储值、
+> 写声誉 750、`devnet.sh down/up` 重启后仍保留;过渡分支与 0x1004 在 C++
+> (`monad 0df5e68`) 与 Rust (`monad-bft 139801fa`) 两侧删除;M-13b 随 0x1004
+> 退役而消解。本地门禁 `check-mainnet-blockers.sh` 72 PASS / 0 FAIL,
+> `forge test` 388 passed。剩余跟进:gas 重定价、协议 manifest 同步;
+> M-06 保持 PARTIAL,H-02/第三方审计未做)。
 > **当前进度的单页快照见 [`docs/STATUS.md`](../docs/STATUS.md);本轮汇总见
 > [`docs/evidence/2026-12-12-progress-roundup.md`](../docs/evidence/2026-12-12-progress-roundup.md)。**
 > 历史条目保留如下，注明日期的部分若与后面的实况核对冲突，以后者为准。
@@ -222,7 +225,7 @@
   Rust 侧模块解决;验收步骤见
   [`M08-e2e-acceptance-runbook.md`](mainnet/M08-e2e-acceptance-runbook.md)。
 
-### M-13. AgentRegistry.sol live 存储 oracle 🟡 方案 D 已实施 (C++ CI 已过: `50095575630`) / LIVE E2E PENDING (2026-12-17)
+### M-13. AgentRegistry.sol live 存储 oracle ✅ RESOLVED (2026-12-18; 方案 D live E2E run `50247631641`)
 
 - **2026-12-17 决策:方案 D** —— `0x0101` 预编译直接读 `AgentRegistry` 合约存储
   (`State::get_storage`),不再读 `AgentStateTable`,从而删掉 0x1004 这条系统交易路径。
@@ -236,14 +239,37 @@
     改用 slot-map reader(测试自己重算槽位)。`AGENT_REGISTRY_ADDRESS =
     0x663F3ad617193148711d28f5334eE4Ed07016602`(创世冻结参数,`cast compute-address`
     可复算)。
-  - **过渡分支**:`AGENT_REGISTRY_ADDRESS` 上无字节码时仍回退 `AgentStateTable`,
-    以保现有 devnet smoke 绿;devnet 注册表 E2E 落地后与 `0x1004` 一起删。
-  - **CI 验证(2026-12-17)**:Build Evidence [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630)
-    四 job 全绿(monad release artifact + selector gate、monad-bft Rust + node、mirror crate、
-    C++ execution tests;`test_agent_precompile` 38/38),对应代码 commit `94139ea`。
-  - **待做**:devnet `AgentRegistry` 真链 E2E(部署到 `AGENT_REGISTRY_ADDRESS` → `registerAgent`
-    → 断言 `0x0101` 返回) → 删过渡分支 → 移除 Rust 侧 0x1004 → gas 重定价 → 补
-    C++↔`forge inspect` 布局门禁。
+  - **过渡分支已删**:`AGENT_REGISTRY_ADDRESS` 无字节码时回退 `AgentStateTable`
+    的分支及 `agent_execute(byte_string_view)` 已在 `monad 0df5e68` 删除;0x1004
+    的 C++ 解析/白名单(`execute_system_transaction.cpp` / `validate_system_transaction.cpp`)
+    一并删除。
+  - **Rust 侧 0x1004 已删**:`monad-bft 139801fa` 删除
+    `agent_registration_contract.rs`、`AgentRegistration*` 系统交易、
+    `registrations_enabled` 配置、txpool 注入与
+    `chain/meritium-node/src/agent_registration_oracle.rs`。
+  - **真链 E2E(2026-12-18,run [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641),
+    commit `e864cfa`,21m27s 全绿)**:`deploy/scripts/devnet-agent-registry.sh`
+    用 Anvil key #2 nonce 0 部署 `AgentRegistry` 到 `0x663F…6602`(创世冻结地址),
+    `registerAgent` 质押 500 MTC(Tier1),raw `eth_call` 断言 `0x0101` 返回
+    tier=1 / reputation=500 / `verifyAgent=true` / 未注册零字;
+    `setReputationWriter` + `setReputation(agentId,750)` 后 `0x0101.getReputation`
+    立刻返回 750(13 项断言全过);`devnet.sh down/up` 重启后 tier 1 与声誉 750
+    仍从合约存储读到。`devnet-agent-precompile.sh` 改为只在未部署注册表时验证
+    空状态六选择器零字 + M-09 假选择器非零字;`devnet.sh` 不再写
+    `registrations_enabled`。
+  - **CI 验证**:初始 C++ 实现由 Build Evidence
+    [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630)
+    四 job 全绿验证(代码 commit `94139ea`, `test_agent_precompile` 38/38);
+    `0df5e68`/`139801fa` 删除后的 Build Evidence 与 Devnet Smoke 在 push 后
+    重新 dispatch,run id 记入 `docs/STATUS.md`。
+  - **本地门禁**:`check-agent-registry-layout.sh` 11/11(C++ 常量 ↔ `forge inspect`),
+    `check-mainnet-blockers.sh` 72/0,`forge test` 388 passed,
+    `verify-all.sh --quick` 6 PASS/0 FAIL/1 SKIP;证据文档
+    [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)。
+  - **剩余跟进(不阻塞结案)**:gas 重定价(C++ `precompiles_agent.hpp` +
+    `chain/precompile/gas.rs` 同步;当前每次查找 1–2 个冷 SLOAD 2100/个,
+    是有界折扣非 DoS 向量);协议 manifest/SDK 仍列 0x1004 与旧 devnet chain id
+    20260401,待同步。
 
 - **背景**: M-08 结案用的是 devnet 静态注册 fixture(proposer 与 validator 共享
   同一条目),不是从链上 `AgentRegistry.sol` 读状态。
@@ -320,17 +346,20 @@
   `forge fmt --check`(`ValidatorRegistry.sol` / `IValidatorRegistry.sol` /
   `ValidatorRegistry.t.sol` 三处仅换行差异),导致 `forge test` 被跳过。
   已 `forge fmt` 修复,本地全量 **388 tests passed / 0 failed**。
-- **主网约束**: `monad-node-config` 已有 `registrations_enabled` /
-  `agent_registry_address`,但主网**必须保持 false** 直到本项关闭。
+- **主网约束(更新 2026-12-18)**: `registrations_enabled` 已在 `139801fa`
+  删除;`agent_registry_address` 仅为旧配置兼容字段,`0x0101` 按创世冻结常量
+  `0x663F…6602` 直读合约存储,不再有静态注册 fixture。
 
-### M-13b. Agent 状态同步是每块全量重发 + 声誉不写穿 🟡 PARTIAL (2026-12-12;写穿 2026-12-17)
+### M-13b. Agent 状态同步是每块全量重发 + 声誉不写穿 ✅ RESOLVED (2026-12-18,随方案 D 0x1004 退役而消解;写穿 2026-12-17)
 
 - **来源**: 复核 M-13 时读代码发现的两件事,与解码器无关,但都在主网路径上。
-- **事实 1 — `O(agents)` 笔系统交易/块(仍未做)**: `ContractAgentRegistrationOracle::
-  registrations_for_block` 每个块把 `_agentIds` 全量读出并逐条 emit;
-  `AgentStateTable::register_agent` 无条件下写 (`by_id_[id] = ...; ++version_`),
-  并不因为内容相同而跳过。1 个 Agent 的 devnet 看不出问题,1000 个 Agent 就是
-  每块 1000 笔 0x1004。
+- **事实 1 — `O(agents)` 笔系统交易/块(✅ 2026-12-18 随 0x1004 退役消解)**: 原
+  `ContractAgentRegistrationOracle::registrations_for_block` 每个块把 `_agentIds`
+  全量读出并逐条 emit 0x1004;`AgentStateTable::register_agent` 无条件下写。
+  方案 D 落地后 0x0101 直读合约存储,不再需要同步副本;`monad 0df5e68` +
+  `monad-bft 139801fa` 已删除过渡分支、0x1004 生产者、oracle 与
+  `AgentStateTable` 预编译读取路径,每块系统交易只剩 5 Agent reward + 1 协议费
+  共 6 笔(与 Agent 总数无关)。
 - **事实 2 — 声誉曾是注册时刻快照(✅ 2026-12-17 写穿已落地)**:
   原 `ReputationOracle.updateReputation` 只写自己的 `_reputations`,不回写
   `AgentRegistry`,`isAuthorizedCaller(AgentRegistry) == false`;
@@ -356,19 +385,20 @@
     `verify-all.sh` 17 步全绿;CI run
     [49950272086](https://github.com/Goinbit/Meritium/actions/runs/49950272086)
     见证据文档 [`docs/evidence/2026-12-17-m13b-reputation-write-through.md`](../docs/evidence/2026-12-17-m13b-reputation-write-through.md)。
-  - 语义边界:这修的是 **合约层**。当前 0x1004 仍是每块全量重发,所以一旦
-    live oracle 接通,写穿会在下一块被重发进 `AgentStateTable`;但 live oracle
-    本身仍被 M-13 的验证者侧同源读取阻塞,且全量重发本身是本项第 2 点。
+  - 语义边界(更新):这修的是 **合约层**;方案 D 之后 `0x0101` 直接读
+    `AgentRegistry` 存储,写穿结果下一笔即可见,不再依赖 0x1004 重发。
 - **已决策的边界**: 注册时写 500(与 oracle 默认值同值)解决"新 Agent 两个答案";
   **不**采用"解码器读 ReputationOracle"(共识路径多一个地址,且要复制
   `!initialized → 500` 语义)。
 - **待做**:
   1. ~~`ReputationOracle` 写穿 `AgentRegistry.setReputation`~~ ✅ 2026-12-17;
-  2. 0x1004 同步改为按变更/事件驱动(或按块增量游标),不再每块全量;
-  3. 真链 devnet 证据:注册 → 打分 → 0x0101 读到新值,且块内系统交易数
-     不随 Agent 总数线性增长。这需要先解决 M-13 验证者侧架构选择并跑多轮
-     Linux CI。
-- **零成本可做**,但第 2、3 点需要多轮 Linux CI 才能给出真链证据。
+  2. ~~0x1004 同步改为按变更/事件驱动~~ ✅ 2026-12-18 随方案 D 直接删除 0x1004,
+     不再需要同步;
+  3. ~~真链 devnet 证据:注册 → 打分 → 0x0101 读到新值~~ ✅ run
+     [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641):
+     注册(500)→ 写声誉 750 → `0x0101` 读到 750 → 重启后仍为 750;块内系统交易
+     固定 6 笔,不随 Agent 总数增长。
+- **结论**:本项随 M-13 方案 D 一起结案,无剩余代码工作。
 
 ### M-09. Agent 预编译 ABI 选择器是编造值 ✅ RESOLVED (2026-12-04)
 - **事实**: C++ `monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp:54-59` 与 Rust `chain/precompile/agent_precompile.rs:27-47` 都注释为 `Keccak256(sig)[0:4]`，但**六个常量没有一个等于真实 keccak256**。用 ethers v6 与 pycryptodome 两套独立实现核对：`verifyAgent(bytes32,address)` 应为 `0xd7f64027`，代码写的是 `0x85504c3f`。穷举带参数名/空格/`uint256` 等签名变体，以及 sha256 / sha3_256 / blake2b 都无法推出这批值 → 判定为手打（或生成）的假常量，从未真正计算过。

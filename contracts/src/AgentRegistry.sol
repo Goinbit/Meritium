@@ -50,9 +50,9 @@ contract AgentRegistry is IAgentRegistry, Ownable, ReentrancyGuard, Pausable {
      * AgentRegistry.getAgent() 说 0,ReputationOracle 说 500。
      * `ReputationSource.t.sol` 断言两者相等,改这里会让它变红。
      *
-     * 语义是**注册时刻的快照**:`0x1004` 系统交易把该值带进 AgentStateTable,
-     * `0x0101.getReputation` 回报的就是它。之后实时分数仍在 ReputationOracle;
-     * 让两者持续一致需要 `updateReputation` 回写(见 M-13)。
+     * `0x0101` 预编译直接读本合约存储(方案 D,不再经 `0x1004` 快照),该值即
+     * 未评分前 `0x0101.getReputation` 的答案。之后实时分数由 ReputationOracle
+     * 的写路径经 `setReputation` 回写(见 M-13 / M-13b)。
      *
      * Must equal `ReputationOracle.DEFAULT_REPUTATION`: that is what the oracle
      * serves for an Agent it has never scored, so writing anything else here

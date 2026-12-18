@@ -9,17 +9,16 @@
 # containing an unexecuted `cast call`. This sends raw eth_call JSON-RPC to the
 # node over the wire, so it exercises the real binary: RPC chain-id routing →
 # monad_eth_call FFI → libmonad_execution.so → precompile dispatch at 0x0101 →
-# block-scoped AgentStateTable → ABI encode of the answer.
+# ABI encode of the answer.
 #
-# The devnet enables a static 0x1004 registration fixture (the same entry the
-# validator's expected-system-call list uses), so lookups for that fixture
-# Agent must succeed while unrelated ids/wallets still return the 32-byte zero
-# word. A fabricated selector from M-09 must NOT return a zero word either.
+# This step runs before AgentRegistry is deployed, so there is no registered
+# Agent yet: every real lookup must return the 32-byte zero word, while a
+# fabricated selector from M-09 must NOT return a zero word. The registered
+# storage-backed path is asserted later by `devnet-agent-registry.sh`.
 #
 # Prereq: `deploy/scripts/devnet.sh up` already running. No foundry needed.
 #
-#   ./deploy/scripts/devnet-agent-precompile.sh            # full matrix
-#   ./deploy/scripts/devnet-agent-precompile.sh registered # after a restart
+#   ./deploy/scripts/devnet-agent-precompile.sh
 # -----------------------------------------------------------------------------
 set -euo pipefail
 
@@ -29,12 +28,12 @@ RPC_PORT="${RPC_PORT:-8545}"
 RPC="http://${RPC_ADDR}:${RPC_PORT}"
 DEVNET_CHAIN_ID=20260402
 
-python3 - "$RPC" "$DEVNET_CHAIN_ID" "${1:-all}" <<'PY'
+python3 - "$RPC" "$DEVNET_CHAIN_ID" <<'PY'
 import json
 import sys
 import urllib.request
 
-rpc, expected_chain_id, mode = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+rpc, expected_chain_id = sys.argv[1], int(sys.argv[2])
 PRECOMPILE = "0x" + "0" * 37 + "101"          # 0x0000…0101 (40 hex digits!)
 FROM = "0x70997970c51812dc3a010c7d01b50e0d17dc79c8"  # Anvil #1, funded in genesis
 GAS_PRICE = hex(200_000_000_000)              # >= monad_tfm MIN_BASE_FEE (100 gwei)
@@ -42,8 +41,6 @@ GAS = hex(100_000)
 ZERO_WORD = "0x" + "00" * 32
 
 WALLET_WORD = "0" * 24 + FROM[2:]             # standard right-aligned ABI address
-# Fixture wallet is registered by 0x1004, so a genuinely empty getAgentId
-# lookup must use a different (unregistered) wallet.
 OTHER_WALLET_WORD = "0" * 24 + "3c44cdddb6a900fa2b585dd299e03d12fa4293bc"
 ZERO_32 = "0" * 64
 
@@ -145,9 +142,6 @@ def eth_call(calldata):
     return call("eth_call", params)
 
 
-ONE_WORD = "0x" + "00" * 31 + "01"
-FIXTURE_AGENT_ID = "0" * 63 + "1"             # devnet_registration_fixture()
-
 # (label, selector, calldata words after the selector, exact expected result;
 #  None means "must not be the zero word")
 CASES = [
@@ -159,24 +153,10 @@ CASES = [
     ("getReputation(bytes32) [empty]",       "d14519d2", ZERO_32,              ZERO_WORD),
     # M-09 regression: this used to be the fabricated verifyAgent selector.
     ("M-09 fake verifyAgent selector", "85504c3f", ZERO_32 + WALLET_WORD, None),
-    # M5 write path: the devnet emits one 0x1004 registration per block from
-    # the same static fixture the validator's expected list uses. These three
-    # assertions prove the write reached AgentStateTable and is readable.
-    ("verifyAgent(bytes32,address) [registered]", "d7f64027", FIXTURE_AGENT_ID + WALLET_WORD, ONE_WORD),
-    ("isRegistered(bytes32) [registered]",        "27258b22", FIXTURE_AGENT_ID,              ONE_WORD),
-    ("getAgentTier(bytes32) [registered]",        "f31ec6c1", FIXTURE_AGENT_ID,              ONE_WORD),
 ]
 
-if mode not in ("all", "registered"):
-    raise SystemExit(f"unknown mode {mode!r}: use 'all' or 'registered'")
-if mode == "registered":
-    # After a restart we only care that the persisted AgentStateTable still
-    # answers. Empty-state controls have already been proven in the `all` run.
-    CASES = [c for c in CASES if "[registered]" in c[0]]
-    CASES.append(("M-09 fake verifyAgent selector", "85504c3f", ZERO_32 + WALLET_WORD, None))
-
 failures = []
-print(f"Agent precompile at {PRECOMPILE}, chain id {got_chain} (mode={mode})")
+print(f"Agent precompile at {PRECOMPILE}, chain id {got_chain}")
 print(f"  {'case':42} {'result':>66}  {'expected':>12}")
 for label, selector, words, expected in CASES:
     response = eth_call(selector + words)
@@ -195,20 +175,13 @@ for label, selector, words, expected in CASES:
 if failures:
     print()
     print("FAIL: " + ", ".join(failures))
-    print("A zero word where a registered Agent is expected means no 0x1004")
-    print("reached AgentStateTable; a non-zero word on an empty lookup means the")
-    print("fixture leaked into a case that should see no state.")
+    print("A non-zero word on an empty lookup means state leaked into a case")
+    print("that should see no registry; a zero word on the fabricated selector")
+    print("means unknown selectors are not rejected as expected.")
     raise SystemExit(1)
 
-if mode == "registered":
-    print()
-    print("PASS: after a node restart the fixture Agent is still verifiable,")
-    print("      registered and tier-1 at 0x0101 — warm_from_triedb restored the")
-    print("      persisted AgentStateTable without replaying 0x1004.")
-else:
-    print()
-    print("PASS: six real selectors answered through monad-rpc, the fabricated")
-    print("      M-09 selector reverted, and the static 0x1004 registration made")
-    print("      the fixture Agent verifiable/registered/tier-1 at 0x0101. This")
-    print("      is a live EVM write→read round trip, not a self-attesting test.")
+print()
+print("PASS: six real selectors answered through monad-rpc from an empty")
+print("      registry, and the fabricated M-09 selector reverted to a non-zero")
+print("      word. This is a live EVM precompile call, not a self-attesting test.")
 PY

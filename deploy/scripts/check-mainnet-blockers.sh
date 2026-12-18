@@ -397,16 +397,30 @@ else
   sed -n '1,20p' /tmp/meritium-b1-mirror.out || true
 fi
 
-# The 0x1004 calldata is produced in Rust and parsed in C++ by raw offset. A
-# reordered word, a changed right-alignment or a flipped endianness is not a
-# compile error: it writes a wrong tier/reputation into AgentStateTable, which
-# 0x0101 then serves as truth (same shape as M-09's hand-written selectors).
-if ./deploy/scripts/check-agent-registration-abi.sh >/tmp/meritium-agent-abi.out 2>&1; then
-  pass "0x1004 calldata layout agrees between the Rust encoder and the C++ parser"
-else
-  fail "0x1004 calldata layout drifts between the Rust encoder and the C++ parser"
-  sed -n '1,20p' /tmp/meritium-agent-abi.out || true
-fi
+# M-13 option D (2026-12-17): `0x0101` reads AgentRegistry storage through the
+# EVM state view, so the Rust 0x1004 registration producer is retired. A
+# leftover producer would be a validator-mismatch on every block carrying it.
+check_no_match \
+  "M-13 option D: Rust no longer produces 0x1004 registration system txs" \
+  "AgentRegistrationCall|AgentRegistrationTransaction|AgentRegistrationOracle|registrations_enabled" \
+  monad-fork/monad-bft/monad-system-calls/src \
+  monad-fork/monad-bft/monad-node-config/src \
+  monad-fork/monad-bft/monad-node/src \
+  chain/meritium-node/src
+
+check_no_match \
+  "M-13 option D: C++ execution no longer accepts 0x1004 registrations" \
+  "Address\\{0x1004\\}|parse_agent_registration_update|AgentRegistrationUpdate" \
+  monad-fork/monad/category/execution/monad/execute_system_transaction.cpp \
+  monad-fork/monad/category/execution/monad/validate_system_transaction.cpp
+
+check_no_match \
+  "M-13 option D: 0x0101 has no AgentStateTable fallback" \
+  "ScopedAgentStateTableContext|AgentStateTable::try_current|agent_execute\\(byte_string_view input\\);" \
+  monad-fork/monad/category/execution/monad/monad_precompiles.cpp \
+  monad-fork/monad/category/execution/monad/execute_system_transaction.cpp \
+  monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp \
+  monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp
 
 # H-08: a validator keystore must never be tracked. .gitignore alone is not a
 # gate — `git add -f` walks straight past it — so this inspects what is actually
@@ -480,19 +494,20 @@ check_no_match \
   "bytes32[[:space:]]+secpPubkey[[:space:]]*;|bytes32 internal constant V[12]_SECP" \
   contracts/src/ValidatorRegistry.sol contracts/src/IValidatorRegistry.sol contracts/script contracts/test
 
-# M-13: the dormant AgentRegistry storage decoder used slots 0/1, but OZ's
-# _owner/_paused occupy slot 0 and the real _agents/_agentIds are at 1/3.
-# A drift back to the dead sketch's constants would silently emit zero 0x1004
-# txs, so pin them here (the decoder's unit tests assert the same values).
+# M-13 option D: the 0x0101 precompile reads AgentRegistry storage through the
+# EVM state view, and its constants live in the C++ header. The dead sketch
+# used slots 0/1, but OZ's _owner/_paused occupy slot 0 and the real mappings
+# are at _agents = 1 / _walletToAgent = 2 (check-agent-registry-layout.sh
+# re-derives all offsets from `forge inspect`).
 check_has_match \
-  "M-13: AgentRegistry decoder uses the real _agents slot (1)" \
-  "pub const SLOT_AGENTS_MAPPING: u64 = 1;" \
-  chain/meritium-node/src/agent_registration_oracle.rs
+  "M-13: 0x0101 precompile uses the real _agents slot (1)" \
+  "AGENT_REGISTRY_SLOT_AGENTS = 1;" \
+  monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
 
 check_has_match \
-  "M-13: AgentRegistry decoder uses the real _agentIds slot (3)" \
-  "pub const SLOT_AGENT_IDS_ARRAY: u64 = 3;" \
-  chain/meritium-node/src/agent_registration_oracle.rs
+  "M-13: 0x0101 precompile uses the real _walletToAgent slot (2)" \
+  "AGENT_REGISTRY_SLOT_WALLET_TO_AGENT = 2;" \
+  monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
 
 # M-13: registration seeds the same score the ReputationOracle serves for an
 # unscored Agent. Writing 0 here (the old behaviour) made 0x0101.getReputation
@@ -509,10 +524,11 @@ check_has_match \
   "uint256 public constant DEFAULT_REPUTATION = 500;" \
   contracts/src/ReputationOracle.sol
 
-# M-13b: the live score must be mirrored into AgentRegistry, or 0x1004 keeps
-# emitting the registration-time snapshot forever. Each oracle write path has
-# its own call; the writer gate lives on AgentRegistry; the deploy paths must
-# grant the role or scoring reverts (deliberately loud, see ReputationSource).
+# M-13b: the live score must be mirrored into AgentRegistry because 0x0101
+# reads the registry storage directly (option D); the oracle's own mapping is
+# no longer what 0x0101 serves. Each oracle write path has its own call; the
+# writer gate lives on AgentRegistry; the deploy paths must grant the role or
+# scoring reverts (deliberately loud, see ReputationSource).
 check_has_match \
   "M-13b: AgentRegistry mirrors reputation only through the authorized writer" \
   "function setReputation\\(bytes32 agentId, uint256 newReputation\\) external onlyReputationWriter" \

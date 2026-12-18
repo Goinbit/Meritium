@@ -11,8 +11,8 @@
 #      the registry has code — returns agentId / wallet / tier 1 / reputation
 #      500 and verifyAgent == true; unregistered lookups stay zero.
 #   4. setReputationWriter(deployer) + setReputation(agentId, 750) (the M-13b
-#      write-through target) is visible at 0x0101 without a restart or a
-#      0x1004 transaction.
+#      write-through target) is visible at 0x0101 without a restart or any
+#      registration system transaction.
 #   5. restart mode stops and starts the devnet, then re-runs (3)+(4) so the
 #      registry storage read proves persisted chain state, not process memory.
 #

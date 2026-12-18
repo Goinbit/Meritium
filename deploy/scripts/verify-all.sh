@@ -12,7 +12,7 @@
 #   ./deploy/scripts/verify-all.sh --full     # same as default, named explicitly
 #
 # What it does NOT cover (and must not be read as covered):
-#   * a running devnet (`devnet.sh up`, the 0x0101/0x1004 E2E) — needs Linux
+#   * a running devnet (`devnet.sh up`, the 0x0101 E2E) — needs Linux
 #     x86-64 with AVX2 and 512 huge pages, see docs/VERIFY.md;
 #   * the C++ execution engine and `monad-node` — Linux-only build, verified by
 #     `.github/workflows/build-evidence.yml`;
@@ -82,13 +82,9 @@ run_step "key-isolation readiness (local only)" ./deploy/scripts/check-key-isola
 
 if [[ -f monad-fork/monad-bft/Cargo.toml ]]; then
   run_step "B1 mirror matches the monad-bft submodule" ./deploy/scripts/sync-b1-mirror.sh
-  run_step "0x1004 calldata ABI binding (Rust encoder vs C++ parser)" \
-    ./deploy/scripts/check-agent-registration-abi.sh
 else
   skip_step "B1 mirror matches the monad-bft submodule" \
     "monad-bft submodule not initialised (git submodule update --init monad-fork/monad-bft)"
-  skip_step "0x1004 calldata ABI binding (Rust encoder vs C++ parser)" \
-    "monad-bft submodule not initialised"
 fi
 
 if [[ "$MODE" == "quick" ]]; then
@@ -126,8 +122,8 @@ else
   fi
 
   # M-13: the validator rebuilds the expected system-call list and compares it
-  # position-by-position with the proposer's, so the 0x1004 tail order is a
-  # consensus rule, not an implementation detail. These tests build both sides.
+  # position-by-position with the proposer's, so the reward/audit/verification
+  # tail order is a consensus rule, not an implementation detail.
   if have cargo && [[ -f monad-fork/monad-bft/Cargo.toml ]]; then
     run_step "system-call tail order (M-13)" \
       bash -c 'cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib'

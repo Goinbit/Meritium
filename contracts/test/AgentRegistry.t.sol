@@ -862,7 +862,7 @@ contract AgentRegistryTest is Test {
 
     /**
      * testAuthorizedWriterUpdatesTheAndEmits
-     * The writer moves the getter and the exact storage word the 0x1004
+     * The writer moves the getter and the exact storage word the 0x0101
      * decoder reads (layout checked in AgentRegistryLayout.t.sol).
      */
     function testAuthorizedWriterUpdatesTheWordAndEmits() public {

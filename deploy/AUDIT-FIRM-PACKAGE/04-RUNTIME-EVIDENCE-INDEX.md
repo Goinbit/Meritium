@@ -4,7 +4,7 @@
 run id 或一条任何人可执行的命令;不能复核的数字不列在此。审计方无需信任仓库
 作者,只需按命令重跑或下载 artifact。
 
-**最后更新:** 2026-12-11
+**最后更新:** 2026-12-18
 
 ---
 
@@ -33,6 +33,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48295088926`](https://github.com/Goinbit/Meritium/actions/runs/48295088926) | 4 个 job:`monad` release + M-09 选择器门、C++ 6 个测试二进制、`monad-node`/`monad-rpc` 集成构建、chain/precompile 镜像 crate | 4/4 success。唯一真正编译节点二进制的 CI 路径 |
 | [`48279604770`](https://github.com/Goinbit/Meritium/actions/runs/48279604770) | 同一组 job,在 C4 接线 commit `e888f63` 上 | 4/4 success |
 | [`47249584006`](https://github.com/Goinbit/Meritium/actions/runs/47249584006) | M-09 修复后的 C++ 单测(`test_agent_precompile` / `test_agent_sync` / `test_call_trace` / `test_db` / `monad_executor_test` / `test_statesync`)与 67 个 Rust 镜像测试 | success |
+| [`50095575630`](https://github.com/Goinbit/Meritium/actions/runs/50095575630) | M-13 方案 D 初始实现(`94139ea`):monad release + selector gate、monad-bft Rust + integrated node、mirror crate、C++ execution tests | 4/4 全绿,`test_agent_precompile` 38/38 |
 
 >  macOS 本地不能替代这些 job:Linux-only 的 `mpscbuf` / `monoio` / `monad-dataplane`,以及 AVX2 汇编。
 
@@ -46,7 +47,8 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`48464997128`](https://github.com/Goinbit/Meritium/actions/runs/48464997128) | 真部署 `ValidatorRegistry`,注册 33 字节 secp 公钥的验证者,带注册表地址重启节点,跨边界 | 边界块 319 `valset sourced from C4 oracle (option B)`、`valset_len=1`;块高 335 时 `1005 = 3 × 335` |
 | [`48837588926`](https://github.com/Goinbit/Meritium/actions/runs/48837588926) | 上述全部 + `0x0101` EVM 端到端 | 六个真实选择器经 RPC 返回精确零字;M-09 假选择器 `execution reverted`;其余步骤仍全绿 |
 | [`48907748916`](https://github.com/Goinbit/Meritium/actions/runs/48907748916) | 上述全部 + 0x1004 注册写入→读取往返 | 注册后 `verifyAgent` / `isRegistered` / `getAgentTier` 均为 `0x01`,未注册对照仍为零字;同一运行排放 `588 = 3×196`、注册表边界 `1005 = 3×335` |
-| [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) | 上述全部 + 重启后持久化 | 注册表步骤重启节点/引擎后再次查询,三项仍为 `0x01`,证明 `warm_from_triedb` 恢复了已持久化的 AgentStateTable |
+| [`48913647594`](https://github.com/Goinbit/Meritium/actions/runs/48913647594) | 上述全部 + 重启后持久化 | 注册表步骤重启节点/引擎后再次查询,三项仍为 `0x01`,证明 `warm_from_triedb` 恢复了已持久化的 AgentStateTable(历史静态 0x1004 路径;已由下条取代) |
+| [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641) | M-13 方案 D 真链 E2E(`e864cfa`,21m27s 全绿) | Anvil key #2 nonce 0 部署真实 `AgentRegistry` 到 `0x663F…6602`;`registerAgent` 500 MTC Tier1;`0x0101` 读存储返回 tier=1 / reputation=500 / `verifyAgent=true` / 未注册零字;`setReputationWriter` + `setReputation(750)` 后立即读到 750(13 断言);`devnet.sh down/up` 重启后仍为 tier 1 / 750 |
 
 完整原始输出与失败分析:
 
@@ -55,30 +57,32 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 - [`docs/evidence/2026-12-10-epoch-boundary.md`](../../docs/evidence/2026-12-10-epoch-boundary.md)
 - [`docs/evidence/2026-12-11-agent-precompile.md`](../../docs/evidence/2026-12-11-agent-precompile.md)
 - [`docs/evidence/2026-12-12-agent-registration-e2e.md`](../../docs/evidence/2026-12-12-agent-registration-e2e.md)
+- [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)
+- [`docs/evidence/2026-12-17-m13b-reputation-write-through.md`](../../docs/evidence/2026-12-17-m13b-reputation-write-through.md)
 
 ## 4. 本地零构建门禁
 
 一条命令跑完全部本地检查(缺工具链会显式 SKIP,不会静默通过):
 
 ```bash
-./deploy/scripts/verify-all.sh            # 17 步全绿(offline gates + Rust + Solidity)
-./deploy/scripts/verify-all.sh --quick    # 只跑 offline gates
+./deploy/scripts/verify-all.sh            # 16 步全绿(offline gates + Rust + Solidity)
+./deploy/scripts/verify-all.sh --quick    # 只跑 offline gates(6 PASS / 0 FAIL / 1 SKIP)
 ```
 
 单独执行也可以在仓库根目录逐个跑:
 
 ```bash
-./deploy/scripts/check-mainnet-blockers.sh            # 70 PASS / 0 FAIL
+./deploy/scripts/check-mainnet-blockers.sh            # 72 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
 ./deploy/scripts/check-devnet-chain-config.sh         # 10 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)
-./deploy/scripts/sync-b1-mirror.sh                    # 13 files / 0 drift
+./deploy/scripts/sync-b1-mirror.sh                    # 12 files / 0 drift
 ./deploy/scripts/validate-protocol-manifest.sh        # 跨语言地址/选择器绑定
 ./deploy/scripts/check-key-isolation-readiness.sh     # 本地 4 PASS / 2 WARN;远端未验证
-./deploy/scripts/check-agent-registry-layout.sh       # 10 PASS / 0 FAIL(需 forge)
+./deploy/scripts/check-agent-registry-layout.sh       # 11 PASS / 0 FAIL(需 forge)
 cd contracts && forge test                            # 388 passed / 0 failed
-cd chain/meritium-node && cargo test --lib --tests     # 125 passed / 0 failed
-cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib  # 29 passed / 0 failed
+cd chain/meritium-node && cargo test --lib --tests     # 121 passed / 0 failed
+cd monad-fork/monad-bft && cargo test -p monad-system-calls --lib  # 24 passed / 0 failed
 ```
 
 这些门禁覆盖:主网/测试网 `epoch_length` 无 `1_000_000` workaround、系统发送者
@@ -91,7 +95,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
 2. **多验证者 BFT 与故障节点**未在这些 run 中覆盖;devnet 只有一个验证者,epoch 边界两侧的验证者集都是同一条目。
-3. **AgentRegistry.sol 的 live storage oracle** 尚未接入:解码器已按真实 layout 修正并有单测(run 见 `docs/evidence/2026-12-12-agent-registration-e2e.md`),但 bundle 仍用静态 fixture;主网必须保持 `registrations_enabled=false`(M-13)。
+3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`):`0x0101` 预编译直读 `AgentRegistry` 存储,0x1004 系统交易与过渡分支已删(`monad 0df5e68` / `monad-bft 139801fa`)。但未在公网主网、多验证者或审计过的环境复现;gas 仍待重定价(C++ 与 `chain/precompile/gas.rs` 同步)。
 4. **slash / exit-notice 过滤**未跑过。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。
@@ -101,7 +105,7 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 1. `chain/meritium-node/src/validator_registry.rs`——裸 Solidity storage 解码 slot/offset/动态 bytes/位打包,以及 `Send + Sync` marker 的放置理由。
 2. `monad-fork/monad-bft/monad-node/src/meritium_valset.rs` + `monad-triedb-utils/src/lib.rs::read_valset_at_block`——oracle → FFI → `validators.toml` 三级回退,空集/零质押过滤,以及 mainnet fail-closed。
 3. `monad-fork/monad/category/execution/monad/validate_monad_block.cpp`——每块 3 MTC 相等校验、99:1 协议费、多笔 reward 累计上限。
-4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.cpp`——六个函数/选择器、ABI 编解码、块作用域 `AgentStateTable`;以及 `monad-fork/monad/category/execution/monad/execute_system_transaction.cpp:65-92` 的 0x1004 解析偏移(tier 在 byte 99、reputation 在 130..132)。
-5. `monad-fork/monad-bft/monad-system-calls/src/agent_registration_contract.rs` + `lib.rs`——Rust 侧 0x1004 生产者与验证者 expected-list 的位置一致性(逐位比较,顺序错即失 quorum)。
-6. `chain/meritium-node/src/agent_registration_oracle.rs`——slot 常量与 `AgentInfo` 解码已按真实 layout 修正并有单测,但尚未接入 bundle、未做真链 E2E(M-13)。
+4. `monad-fork/monad/category/execution/ethereum/precompiles_agent.{hpp,cpp}`——六个函数/选择器、ABI 编解码、直读 `AgentRegistry` 存储的槽/偏移/打包字节解码(方案 D);以及 `category/execution/monad/monad_precompiles.cpp` 的 `State &` 拦截与 gas 计费。`execute_system_transaction.cpp` / `validate_system_transaction.cpp` 已删除 0x1004 解析与白名单。
+5. `monad-fork/monad-bft/monad-system-calls/src/lib.rs`——系统交易 expected-list 的 reward/audit/verification 位置一致性(逐位比较,顺序错即失 quorum);0x1004 生产者已删除。
+6. `deploy/scripts/devnet-agent-registry.sh` + `deploy/config/devnet/agent-registry-deployer.key`(公开 Anvil key #2) + `.github/workflows/devnet-smoke.yml`——真链部署/注册/读取/重启断言及冻结地址推导(`0x663F…6602`, nonce 0 from Anvil key #2)。
 7. `deploy/scripts/devnet.sh` / `devnet-registry.sh` / `devnet-agent-precompile.sh`——证据脚本本身是否可能在错误情况下报绿。

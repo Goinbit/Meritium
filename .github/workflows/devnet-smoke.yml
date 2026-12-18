@@ -331,8 +331,8 @@ jobs:
       # M-13 option D: deploy AgentRegistry to the genesis-frozen address the
       # 0x0101 precompile reads (0x663F…6602), register an Agent, and assert
       # that 0x0101 returns the contract-storage values. The earlier 0x0101
-      # step ran before any registry existed and exercised the transitional
-      # AgentStateTable fallback; this step exercises the storage path.
+      # step ran before any registry existed and asserted empty-state zero
+      # words; this step exercises the storage-backed path.
       - name: Deploy AgentRegistry and read it through 0x0101
         run: |
           set -euo pipefail

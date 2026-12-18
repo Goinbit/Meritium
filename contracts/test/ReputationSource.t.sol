@@ -9,9 +9,9 @@ import { ReputationOracle } from "../src/ReputationOracle.sol";
  * @title Where does an Agent's reputation come from? (M-13 / M-13b)
  * @dev Two contracts answer "what is this Agent's reputation?":
  *
- *      - `AgentRegistry.AgentInfo.reputation` — what the 0x1004 registration
- *        oracle decodes and the C++ execution layer copies into
- *        `AgentStateTable`, i.e. what `0x0101.getReputation` returns;
+ *      - `AgentRegistry.AgentInfo.reputation` — read directly from contract
+ *        storage by the C++ 0x0101 precompile (option D), i.e. what
+ *        `0x0101.getReputation` returns;
  *      - `ReputationOracle.getReputation()` — the score the task/reward
  *        contracts use, defaulting to `DEFAULT_REPUTATION` for an Agent that
  *        was never scored.
@@ -25,7 +25,7 @@ import { ReputationOracle } from "../src/ReputationOracle.sol";
  *      stale.
  *
  *      This file pins both halves: the registration-time value, and that every
- *      oracle write reaches the registry word the 0x1004 decoder reads.
+ *      oracle write reaches the registry word the 0x0101 precompile reads.
  */
 contract ReputationSourceTest is Test {
     /// `ReputationOracle.DEFAULT_REPUTATION` — the score of a never-scored Agent.
@@ -104,7 +104,7 @@ contract ReputationSourceTest is Test {
     }
 
     /// M-13b write-through: scoring now moves the registry word, the getter,
-    /// and the oracle together. The registry word is what the 0x1004 decoder
+    /// and the oracle together. The registry word is what the 0x0101 precompile
     /// reads, so the next snapshot emitted cannot be stale.
     function testScoringWritesThroughToTheRegistry() public {
         reputation.updateReputation(agentId, 620);

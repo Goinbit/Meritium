@@ -159,7 +159,7 @@ $MONAD_BFT/target/release/examples/sign-name-record \
 beneficiary = "0xYourFounderWalletAddress"
 node_name = "meritium-validator-N"
 network_name = "meritium-mainnet"      # 或 meritium-devnet
-chain_id = 888                          # 主网 = 888,devnet = 20260401
+chain_id = 888                          # 主网 = 888,devnet = 20260402
 ipc_tx_batch_size = 500
 ipc_max_queued_batches = 6
 ipc_queued_batches_watermark = 3
@@ -172,8 +172,7 @@ audits_enabled = false
 verifications_enabled = false
 threshold_m = 1
 threshold_n = 1
-registrations_enabled = true
-agent_registry_address = "0x230183CefA558f41d463aD04a3BeB4315E6A7737"  # mainnet TBD
+agent_registry_address = "0x663F3ad617193148711d28f5334eE4Ed07016602"  # 创世冻结; 0x0101 预编译按常量直读,此字段仅旧配置兼容
 # C4 option B: 启用链上 ValidatorRegistry oracle
 validator_registry_address = "0xf99b129B2732753fD158eE60Ca622448d46Bd10b"  # mainnet TBD
 

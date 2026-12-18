@@ -52,8 +52,8 @@ use std::{
 
 use alloy_primitives::{Address, B256, U256};
 use monad_system_calls::{
-    agent_audit_contract::AgentAuditEntry, agent_registration_contract::AgentRegistrationEntry,
-    agent_reward_contract::AgentRewardEntry, agent_verification_contract::AgentVerificationEntry,
+    agent_audit_contract::AgentAuditEntry, agent_reward_contract::AgentRewardEntry,
+    agent_verification_contract::AgentVerificationEntry,
 };
 use monad_types::{Epoch, SeqNum};
 
@@ -61,7 +61,6 @@ use meritium_poaw_engine::{
     select_verifiers, AgentTier, PoAWEngine, RewardResult, TaskSubmission, TaskType, VRFEngine,
 };
 
-pub mod agent_registration_oracle;
 pub mod indexer_runner;
 pub mod metrics_exporter;
 pub mod node_bundle;
@@ -2722,63 +2721,6 @@ impl AgentAuditOracle for NoopAgentAuditOracle {
     }
 }
 
-// ----------------------------------------------------------------------------
-// M5 write path: Agent registrations (0x1004)
-// ----------------------------------------------------------------------------
-
-/// Oracle counterpart to the C++ 0x1004 handler. Produces Agent identity
-/// mutations that the proposer injects as system transactions; validators
-/// re-derive the identical list from the same config. Determinism is as
-/// consensus-critical here as it is for rewards.
-pub trait AgentRegistrationOracle: Send + Sync {
-    fn registrations_for_block(
-        &self,
-        seq_num: SeqNum,
-        epoch: Epoch,
-        block_author: Address,
-    ) -> Vec<AgentRegistrationEntry>;
-}
-
-/// Static registration oracle: emits one fixed entry on every block. This is
-/// what the devnet uses to prove the write→read path; repeated registration
-/// of the same (id, wallet, tier, reputation) is idempotent in C++
-/// (`AgentStateTable::register_agent` replaces by id and bumps version).
-#[derive(Debug, Clone, Default)]
-pub struct StaticAgentRegistrationOracle {
-    registrations: Vec<AgentRegistrationEntry>,
-}
-
-impl StaticAgentRegistrationOracle {
-    pub fn new(registrations: Vec<AgentRegistrationEntry>) -> Self {
-        Self { registrations }
-    }
-}
-
-impl AgentRegistrationOracle for StaticAgentRegistrationOracle {
-    fn registrations_for_block(
-        &self,
-        _seq_num: SeqNum,
-        _epoch: Epoch,
-        _block_author: Address,
-    ) -> Vec<AgentRegistrationEntry> {
-        self.registrations.clone()
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct NoopAgentRegistrationOracle;
-
-impl AgentRegistrationOracle for NoopAgentRegistrationOracle {
-    fn registrations_for_block(
-        &self,
-        _seq_num: SeqNum,
-        _epoch: Epoch,
-        _block_author: Address,
-    ) -> Vec<AgentRegistrationEntry> {
-        Vec::new()
-    }
-}
-
 /// Config for [`VrfAgentAuditScheduler`].
 #[derive(Debug, Clone)]
 pub struct AgentAuditConfig {
@@ -4231,7 +4173,6 @@ mod tests {
             std::iter::empty::<AgentRewardEntry>(),
             std::iter::empty::<AgentAuditEntry>(),
             verifications.into_iter(),
-            std::iter::empty(),
         );
 
         let verification_txs: Vec<&SystemTransaction> = txs
@@ -4292,7 +4233,6 @@ mod tests {
             rewards,
             audits.clone(),
             verifications,
-            std::iter::empty(),
         );
 
         // Validate stream ordering: rewards first, audits second,
@@ -4304,7 +4244,6 @@ mod tests {
                 SystemTransaction::AgentRewardTransaction(_) => "reward",
                 SystemTransaction::AgentAuditTransaction(_) => "audit",
                 SystemTransaction::AgentVerificationTransaction(_) => "verify",
-                SystemTransaction::AgentRegistrationTransaction(_) => "register",
             })
             .collect();
 

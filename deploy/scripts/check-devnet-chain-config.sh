@@ -34,6 +34,7 @@ CPP_CHAIN_HPP="monad-fork/monad/category/execution/monad/chain/monad_chain.hpp"
 RUST_CHAIN_CONFIG="monad-fork/monad-bft/monad-chain-config/src/lib.rs"
 RUST_STAKING_CONFIG="monad-fork/monad-bft/monad-chain-config/src/staking_config.rs"
 DEVNET_SH="deploy/scripts/devnet.sh"
+DEVNET_MULTI_SH="deploy/scripts/devnet-multi.sh"
 OVERRIDE="deploy/config/devnet/chain-config.override.toml"
 
 pass=0
@@ -41,16 +42,16 @@ fail=0
 ok()   { pass=$((pass + 1)); printf '[PASS] %s\n' "$1"; }
 bad()  { fail=$((fail + 1)); printf '[FAIL] %s\n' "$1"; }
 
-for f in "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$OVERRIDE"; do
+for f in "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$OVERRIDE"; do
   [[ -f "$f" ]] || { bad "missing $f"; printf '\nSummary: PASS=%d FAIL=%d\n' "$pass" "$fail"; exit 1; }
 done
 
-python3 - "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$OVERRIDE" <<'PY'
+python3 - "$CPP_CHAIN_HPP" "$RUST_CHAIN_CONFIG" "$RUST_STAKING_CONFIG" "$DEVNET_SH" "$DEVNET_MULTI_SH" "$OVERRIDE" <<'PY'
 import re
 import sys
 import tomllib
 
-cpp_hpp, rust_lib, rust_staking, devnet_sh, override_path = sys.argv[1:6]
+cpp_hpp, rust_lib, rust_staking, devnet_sh, devnet_multi_sh, override_path = sys.argv[1:7]
 failures = []
 passes = []
 
@@ -142,6 +143,26 @@ if re.search(r"verify-epoch\)\s*cmd_verify_epoch", script):
     ok("devnet.sh exposes the verify-epoch action")
 else:
     bad("devnet.sh has no verify-epoch dispatch — nothing asserts the boundary path")
+
+# The 3-validator script repeats the same chain id and override wiring. A
+# drift here fails as "the node refuses the override" on a chain CI spent
+# 40 minutes building, so pin it at the same place.
+multi = read(devnet_multi_sh)
+m = re.search(r'CHAIN_ID="\$\{CHAIN_ID:-([0-9]+)\}"', multi)
+multi_devnet = int(m.group(1)) if m else None
+if multi_devnet is not None and multi_devnet == override.get("chain_id"):
+    ok("devnet-multi.sh default CHAIN_ID matches the devnet chain id")
+else:
+    bad(f"devnet-multi.sh default CHAIN_ID={multi_devnet!r} != override chain_id "
+        f"{override.get('chain_id')!r}")
+if "--devnet-chain-config-override" in multi:
+    ok("devnet-multi.sh passes --devnet-chain-config-override to monad-node")
+else:
+    bad("devnet-multi.sh never passes --devnet-chain-config-override")
+if re.search(r"verify-epoch\)\s*cmd_verify_epoch", multi):
+    ok("devnet-multi.sh exposes the verify-epoch action")
+else:
+    bad("devnet-multi.sh has no verify-epoch dispatch — nothing asserts the multi-validator boundary path")
 
 # --------------------------------------------- field set matches the Rust type --
 def struct_fields(source, name):

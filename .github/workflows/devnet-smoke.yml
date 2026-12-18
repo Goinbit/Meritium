@@ -5,6 +5,13 @@ name: Devnet Smoke (boot a chain, read the balances)
 # wait for blocks, then check that each wallet holds exactly what the emission
 # schedule says it should at that height.
 #
+# Then it stops that chain and runs deploy/scripts/devnet-multi.sh: three
+# independent validators with their own BLS + secp256k1 keys, name records and
+# C++ engines, cross-linked through bootstrap peers. With stake 1 each the BFT
+# supermajority threshold is 3 of 3, so every committed block is evidence that
+# all three nodes agreed. That job must also cross three epoch boundaries with
+# a 3-member validator set and show distinct proposers and voters.
+#
 # Why this exists as its own workflow: nothing else in CI ever runs the chain.
 # Every claim of the form "the emission schedule is enforced at runtime" rests
 # on either a test binary or a script that has never been executed. This is the
@@ -48,7 +55,7 @@ concurrency:
 
 jobs:
   boot:
-    name: Single-validator devnet + emission check
+    name: Single- and 3-validator devnet smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -167,11 +174,15 @@ jobs:
           sudo sync
           echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
           echo 1 | sudo tee /proc/sys/vm/compact_memory >/dev/null 2>&1 || true
-          sudo sysctl -w vm.nr_hugepages=1024 >/dev/null
+          # Three C++ engines coexist here. Each maps ~150 x 2 MiB huge pages
+          # (256 MiB write buffers + 32 MiB read buffers + small RO contexts);
+          # 2048 pages gives ~4.5x headroom. Keep the hard floor at 1024 so the
+          # run cannot drift into an mmap failure halfway through.
+          sudo sysctl -w vm.nr_hugepages=2048 >/dev/null
           grep -E 'HugePages_(Total|Free)' /proc/meminfo
           pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
-          if [ "${pages:-0}" -lt 512 ]; then
-            echo "::error::only ${pages:-0} huge pages (need >=512); runner memory fragmentation, not a code failure — re-run"
+          if [ "${pages:-0}" -lt 1024 ]; then
+            echo "::error::only ${pages:-0} huge pages (need >=1024 for 3 engines); runner memory fragmentation, not a code failure — re-run"
             exit 1
           fi
 
@@ -216,7 +227,8 @@ jobs:
           CARGO_BUILD_JOBS: 2
           CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: |
-          cargo build --release -p monad-node -p monad-rpc
+          cargo build --release -p monad-node -p monad-rpc -p monad-keystore
+          cargo build --release -p monad-peer-discovery --example sign-name-record
 
       - name: Locate binaries and pick a data directory
         run: |
@@ -232,7 +244,9 @@ jobs:
           mpt_bin="$(find_bin monad-mpt "$PWD/monad-fork/monad/build")"
           node_bin="$PWD/monad-fork/monad-bft/target/release/monad-node"
           rpc_bin="$PWD/monad-fork/monad-bft/target/release/monad-rpc"
-          for b in "$node_bin" "$rpc_bin"; do
+          keystore_bin="$PWD/monad-fork/monad-bft/target/release/monad-keystore"
+          sign_bin="$PWD/monad-fork/monad-bft/target/release/examples/sign-name-record"
+          for b in "$node_bin" "$rpc_bin" "$keystore_bin" "$sign_bin"; do
             [ -x "$b" ] || { echo "::error::$b missing" >&2; exit 1; }
           done
           # The triedb is created at a 512 GiB logical size; the runner's /mnt
@@ -254,9 +268,12 @@ jobs:
             echo "MONAD_MPT_BIN=$mpt_bin"
             echo "MONAD_NODE_BIN=$node_bin"
             echo "MONAD_RPC_BIN=$rpc_bin"
+            echo "MONAD_KEYSTORE_BIN=$keystore_bin"
+            echo "SIGN_NAME_RECORD_BIN=$sign_bin"
             echo "DEVNET_DIR=$data"
+            echo "DEVNET_MULTI_DIR=${data}-multi"
           } >> "$GITHUB_ENV"
-          ls -lh "$monad_bin" "$mpt_bin" "$node_bin" "$rpc_bin"
+          ls -lh "$monad_bin" "$mpt_bin" "$node_bin" "$rpc_bin" "$keystore_bin" "$sign_bin"
           df -h / /mnt 2>/dev/null || df -h /
 
       - name: Show what the loader sees
@@ -380,6 +397,68 @@ jobs:
             ${{ env.DEVNET_DIR }}/config/node.toml
           if-no-files-found: warn
 
+      - name: Stop the single-validator devnet
+        run: ./deploy/scripts/devnet.sh down
+
+      # M-06 multi-validator half: three independent validators, each with its
+      # own BLS + secp256k1 key, signed name record, triedb/ledger, sockets and
+      # C++ execution engine, cross-linked through [bootstrap] peers. Equal
+      # stake 1 each means the supermajority threshold is 2*3/3 + 1 = 3, so a
+      # committed QC necessarily carries all three signatures.
+      - name: Boot the 3-validator devnet
+        env:
+          WAIT_SECONDS: '600'
+        run: |
+          set -euo pipefail
+          sudo prlimit --pid $$ --memlock=unlimited:unlimited
+          ulimit -l
+          mkdir -p "$DEVNET_MULTI_DIR/logs"
+          DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh up \
+            2>&1 | tee "$DEVNET_MULTI_DIR/logs/boot.log"
+          DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh verify \
+            2>&1 | tee "$DEVNET_MULTI_DIR/logs/verify.log"
+
+      # Cross three epoch boundaries with the 3-validator set and assert the
+      # per-node JSON logs show: a full 3-member validator set read at every
+      # boundary, fallback_len=3, and all three validators proposing and voting.
+      - name: 3 validators cross three epoch boundaries
+        env:
+          EPOCH_WAIT_SECONDS: '900'
+        run: |
+          set -euo pipefail
+          DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh verify-epoch \
+            2>&1 | tee "$DEVNET_MULTI_DIR/logs/epoch.log"
+
+      - name: Multi-validator status after the run
+        if: always()
+        run: |
+          set -uo pipefail
+          status="$(DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh status || true)"
+          printf '%s\n' "$status"
+          nodes="$(printf '%s\n' "$status" | grep -c 'monad-node=pid' || true)"
+          rpc="$(printf '%s\n' "$status" | grep -c 'monad-rpc (RPC .*): pid' || true)"
+          echo "node pairs reported running: $nodes/3; monad-rpc: $rpc/1"
+          if [[ "$nodes" != "3" || "$rpc" != "1" ]]; then
+            echo "::error::devnet-multi.sh status did not see all 3 node pairs and the RPC process"
+            exit 1
+          fi
+
+      - name: Upload multi-validator logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: devnet-multi-smoke-logs
+          # Configs only: never upload id-secp / id-bls. The devnet keys are
+          # deterministic public test keys, but artifacts are public forever.
+          path: |
+            ${{ env.DEVNET_MULTI_DIR }}/logs/
+            ${{ env.DEVNET_MULTI_DIR }}/node-*/logs/
+            ${{ env.DEVNET_MULTI_DIR }}/node-*/config/node.toml
+            ${{ env.DEVNET_MULTI_DIR }}/node-*/config/validators.toml
+          if-no-files-found: warn
+
       - name: Stop the devnet
         if: always()
-        run: ./deploy/scripts/devnet.sh down || true
+        run: |
+          ./deploy/scripts/devnet.sh down || true
+          DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh down || true

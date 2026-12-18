@@ -198,6 +198,18 @@ jobs:
         run: cd contracts && forge build
 
       # M-13 option D: the C++ 0x0101 precompile reads AgentRegistry storage
+      # by raw slot. Its constants live in the monad fork submodule, which this
+      # job intentionally does not clone (see the selective-init note above).
+      # Fetch just the pinned header blob at the submodule gitlink SHA so the
+      # layout gate checks the exact C++ revision the parent commit points to.
+      - name: Fetch pinned 0x0101 precompile header for layout gate
+        run: |
+          sha="$(git rev-parse HEAD:monad-fork/monad)"
+          mkdir -p monad-fork/monad/category/execution/ethereum
+          curl -fsSL "https://raw.githubusercontent.com/Goinbit/monad/${sha}/category/execution/ethereum/precompiles_agent.hpp" \
+            -o monad-fork/monad/category/execution/ethereum/precompiles_agent.hpp
+
+      # M-13 option D: the C++ 0x0101 precompile reads AgentRegistry storage
       # by raw slot. Its constants must match the compiled layout, not a comment.
       - name: AgentRegistry storage-layout gate
         run: ./deploy/scripts/check-agent-registry-layout.sh

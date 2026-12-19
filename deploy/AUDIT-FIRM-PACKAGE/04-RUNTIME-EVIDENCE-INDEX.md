@@ -54,6 +54,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`50255917568`](https://github.com/Goinbit/Meritium/actions/runs/50255917568) | M-13 方案 D 删除 0x1004/过渡分支后的最终 devnet 复验(`5af585e` / monad `c71f5f3`,全绿) | 空态 `0x0101` 六选择器零字 + M-09 假选择器 revert;三次 epoch 边界;真实 `ValidatorRegistry`;`AgentRegistry` 部署/`registerAgent`/读存储/写 750/`devnet.sh down/up` 重启保留(tier 1 / reputation 750) |
 | [`50262301164`](https://github.com/Goinbit/Meritium/actions/runs/50262301164) | M-13 gas/manifest 后最终 devnet 复验(`2c5e6d6`,全绿) | 空态六选择器零字 + M-09 假选择器 revert;三次 epoch 边界;真实 `ValidatorRegistry`;`AgentRegistry` 部署/`registerAgent`/读存储/写 750/重启保留;13 项 `0x0101` 断言在注册后/写 750 后/重启后各跑一遍 |
 | [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) | 2026-12-18 3 验证者 devnet(`b7da177`,全绿,单+多验证者各一步) | `devnet-multi.sh` 起 3 个独立验证者(各自 BLS+secp 密钥、签名 name record、triedb/ledger/socket、C++ 引擎;3-of-3 阈值)。块 49 `147 MTC = 3 × 49`,5s 内 36→49;块 195 时 3 次边界读取(63/127/191)每节点日志各含全部 3 secp + 3 BLS 公钥、`fallback_len=3`、`received validator set data`,每节点看到 3/3 验证者的 proposal/vote 作者,`585 MTC = 3 × 195`,3 节点进程对 + RPC 存活。单验证者半程仍全绿 |
+| [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) | 2026-12-18 注册表驱动成员变更(`b599638`,全绿,26m22s) | 在 3 验证者 devnet 部署 `ValidatorRegistry(64, deployer)` 到 `0x8464135c8F25Da09e49BC8782676a84730C318bC`,用公开 Anvil keys #1..#4 注册 3 在线节点 + 1 离线 spare(各 5000 MTC,4 笔 `register` 回执成功);三节点 `node.toml` 带 `validator_registry_address` 并重启保留链数据。边界块 255(epoch 5)三节点都安装 `valset_len=4`,triedb 读取含全部 4 secp+4 BLS 公钥;3 在线 stake 15000 > 4 成员阈值 13334,链继续出块,spare 从未 propose/vote。`requestExit()` 后 `exitsAtEpoch=6`,边界块 319(epoch 6)三节点安装 `valset_len=3`,spare `03c71816…0ea0cea3` 消失。块 332 仍 `996 MTC = 3 × 332`(Agent 各 197.208,Fund 9.96),5s 内 325→332,3 节点进程对 + RPC 存活 |
 
 完整原始输出与失败分析:
 
@@ -65,6 +66,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 - [`docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md`](../../docs/evidence/2026-12-17-m13-option-d-precompile-reads-registry.md)
 - [`docs/evidence/2026-12-17-m13b-reputation-write-through.md`](../../docs/evidence/2026-12-17-m13b-reputation-write-through.md)
 - [`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](../../docs/evidence/2026-12-18-m06-multi-validator-devnet.md)
+- [`docs/evidence/2026-12-18-m06-registry-membership-change.md`](../../docs/evidence/2026-12-18-m06-registry-membership-change.md)
 
 ## 4. 本地零构建门禁
 
@@ -100,9 +102,9 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 以下事项**没有**运行证据,不要把它们当成已验证事实:
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
-2. **多验证者 BFT 仅在单机 devnet 验证到 3-of-3 范围**:run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者(独立密钥/name record/triedb/C++ 引擎)跨 3 次 64 块边界并观察到 3/3 proposer/voter,但仍是同机 loopback、全部在线(无故障/离线节点或分区证据)、每次边界安装同一个 3 成员 fallback 集合(未配置注册表,无成员增删/退出切换)、无 slash/exit-notice 过滤、无 50,000 块公开测试网/主网。历史单验证者 run 的边界集合只有一条。
+2. **多验证者 BFT 仅在单机 devnet 验证到 3-of-3 与注册表成员切换范围**:run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者(独立密钥/name record/triedb/C++ 引擎)跨 3 次 64 块边界并观察到 3/3 proposer/voter;run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 部署真实 `ValidatorRegistry` 注册 3 在线 + 1 离线 spare,边界块 255 三节点安装 4 成员集合(3 在线仍满足 15000 > 13334 阈值,链继续出块),`requestExit()`/`exitsAtEpoch=6` 后边界块 319 三节点缩回 3 成员,块 332 时 `996 MTC = 3 × 332`。但仍是同机 loopback、3 个在线验证者全程在线(未对曾投票成员故障注入/分区)、未调用 `slash()`、无 50,000 块公开测试网/主网、无多机/物理密钥隔离或第三方审计。历史单验证者 run 的边界集合只有一条。
 3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`;删除 0x1004/过渡分支后复验 `50262301164` + Build Evidence `50262296105`):`0x0101` 预编译直读 `AgentRegistry` 存储(`StateAgentStorageReader` 先 `account_exists`,未部署返回零字),0x1004 系统交易与过渡分支已删(`monad 0df5e68`/`c71f5f3`, `monad-bft 139801fa`)。gas 已重定价为 4700/2600(`monad ba43936` + `chain/precompile/gas.rs`),协议 manifest 已切 devnet 20260402 并移除 0x1004(`2c5e6d6`)。但未在公网主网、多验证者或审计过的环境复现。
-4. **slash / exit-notice 过滤**未跑过。
+4. **`slash()` 过滤**未跑过;`requestExit()` / `exitsAtEpoch` 退出过滤已在单机 devnet run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 观测到(4→3 成员),但不是恶意/故障 slash,也不是公开网络。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。
 

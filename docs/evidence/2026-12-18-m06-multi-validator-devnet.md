@@ -139,9 +139,13 @@ throwaway keys under `$DEVNET_DIR`; `check-no-keystores.sh` passes.
 - **No validator-set membership change**: every boundary installs the same
   3-member fallback set; no validator was added, removed, exited or slashed.
 - **No slash / exit-notice filtering** (still untested).
-- **No on-chain registry-sourced multi-validator boundary**: this devnet has
-  no `validator_registry_address` and no deployed `ValidatorRegistry`; the
-  fallback path served the sets (`valset sourced from C4 oracle` = 0).
+- **No on-chain registry-sourced multi-validator boundary in this run**: this
+  devnet had no `validator_registry_address` and no deployed
+  `ValidatorRegistry`; the fallback path served the sets
+  (`valset sourced from C4 oracle` = 0). A follow-up run,
+  [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428),
+  attached a registry and changed membership 3 → 4 → 3; see
+  [`2026-12-18-m06-registry-membership-change.md`](2026-12-18-m06-registry-membership-change.md).
 - **No 50,000-block epoch** on a public testnet/mainnet, no multi-machine
   network (H-05), no physical key separation (H-02), no third-party audit.
 

@@ -79,10 +79,11 @@ log()  { printf '[multi-registry] %s\n' "$*"; }
 warn() { printf '[multi-registry] WARNING: %s\n' "$*" >&2; }
 die()  { printf '[multi-registry] ERROR: %s\n' "$*" >&2; exit 1; }
 
-registry_file() { printf '%s/config/validator-registry-address' "$DEVNET_DIR"; }
-spare_tsv()     { printf '%s/registry-spare.tsv' "$DEVNET_DIR"; }
-operators_tsv() { printf '%s/registry-operators.tsv' "$DEVNET_DIR"; }
-spare_dir()     { printf '%s/registry-spare' "$DEVNET_DIR"; }
+registry_file()  { printf '%s/config/validator-registry-address' "$DEVNET_DIR"; }
+spare_tsv()      { printf '%s/registry-spare.tsv' "$DEVNET_DIR"; }
+operators_tsv()  { printf '%s/registry-operators.tsv' "$DEVNET_DIR"; }
+history_file()   { printf '%s/registry-history.tsv' "$DEVNET_DIR"; }
+spare_dir()      { printf '%s/registry-spare' "$DEVNET_DIR"; }
 
 rpc() {
   local method="$1"; shift
@@ -181,6 +182,20 @@ except Exception:
     sleep 1
   done
   die "no receipt for transaction $hash after 180s"
+}
+
+tx_block() {
+  local hash="$1" out
+  out="$(rpc eth_getTransactionReceipt "[\"$hash\"]" | python3 -c '
+import json, sys
+try:
+    r = json.load(sys.stdin).get("result") or {}
+    bn = r.get("blockNumber", "")
+    print(int(bn, 16) if bn else "")
+except Exception:
+    pass
+' 2>/dev/null || true)"
+  printf '%s' "$out"
 }
 
 # Sends a transaction with an explicit nonce, waits for a successful receipt,
@@ -310,7 +325,13 @@ cmd_deploy() {
   log "deploying ValidatorRegistry(epoch_length=$epoch, slashManager=$dep_addr) at nonce $nonce -> $address"
 
   tx="$(send_and_wait "$dep_key" "$nonce" 5000000 "" --create "${bytecode}${constructor}")"
-  log "deployment tx $tx"
+  local deploy_block hist
+  deploy_block="$(tx_block "$tx")"
+  [[ "$deploy_block" =~ ^[0-9]+$ ]] \
+    || die "could not read deployment block for tx $tx"
+  hist="$(history_file)"
+  printf 'deploy\t%s\n' "$deploy_block" > "$hist"
+  log "deployment tx $tx at block $deploy_block"
 
   deadline=$(( $(date +%s) + 120 ))
   code=""
@@ -352,8 +373,14 @@ cmd_deploy() {
     fi
     [[ "$stake" == "$MIN_STAKE_WEI" ]] \
       || die "operator $idx stake is '$stake', expected $MIN_STAKE_WEI after tx $tx"
-    log "registered operator $idx (tx $tx)"
+    local reg_block
+    reg_block="$(tx_block "$tx")"
+    [[ "$reg_block" =~ ^[0-9]+$ ]] \
+      || die "could not read registration block for operator $idx tx $tx"
+    printf 'op\t%s\t%s\t%s\t%s\n' "$idx" "$reg_block" "$secp" "$bls" >> "$hist"
+    log "registered operator $idx (tx $tx at block $reg_block)"
   done < "$(operators_tsv)"
+  chmod 600 "$hist"
 
   # Only publish the address after every registration landed: `attach` trusts
   # this file, and a partial registry would make the nodes install a set with
@@ -363,6 +390,121 @@ cmd_deploy() {
   printf '%s\n' "$address" > "$(registry_file)"
   chmod 600 "$(registry_file)"
   log "registry ready at $address with $((NODE_COUNT + 1)) operators (one is the offline spare)"
+}
+
+# Pre-registry epoch boundaries were committed with the boot-time fallback
+# set (3 live identities, stake 1). The registry contract is deployed and
+# populated while the chain is still running, so a boundary block may land in
+# the middle of registration (e.g. only 3 of 4 operators registered). On the
+# next restart the BFT node replays that boundary block and re-reads the
+# registry at that historical block. If the locked epoch entry in
+# validators.toml was written from the fallback set while the registry already
+# had a partial/complete membership, ValidatorsEpochMapping::insert panics on
+# the stake/membership mismatch. Align each locked epoch in validators.toml
+# with the exact set the oracle reconstructs at that boundary block, using the
+# recorded deploy/register block numbers (registry-history.tsv).
+align_locked_validators_toml() {
+  local i forkpoint validators epoch_len
+  local hist
+  hist="$(history_file)"
+  [[ -f "$hist" ]] || die "missing $hist — run '$0 deploy' first"
+  epoch_len="$(epoch_length)"
+  for i in $(seq 1 "$NODE_COUNT"); do
+    forkpoint="$DEVNET_DIR/node-$i/config/forkpoint.genesis.toml"
+    validators="$DEVNET_DIR/node-$i/config/validators.toml"
+    [[ -f "$forkpoint" ]] || die "missing $forkpoint"
+    [[ -f "$validators" ]] || die "missing $validators"
+    python3 - "$forkpoint" "$validators" "$hist" "$epoch_len" "$i" <<'PY'
+import os, sys, tomllib
+
+forkpoint_path, validators_path, history_path, epoch_len_s, node_label = sys.argv[1:6]
+epoch_len = int(epoch_len_s)
+
+deploy_block = None
+ops = []
+for line in open(history_path):
+    parts = line.rstrip("\n").split("\t")
+    if not parts or not parts[0]:
+        continue
+    if parts[0] == "deploy" and len(parts) >= 2:
+        deploy_block = int(parts[1])
+    elif parts[0] == "op" and len(parts) >= 5:
+        ops.append({"idx": int(parts[1]), "block": int(parts[2]),
+                    "secp": parts[3], "bls": parts[4]})
+if deploy_block is None:
+    raise SystemExit("FAIL: registry-history.tsv has no deploy block")
+
+try:
+    fp = tomllib.load(open(forkpoint_path, "rb"))
+    locked_epochs = sorted(int(e["epoch"]) for e in fp.get("validator_sets", []))
+    vc = tomllib.load(open(validators_path, "rb"))
+    existing = {int(s["epoch"]): s["validators"] for s in vc.get("validator_sets", [])}
+except Exception as exc:
+    raise SystemExit(f"FAIL: cannot parse {forkpoint_path}/{validators_path}: {exc}")
+
+def canon(v):
+    v = str(v).strip().lower()
+    return v[2:] if v.startswith("0x") else v
+
+def hex_stake(value):
+    if isinstance(value, int):
+        n = value
+    else:
+        n = int(str(value), 0)
+    return "0x%x" % n
+
+sets = {}
+for epoch, entries in existing.items():
+    sets[epoch] = [
+        {"node_id": e["node_id"], "stake": hex_stake(e["stake"]),
+         "cert_pubkey": e["cert_pubkey"]}
+        for e in entries
+    ]
+
+for epoch in locked_epochs:
+    # Boundary block that locks this epoch: (epoch - 2) * L + (L - 1).
+    boundary = (epoch - 2) * epoch_len + (epoch_len - 1)
+    if deploy_block > boundary:
+        # Registry had no code in that block's state: oracle falls through to
+        # the validators.toml entry already recorded for this epoch.
+        continue
+    # Operator register() is visible in the boundary block's post-state once
+    # its transaction block <= boundary; registeredAtEpoch is in effect by the
+    # time the boundary locks this epoch.
+    active = sorted(
+        (op for op in ops if op["block"] <= boundary),
+        key=lambda op: canon(op["secp"]),
+    )
+    if not active:
+        # Registry deployed but still empty at this historical block: oracle
+        # returns EmptyRegistry and falls back to the existing set.
+        continue
+    sets[epoch] = [
+        {"node_id": op["secp"], "stake": "0x10f0cf064dd59200000",
+         "cert_pubkey": op["bls"]}
+        for op in active
+    ]
+    print(f"[multi-registry] node-{node_label} validators.toml epoch {epoch}: "
+          f"aligned to registry-at-block-{boundary} set ({len(active)} members, stake 5000 MTC)")
+
+out = []
+for epoch in sorted(sets):
+    out += ["[[validator_sets]]", f"epoch = {epoch}", ""]
+    for e in sets[epoch]:
+        out += [
+            "[[validator_sets.validators]]",
+            f'node_id = "{e["node_id"]}"',
+            f'stake = "{e["stake"]}"',
+            f'cert_pubkey = "{e["cert_pubkey"]}"',
+            "",
+        ]
+tmp = validators_path + ".align.tmp"
+with open(tmp, "w") as f:
+    f.write("\n".join(out))
+os.replace(tmp, validators_path)
+PY
+    chmod 600 "$validators"
+  done
 }
 
 cmd_attach() {
@@ -386,6 +528,9 @@ cmd_attach() {
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
     "$MULTI_SH" down
+  # Chain is now stopped and forkpoint.genesis.toml is final for this boot;
+  # reconcile locked epoch sets before consensus replays historical boundaries.
+  align_locked_validators_toml
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
     "$MULTI_SH" up

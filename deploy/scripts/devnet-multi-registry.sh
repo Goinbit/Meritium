@@ -25,18 +25,20 @@
 #      the registry, including the spare key. The N live stakes (5000 MTC each)
 #      exceed the N/(N+1) supermajority threshold, so the chain keeps
 #      committing with the spare offline (exercising missing-leader rounds).
-#   5. Stop node N (a live member of the N-member fallback set): with N=3 the
-#      equal-stake threshold requires all 3, so production stalls; restart it
-#      against the same chain data and confirm production resumes. This is a
-#      control/restart check, not fault tolerance.
+#   5. Wait for the N-member set locked at the boundary to become the active
+#      consensus epoch (boundary + epoch_start_delay rounds), then stop node N:
+#      with N=3 the equal-stake threshold requires all 3, so production stalls;
+#      restart it against the same chain data and confirm production resumes.
+#      This is a control/restart check, not fault tolerance.
 #   6. Call requestExit() for the spare. At a later boundary its exitsAtEpoch
 #      makes the oracle filter it out, and every node installs the N-member set
 #      again.
 #   7. Call slash(operator_N, 1 wei, ...) from the deployer (the registry's
 #      slashManager). Its stake drops below MIN_STAKE and slash() sets
 #      exitsAtEpoch, so the next boundary installs an N-1 member set on every
-#      node. Stop node N after it is excluded: the remaining live members keep
-#      producing blocks; restart it and re-check emission.
+#      node. Wait for that epoch to become active, then stop node N after it is
+#      excluded: the remaining live members keep producing blocks; restart it
+#      and re-check emission.
 #   8. The exact emission equality is re-checked at the end.
 #
 # All keys are public devnet test keys with no security value. Never use this
@@ -106,6 +108,11 @@ except Exception:
 epoch_length() {
   python3 -c 'import sys,tomllib
 print(tomllib.load(open(sys.argv[1], "rb"))["epoch_length"])' "$OVERRIDE"
+}
+
+epoch_start_delay() {
+  python3 -c 'import sys,tomllib
+print(tomllib.load(open(sys.argv[1], "rb"))["epoch_start_delay"])' "$OVERRIDE"
 }
 
 parse_keystore_pubkey() {
@@ -719,15 +726,33 @@ wait_stage() {
   die "timed out after ${WAIT_SECONDS}s waiting for a registry-sourced ${label} validator set"
 }
 
+wait_epoch_active() {
+  local boundary="$1" delay="$2" label="$3" target h deadline
+  target=$(( boundary + delay + 2 ))
+  deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  h=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    h="$(block_number || true)"
+    [[ "$h" =~ ^[0-9]+$ && "$h" -ge "$target" ]] && break
+    sleep 2
+  done
+  [[ "$h" =~ ^[0-9]+$ && "$h" -ge "$target" ]] \
+    || die "chain did not reach block $target to activate the $label set locked at $boundary (last height ${h:-unavailable})"
+  log "chain reached block $h (>= boundary $boundary + epoch_start_delay $delay): $label set is active in consensus"
+}
+
 cmd_verify() {
   require_rpc_tools
   local address grown_out cutoff spare_idx spare_key spare_addr nonce tx exits
-  local deadline shrunk_out target_idx target_key target_addr dep_key dep_addr dep_nonce
-  local slash_tx slash_cutoff expected_stake stake total_slashed slashed_out slashed_block
+  local deadline shrunk_out shrunk_block target_idx target_key target_addr dep_key dep_addr dep_nonce
+  local epoch_delay slash_tx slash_cutoff expected_stake stake total_slashed slashed_out slashed_block
   local h_stall_a h_stall_b h_resume h_removed_a h_removed_b
   address="$(cat "$(registry_file)" 2>/dev/null || true)"
   [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] \
     || die "no registry address in $(registry_file) — run '$0 deploy' first"
+  epoch_delay="$(epoch_start_delay)"
+  [[ "$epoch_delay" =~ ^[0-9]+$ ]] \
+    || die "could not read epoch_start_delay from $OVERRIDE"
 
   log "waiting for every node to install a $((NODE_COUNT + 1))-member registry set at a boundary"
   grown_out="$(wait_stage grown 0 "grown")"
@@ -756,6 +781,9 @@ cmd_verify() {
 
   shrunk_out="$(wait_stage shrunk "$cutoff" "shrunk")"
   printf '%s\n' "$shrunk_out"
+  shrunk_block="$(printf '%s\n' "$shrunk_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1)"
+  [[ "$shrunk_block" =~ ^[0-9]+$ ]] || die "could not read shrunk boundary block from verifier output"
+  wait_epoch_active "$shrunk_block" "$epoch_delay" "$NODE_COUNT-member"
 
   log "checking emission equality and process liveness after the set shrank"
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
@@ -841,6 +869,7 @@ cmd_verify() {
   printf '%s\n' "$slashed_out"
   slashed_block="$(printf '%s\n' "$slashed_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1)"
   [[ "$slashed_block" =~ ^[0-9]+$ ]] || die "could not read slashed boundary block from verifier output"
+  wait_epoch_active "$slashed_block" "$epoch_delay" "$((NODE_COUNT - 1))-member"
 
   log "checking emission equality and process liveness after slash filtered node-$target_idx out"
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
@@ -888,7 +917,7 @@ cmd_verify() {
   echo "  live validators        : $NODE_COUNT (stake 5000 MTC each, registered on-chain)"
   echo "  spare validator        : offline, registered then requestExit()"
   echo "  grown boundary block   : $cutoff ($((NODE_COUNT + 1))-member set installed)"
-  echo "  shrunk boundary block  : $(printf '%s\n' "$shrunk_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1) ($NODE_COUNT-member set installed)"
+  echo "  shrunk boundary block  : $shrunk_block ($NODE_COUNT-member set installed)"
   echo "  slash tx               : $slash_tx"
   echo "  slashed operator       : $target_addr (node-$target_idx, stake $stake, exitsAtEpoch=$exits)"
   echo "  slashed boundary block : $slashed_block ($((NODE_COUNT - 1))-member set installed; node-$target_idx key filtered out)"

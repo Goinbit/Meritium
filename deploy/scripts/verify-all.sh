@@ -15,12 +15,14 @@
 #   * a running devnet (`devnet.sh up`, the 0x0101 E2E, `devnet-multi.sh`) —
 #     needs Linux x86-64 with AVX2 and huge pages; verified by
 #     `.github/workflows/devnet-smoke.yml` (e.g. run 50326851428 for the
-#     3-validator registry-sourced membership-change devnet);
+#     3-validator registry-sourced membership change and run 50439433958 for
+#     slash() filtering, restart recovery and excluded-node offline);
 #   * the C++ execution engine and `monad-node` — Linux-only build, verified by
 #     `.github/workflows/build-evidence.yml`;
 #   * third-party audit, physical key custody (H-02), active-voter fault/partition
-#     tolerance, slash filtering, or a public-network 50,000-block epoch (M-06
-#     stays PARTIAL after the single-host 3-validator registry run).
+#     tolerance inside a >2/3 quorum, multi-machine topology (H-05), or a
+#     public-network 50,000-block epoch (M-06 stays PARTIAL after the single-host
+#     3-validator registry runs).
 #
 # Exit: 0 only if every required step passed. SKIPs are printed, not hidden.
 # -----------------------------------------------------------------------------
@@ -163,6 +165,7 @@ fi
 
 printf 'All required local checks passed.\n'
 printf 'Still NOT verified here: running devnet E2E and registry-driven membership-change\n'
-printf 'boundaries (CI Devnet Smoke), C++/monad-node build (CI Build Evidence),\n'
-printf 'active-voter fault tolerance, slash filtering, public-network 50k epochs,\n'
-printf 'third-party audit, physical key custody.\n'
+printf 'boundaries plus slash/restart/offline recovery (CI Devnet Smoke), C++/monad-node\n'
+printf 'build (CI Build Evidence), active-voter fault tolerance in a >2/3 quorum,\n'
+printf 'multi-machine topology, public-network 50k epochs, third-party audit,\n'
+printf 'physical key custody.\n'

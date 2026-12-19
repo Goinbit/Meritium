@@ -256,6 +256,12 @@ registry_requirements = {
     "membership grow/exit/shrink verification": (
         "requestExit()" in registry_sh and "registry_log_check" in registry_sh
         and "valset_len" in registry_sh),
+    "live-member stop and restart recovery": (
+        "stop-node" in registry_sh and "start-node" in registry_sh
+        and "stop-node)" in multi and "start-node)" in multi),
+    "slash() filtering and excluded-member offline check": (
+        "slash(address,uint128,string)" in registry_sh and "totalSlashed" in registry_sh
+        and 'mode == "slashed"' in registry_sh and "h_removed_b" in registry_sh),
 }
 for label, present in registry_requirements.items():
     if present:

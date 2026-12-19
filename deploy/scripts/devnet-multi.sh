@@ -9,6 +9,8 @@
 #   ./deploy/scripts/devnet-multi.sh status       height + per-node processes
 #   ./deploy/scripts/devnet-multi.sh logs         tail every node's logs
 #   ./deploy/scripts/devnet-multi.sh down         graceful stop
+#   ./deploy/scripts/devnet-multi.sh stop-node N  stop one node, keep chain data
+#   ./deploy/scripts/devnet-multi.sh start-node N restart one node, append logs
 #   ./deploy/scripts/devnet-multi.sh reset        wipe chain data and start over
 #   ./deploy/scripts/devnet-multi.sh seed         write configs/keys, do not start
 #
@@ -532,60 +534,83 @@ init_chain() {
   done
 }
 
-start_all() {
-  local i ndir cfg statesync mempool control p2p auth
-  for i in $(seq 1 "$NODE_COUNT"); do
-    ndir="$(node_dir "$i")"
-    cfg="$(node_cfg "$i")"
-    statesync="$(sock_path "n${i}-statesync.sock")"
-    mempool="$(sock_path "n${i}-mempool.ipc")"
-    control="$(sock_path "n${i}-control.ipc")"
-    rm -f "$statesync" "$mempool" "$control"
+# Start one node's consensus process. `append=1` preserves the existing log so
+# a restarted node's epoch-boundary events remain in one audit trail; fresh
+# boots truncate (append=0).
+start_node_consensus() {
+  local i="$1" append="${2:-0}" ndir cfg statesync mempool control
+  ndir="$(node_dir "$i")"
+  cfg="$(node_cfg "$i")"
+  statesync="$(sock_path "n${i}-statesync.sock")"
+  mempool="$(sock_path "n${i}-mempool.ipc")"
+  control="$(sock_path "n${i}-control.ipc")"
+  rm -f "$statesync" "$mempool" "$control"
 
+  if [[ "$append" == "1" ]]; then
+    printf '\n--- node-%s monad-node restarted at %s ---\n' "$i" "$(date -u +%FT%TZ)" \
+      >> "$ndir/logs/monad-node.log"
+  else
     : > "$ndir/logs/monad-node.log"
-    : > "$ndir/logs/monad-exec.log"
-    log "node-$i: starting monad-node (p2p $(node_p2p_port "$i")/auth $(node_auth_port "$i"))"
-    RUST_LOG="$RUST_LOG_FILTER" nohup "$MONAD_NODE_BIN" \
-        --bls-identity  "$ndir/config/id-bls" \
-        --secp-identity "$ndir/config/id-secp" \
-        --node-config   "$cfg" \
-        --forkpoint-config "$ndir/config/forkpoint.genesis.toml" \
-        --validators-path  "$ndir/config/validators.toml" \
-        --wal-path      "$ndir/data/wal" \
-        --ledger-path   "$ndir/data/ledger" \
-        --mempool-ipc-path "$mempool" \
-        --triedb-path   "$ndir/triedb/" \
-        --control-panel-ipc-path "$control" \
-        --statesync-ipc-path "$statesync" \
-        --persisted-peers-path "$ndir/data/peers.json" \
-        --devnet-chain-config-override "$ndir/config/chain-config.override.toml" \
-        > "$ndir/logs/monad-node.log" 2>&1 &
-    echo $! > "$(node_pidfile "$i" monad-node)"
+  fi
+  log "node-$i: starting monad-node (p2p $(node_p2p_port "$i")/auth $(node_auth_port "$i"))"
+  RUST_LOG="$RUST_LOG_FILTER" nohup "$MONAD_NODE_BIN" \
+      --bls-identity  "$ndir/config/id-bls" \
+      --secp-identity "$ndir/config/id-secp" \
+      --node-config   "$cfg" \
+      --forkpoint-config "$ndir/config/forkpoint.genesis.toml" \
+      --validators-path  "$ndir/config/validators.toml" \
+      --wal-path      "$ndir/data/wal" \
+      --ledger-path   "$ndir/data/ledger" \
+      --mempool-ipc-path "$mempool" \
+      --triedb-path   "$ndir/triedb/" \
+      --control-panel-ipc-path "$control" \
+      --statesync-ipc-path "$statesync" \
+      --persisted-peers-path "$ndir/data/peers.json" \
+      --devnet-chain-config-override "$ndir/config/chain-config.override.toml" \
+      >> "$ndir/logs/monad-node.log" 2>&1 &
+  echo $! > "$(node_pidfile "$i" monad-node)"
 
-    local waited=0
-    while [[ $waited -lt 60 ]]; do
-      [[ -S "$statesync" ]] && break
-      if ! pid_is_alive "$i" monad-node >/dev/null; then
-        tail -n 60 "$ndir/logs/monad-node.log" >&2 || true
-        die "node-$i monad-node exited before creating its statesync socket"
-      fi
-      sleep 1
-      waited=$((waited + 1))
-    done
-    [[ -S "$statesync" ]] || { tail -n 60 "$ndir/logs/monad-node.log" >&2 || true; die "node-$i statesync socket missing after 60s"; }
+  local waited=0
+  while [[ $waited -lt 60 ]]; do
+    [[ -S "$statesync" ]] && break
+    if ! pid_is_alive "$i" monad-node >/dev/null; then
+      tail -n 60 "$ndir/logs/monad-node.log" >&2 || true
+      die "node-$i monad-node exited before creating its statesync socket"
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  [[ -S "$statesync" ]] || { tail -n 60 "$ndir/logs/monad-node.log" >&2 || true; die "node-$i statesync socket missing after 60s"; }
+}
+
+start_node_exec() {
+  local i="$1" append="${2:-0}" ndir statesync
+  ndir="$(node_dir "$i")"
+  statesync="$(sock_path "n${i}-statesync.sock")"
+  if [[ "$append" == "1" ]]; then
+    printf '\n--- node-%s monad-exec restarted at %s ---\n' "$i" "$(date -u +%FT%TZ)" \
+      >> "$ndir/logs/monad-exec.log"
+  else
+    : > "$ndir/logs/monad-exec.log"
+  fi
+  log "node-$i: starting monad (C++ execution)"
+  nohup "$MONAD_BIN" --chain monad_devnet \
+      --db "$ndir/triedb/test.db" \
+      --block-db "$ndir/data/ledger" \
+      --statesync "$statesync" \
+      --log-level ERROR \
+      >> "$ndir/logs/monad-exec.log" 2>&1 &
+  echo $! > "$(node_pidfile "$i" monad-exec)"
+}
+
+start_all() {
+  local i statesync
+  for i in $(seq 1 "$NODE_COUNT"); do
+    start_node_consensus "$i" 0
   done
 
   for i in $(seq 1 "$NODE_COUNT"); do
-    ndir="$(node_dir "$i")"
-    statesync="$(sock_path "n${i}-statesync.sock")"
-    log "node-$i: starting monad (C++ execution)"
-    nohup "$MONAD_BIN" --chain monad_devnet \
-        --db "$ndir/triedb/test.db" \
-        --block-db "$ndir/data/ledger" \
-        --statesync "$statesync" \
-        --log-level ERROR \
-        > "$ndir/logs/monad-exec.log" 2>&1 &
-    echo $! > "$(node_pidfile "$i" monad-exec)"
+    start_node_exec "$i" 0
   done
 
   sleep 2
@@ -784,6 +809,61 @@ cmd_down() {
   done
 }
 
+# Stop one node's execution + consensus processes without touching its chain
+# data or the RPC. Used to observe quorum loss and restart recovery.
+cmd_stop_node() {
+  local i="${1:-}" p pid deadline waited
+  [[ "$i" =~ ^[0-9]+$ && "$i" -ge 1 && "$i" -le "$NODE_COUNT" ]] \
+    || die "usage: $0 stop-node <1..${NODE_COUNT}>"
+  for p in monad-exec monad-node; do
+    if pid="$(pid_of "$i" "$p" || true)" && [[ -n "$pid" ]]; then
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  for p in monad-exec monad-node; do
+    deadline=$(( $(date +%s) + 20 ))
+    while [[ $(date +%s) -lt $deadline ]]; do
+      pid_of "$i" "$p" >/dev/null || break
+      sleep 1
+    done
+    pid="$(pid_of "$i" "$p" || true)"
+    if [[ -n "$pid" ]]; then
+      warn "node-$i $p did not exit after 20s, sending SIGKILL"
+      kill -KILL "$pid" 2>/dev/null || true
+      sleep 1
+    fi
+    rm -f "$(node_pidfile "$i" "$p")"
+  done
+  rm -f "$(sock_path "n${i}-statesync.sock")" "$(sock_path "n${i}-mempool.ipc")" \
+        "$(sock_path "n${i}-control.ipc")"
+  waited=0
+  while [[ $waited -lt 10 ]]; do
+    pid_of "$i" monad-node >/dev/null || pid_of "$i" monad-exec >/dev/null || break
+    sleep 1
+    waited=$((waited + 1))
+  done
+  log "node-$i stopped (chain data and logs kept)"
+}
+
+# Restart one stopped node against its existing chain data. Appends to the
+# node's logs so earlier epoch-boundary evidence is not lost.
+cmd_start_node() {
+  local i="${1:-}"
+  [[ "$i" =~ ^[0-9]+$ && "$i" -ge 1 && "$i" -le "$NODE_COUNT" ]] \
+    || die "usage: $0 start-node <1..${NODE_COUNT}>"
+  preflight
+  [[ -f "$(node_cfg "$i")" ]] || die "missing config for node-$i; run '$0 up' first"
+  configure_host
+  ensure_shared_libs
+  configure_system_sender
+  start_node_consensus "$i" 1
+  start_node_exec "$i" 1
+  sleep 2
+  pid_is_alive "$i" monad-node >/dev/null || die "node-$i monad-node not running after restart"
+  pid_is_alive "$i" monad-exec >/dev/null || die "node-$i monad-exec not running after restart"
+  log "node-$i restarted (log appended)"
+}
+
 cmd_reset() {
   cmd_down
   log "wiping chain data in $DEVNET_DIR"
@@ -865,7 +945,7 @@ cmd_verify() {
     die "node-$di $dp is not running"
   fi
   reconcile_emission "$after"
-  log "block growth: $before -> $after over ${SAMPLE_SECONDS}s; all $NODE_COUNT validators alive"
+  log "block growth: $before -> $after over ${SAMPLE_SECONDS}s; all $NODE_COUNT node process pairs + RPC alive"
 }
 
 cmd_verify_epoch() {
@@ -1119,6 +1199,8 @@ cmd_logs() {
 case "${1:-}" in
   up)           cmd_up ;;
   down)         cmd_down ;;
+  stop-node)    cmd_stop_node "${2:-}" ;;
+  start-node)   cmd_start_node "${2:-}" ;;
   status)       cmd_status ;;
   verify)       cmd_verify ;;
   verify-epoch) cmd_verify_epoch ;;

@@ -25,9 +25,19 @@
 #      the registry, including the spare key. The N live stakes (5000 MTC each)
 #      exceed the N/(N+1) supermajority threshold, so the chain keeps
 #      committing with the spare offline (exercising missing-leader rounds).
-#   5. Call requestExit() for the spare. At a later boundary its exitsAtEpoch
+#   5. Stop node N (a live member of the N-member fallback set): with N=3 the
+#      equal-stake threshold requires all 3, so production stalls; restart it
+#      against the same chain data and confirm production resumes. This is a
+#      control/restart check, not fault tolerance.
+#   6. Call requestExit() for the spare. At a later boundary its exitsAtEpoch
 #      makes the oracle filter it out, and every node installs the N-member set
-#      again. The exact emission equality is re-checked at the end.
+#      again.
+#   7. Call slash(operator_N, 1 wei, ...) from the deployer (the registry's
+#      slashManager). Its stake drops below MIN_STAKE and slash() sets
+#      exitsAtEpoch, so the next boundary installs an N-1 member set on every
+#      node. Stop node N after it is excluded: the remaining live members keep
+#      producing blocks; restart it and re-check emission.
+#   8. The exact emission equality is re-checked at the end.
 #
 # All keys are public devnet test keys with no security value. Never use this
 # against a public network. Requires: cast + forge (foundry), the devnet-multi
@@ -426,13 +436,20 @@ def canon(value):
     value = str(value).strip().lower()
     return value[2:] if value.startswith("0x") else value
 
-live_secp, live_bls = set(), set()
+live = {}
 for line in open(keys_tsv):
     parts = line.rstrip("\n").split("\t")
     if len(parts) < 6:
         continue
-    live_secp.add(canon(parts[1]))
-    live_bls.add(canon(parts[2]))
+    try:
+        idx = int(parts[0])
+    except ValueError:
+        continue
+    live[idx] = (canon(parts[1]), canon(parts[2]))
+if sorted(live) != list(range(1, n_nodes + 1)):
+    raise SystemExit(f"FAIL: keys.tsv indices {sorted(live)} do not match nodes 1..{n_nodes}")
+live_secp = {v[0] for v in live.values()}
+live_bls = {v[1] for v in live.values()}
 if len(live_secp) != n_nodes or len(live_bls) != n_nodes:
     raise SystemExit(f"FAIL: keys.tsv has {len(live_secp)} secp / {len(live_bls)} BLS keys for {n_nodes} nodes")
 
@@ -441,11 +458,30 @@ if len(spare) < 2:
     raise SystemExit(f"FAIL: malformed spare metadata: {spare!r}")
 spare_secp, spare_bls = canon(spare[0]), canon(spare[1])
 
-want_len = n_nodes + 1 if mode == "grown" else n_nodes
 if mode == "grown":
+    want_len = n_nodes + 1
     required = live_secp | live_bls | {spare_secp, spare_bls}
-else:
+    forbidden = []
+elif mode == "shrunk":
+    want_len = n_nodes
     required = live_secp | live_bls
+    forbidden = [(spare_secp, "spare-secp-present"), (spare_bls, "spare-bls-present")]
+elif mode == "slashed":
+    if n_nodes < 3:
+        raise SystemExit("FAIL: slashed mode requires at least 3 nodes (so N-1 >= 2)")
+    target_secp, target_bls = live[n_nodes]
+    want_len = n_nodes - 1
+    required = set()
+    for idx in range(1, n_nodes):
+        required.update(live[idx])
+    forbidden = [
+        (spare_secp, "spare-secp-present"),
+        (spare_bls, "spare-bls-present"),
+        (target_secp, f"node-{n_nodes}-secp-present"),
+        (target_bls, f"node-{n_nodes}-bls-present"),
+    ]
+else:
+    raise SystemExit(f"FAIL: unknown registry log check mode {mode!r}")
 
 failures = []
 blocks_by_node = {}
@@ -485,11 +521,9 @@ for idx, path in enumerate(log_paths, start=1):
             continue
         low = raw.lower()
         missing = [k for k in required if k not in low]
-        if mode == "shrunk":
-            if spare_secp in low:
-                missing.append("spare-secp-present")
-            if spare_bls in low:
-                missing.append("spare-bls-present")
+        for key, label in forbidden:
+            if key in low:
+                missing.append(label)
         if missing:
             failures.append(
                 f"node-{idx}: boundary block {bn} valset_len={vl} read event missing {missing[:4]}"
@@ -543,7 +577,9 @@ wait_stage() {
 cmd_verify() {
   require_rpc_tools
   local address grown_out cutoff spare_idx spare_key spare_addr nonce tx exits
-  local deadline shrunk_out
+  local deadline shrunk_out target_idx target_key target_addr dep_key dep_addr dep_nonce
+  local slash_tx slash_cutoff expected_stake stake total_slashed slashed_out slashed_block
+  local h_stall_a h_stall_b h_resume h_removed_a h_removed_b
   address="$(cat "$(registry_file)" 2>/dev/null || true)"
   [[ "$address" =~ ^0x[0-9a-fA-F]{40}$ ]] \
     || die "no registry address in $(registry_file) — run '$0 deploy' first"
@@ -581,6 +617,126 @@ cmd_verify() {
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
     "$MULTI_SH" verify
 
+  # --- stop/restart a live member of the N-member registry-sourced set -----
+  target_idx="$NODE_COUNT"
+  log "stopping live node-$target_idx; equal-stake $NODE_COUNT-member quorum requires all $NODE_COUNT votes"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" stop-node "$target_idx"
+  sleep 3
+  h_stall_a="$(block_number)"
+  sleep 6
+  h_stall_b="$(block_number)"
+  [[ "$h_stall_a" =~ ^[0-9]+$ && "$h_stall_b" =~ ^[0-9]+$ ]] \
+    || die "RPC unavailable while observing stalled production (height=$h_stall_a -> $h_stall_b)"
+  [[ "$h_stall_b" -le "$h_stall_a" ]] \
+    || die "chain advanced from $h_stall_a to $h_stall_b after node-$target_idx stopped; $NODE_COUNT-member quorum appears to tolerate a lost vote"
+  log "chain stalled at block $h_stall_a with node-$target_idx stopped (expected: $NODE_COUNT-of-$NODE_COUNT needs every live member)"
+  log "restarting node-$target_idx against its existing chain data"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" start-node "$target_idx"
+  deadline=$(( $(date +%s) + 120 ))
+  h_resume=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    h_resume="$(block_number)"
+    if [[ "$h_resume" =~ ^[0-9]+$ && "$h_resume" -gt "$h_stall_b" ]]; then break; fi
+    sleep 2
+  done
+  [[ "$h_resume" =~ ^[0-9]+$ && "$h_resume" -gt "$h_stall_b" ]] \
+    || die "chain did not resume after restarting node-$target_idx within 120s (height=$h_resume, stalled at $h_stall_b)"
+  log "node-$target_idx recovered production after restart: $h_stall_a -> $h_resume (chain data kept)"
+
+  # --- slash a previously voting member; next boundary must filter it out ---
+  target_key="$(operator_key "$target_idx")"
+  target_addr="$("$CAST_BIN" wallet address --private-key "$target_key")"
+  dep_key="$(operator_key 1)"
+  dep_addr="$("$CAST_BIN" wallet address --private-key "$dep_key")"
+  dep_nonce="$(nonce_of "$dep_addr")"
+  expected_stake="$(python3 -c 'import sys; print(int(sys.argv[1]) - 1)' "$MIN_STAKE_WEI")"
+  log "slashing active validator operator $target_addr (node-$target_idx) by 1 wei from slashManager $dep_addr"
+  slash_tx="$(send_and_wait "$dep_key" "$dep_nonce" 300000 "" "$address" \
+    'slash(address,uint128,string)' "$target_addr" 1 "M06 devnet: below MIN_STAKE")"
+
+  deadline=$(( $(date +%s) + 120 ))
+  stake=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    stake="$(stake_of "$address" "$target_addr" || true)"
+    [[ "$stake" == "$expected_stake" ]] && break
+    sleep 2
+  done
+  [[ "$stake" == "$expected_stake" ]] \
+    || die "operator $target_addr stake is '$stake', expected $expected_stake after slash tx $slash_tx"
+
+  deadline=$(( $(date +%s) + 120 ))
+  exits=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    exits="$(exits_at_epoch "$address" "$target_addr" || true)"
+    [[ "$exits" =~ ^[0-9]+$ && "$exits" -gt 0 ]] && break
+    sleep 2
+  done
+  [[ "$exits" =~ ^[0-9]+$ && "$exits" -gt 0 ]] \
+    || die "slashed operator exitsAtEpoch did not become nonzero after slash tx $slash_tx"
+
+  deadline=$(( $(date +%s) + 120 ))
+  total_slashed=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    total_slashed="$("$CAST_BIN" call --rpc-url "$RPC" "$address" \
+      'totalSlashed()(uint256)' 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    [[ "$total_slashed" == "1" ]] && break
+    sleep 2
+  done
+  [[ "$total_slashed" == "1" ]] \
+    || die "totalSlashed() is '$total_slashed', expected 1 after slash tx $slash_tx"
+  slash_cutoff="$(block_number)"
+  [[ "$slash_cutoff" =~ ^[0-9]+$ ]] || die "RPC unavailable after slash tx $slash_tx"
+  log "slash tx $slash_tx: stake=$stake (< MIN_STAKE), exitsAtEpoch=$exits, totalSlashed=$total_slashed; waiting for boundary > $slash_cutoff"
+
+  slashed_out="$(wait_stage slashed "$slash_cutoff" "slashed")"
+  printf '%s\n' "$slashed_out"
+  slashed_block="$(printf '%s\n' "$slashed_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1)"
+  [[ "$slashed_block" =~ ^[0-9]+$ ]] || die "could not read slashed boundary block from verifier output"
+
+  log "checking emission equality and process liveness after slash filtered node-$target_idx out"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" verify
+
+  # --- excluded node offline: remaining N-1 active members must keep going --
+  log "stopping slashed/excluded node-$target_idx; remaining $((NODE_COUNT - 1)) active members must keep producing"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" stop-node "$target_idx"
+  sleep 3
+  h_removed_a="$(block_number)"
+  sleep 6
+  h_removed_b="$(block_number)"
+  [[ "$h_removed_a" =~ ^[0-9]+$ && "$h_removed_b" =~ ^[0-9]+$ ]] \
+    || die "RPC unavailable while excluded node-$target_idx was offline (height=$h_removed_a -> $h_removed_b)"
+  [[ "$h_removed_b" -gt "$h_removed_a" ]] \
+    || die "chain did not advance with slashed node-$target_idx offline ($h_removed_a -> $h_removed_b)"
+  log "chain kept producing with slashed node-$target_idx offline: $h_removed_a -> $h_removed_b"
+
+  log "restarting excluded node-$target_idx and confirming all process pairs return"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" start-node "$target_idx"
+  deadline=$(( $(date +%s) + 120 ))
+  h_resume=""
+  while [[ $(date +%s) -lt $deadline ]]; do
+    h_resume="$(block_number)"
+    if [[ "$h_resume" =~ ^[0-9]+$ && "$h_resume" -gt "$h_removed_b" ]]; then break; fi
+    sleep 2
+  done
+  [[ "$h_resume" =~ ^[0-9]+$ && "$h_resume" -gt "$h_removed_b" ]] \
+    || die "RPC height did not advance after restarting excluded node-$target_idx (height=$h_resume)"
+  log "excluded node-$target_idx restarted (processes alive; still outside the active set)"
+
+  log "final emission equality and process liveness check"
+  env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+    NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+    "$MULTI_SH" verify
+
   echo
   echo "validator-set membership change via on-chain ValidatorRegistry"
   echo "  registry address       : $address"
@@ -588,12 +744,19 @@ cmd_verify() {
   echo "  spare validator        : offline, registered then requestExit()"
   echo "  grown boundary block   : $cutoff ($((NODE_COUNT + 1))-member set installed)"
   echo "  shrunk boundary block  : $(printf '%s\n' "$shrunk_out" | sed -n 's/^MAX_BLOCK=//p' | tail -1) ($NODE_COUNT-member set installed)"
+  echo "  slash tx               : $slash_tx"
+  echo "  slashed operator       : $target_addr (node-$target_idx, stake $stake, exitsAtEpoch=$exits)"
+  echo "  slashed boundary block : $slashed_block ($((NODE_COUNT - 1))-member set installed; node-$target_idx key filtered out)"
+  echo "  excluded node offline  : chain advanced $h_removed_a -> $h_removed_b without node-$target_idx"
   echo
   echo "PASS: every node installed a $((NODE_COUNT + 1))-member validator set decoded from ValidatorRegistry"
-  echo "      while only $NODE_COUNT members were online, kept committing, then installed the"
-  echo "      $NODE_COUNT-member set again after exitsAtEpoch filtered the spare out, with exact emission."
+  echo "      while only $NODE_COUNT members were online, kept committing, installed the $NODE_COUNT-member"
+  echo "      set after requestExit()/exitsAtEpoch, restarted after a live-member stop/stall, and"
+  echo "      installed a $((NODE_COUNT - 1))-member set after slash()/exitsAtEpoch removed a previously voting"
+  echo "      member; the remaining active members kept producing with the excluded node offline."
   echo
-  echo "NOT proven here: slash(), fault injection on a previously voting member, or a public network."
+  echo "NOT proven here: tolerating the loss of a currently active member of a >2/3 quorum, third-party"
+  echo "      audit, multi-machine topology, physical key custody, or a public-network 50,000-block epoch."
 }
 
 cmd_status() {

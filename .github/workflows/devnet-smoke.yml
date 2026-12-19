@@ -16,6 +16,10 @@ name: Devnet Smoke (boot a chain, read the balances)
 # 3-validator chain, registers the 3 live identities plus one offline spare,
 # restarts every node against the contract, and requires a boundary to install
 # the 4-member set and a later boundary to install 3 again after requestExit().
+# It then stops/restarts a live node (processing stalls and recovers with its
+# chain data kept), slashes that active operator below MIN_STAKE, requires the
+# next boundary to install the 2-member set, and stops the excluded node again
+# to show the remaining active members keep producing.
 #
 # Why this exists as its own workflow: nothing else in CI ever runs the chain.
 # Every claim of the form "the emission schedule is enforced at runtime" rests
@@ -440,8 +444,12 @@ jobs:
       # restart all nodes with validator_registry_address, require every node
       # to install the 4-member set at a boundary (3 live stakes still exceed
       # the 2/3 threshold), requestExit() the spare, then require a later
-      # boundary to install the 3-member set again with exact emission.
-      - name: Registry-sourced validator set changes membership at epoch boundaries
+      # boundary to install the 3-member set again with exact emission. Then
+      # stop/restart a live node (3-of-3 stalls then resumes), slash operator 3
+      # below MIN_STAKE, require the next boundary to install a 2-member set
+      # with node-3's key filtered out, stop the excluded node to show the
+      # remaining members keep producing, and restart it.
+      - name: Registry membership change, slash filtering and node restart recovery
         env:
           REGISTRY_WAIT_SECONDS: '420'
         run: |

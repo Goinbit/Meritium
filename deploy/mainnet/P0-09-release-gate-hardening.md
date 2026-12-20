@@ -22,9 +22,9 @@ Before tagging `mainnet-candidate`, ALL of the following must pass:
 | 8 | All CI jobs green | GitHub Actions | ✅ |
 | 9 | Forge tests pass (365+) | `forge test` | ✅ |
 | 10 | SDK tests pass (33+) | `npm test --workspace @meritium/sdk` | ✅ |
-| 11 | Rust tests pass (101+) | `cargo test --lib --tests` | ✅ |
+| 11 | Rust tests pass (124+) | `cargo test --lib --tests` | ✅ |
 | 12 | Anvil deploy smoke (7/7) | `anvil-deploy-smoke.sh` | ✅ |
-| 13 | **E2E evidence hash-bound** | `bind-e2e-evidence.sh` | ⚠️ WIP |
+| 13 | **E2E evidence hash-bound** | `bind-e2e-evidence.sh` (wired into `release-readiness-snapshot.sh`) | 🟡 local loop ✅ / target-env E2E WIP |
 | 14 | **Zero unwaived blockers** | `protocol-check.sh` + waivers | ⚠️ WIP |
 
 ## 2. E2E Evidence Hash Binding
@@ -70,12 +70,14 @@ Open blockers can be waived with explicit review:
 | Release metadata check | ✅ Script complete |
 | Deployment evidence check | ✅ Script complete |
 | Protocol check + artifacts | ✅ Integrated in CI |
-| E2E evidence hash binding | 🟡 Script created, needs CI integration |
-| Zero unwaived blockers | 🔴 M-06/M-08/H-05/H-07 open |
+| E2E evidence hash binding | 🟡 Wired into `release-readiness-snapshot.sh` (local loop 10/10 verified 2026-12-21); CI job added 2026-12-21 |
+| Zero unwaived blockers | 🔴 M-06/M-08/H-05/H-07 open (M-06 code merged, target-env evidence pending) |
 
 ## 5. Remaining Work
 
-1. **CI integration**: add `bind-e2e-evidence.sh` to CI workflow
+1. ~~**CI integration**: add `bind-e2e-evidence.sh` to CI workflow~~ — done
+   2026-12-21: `release-readiness-snapshot` CI job runs the snapshot script
+   (auto bind + verify) and uploads the evidence dir as an artifact
 2. **Blocker resolution**: M-06 (epoch validation), M-08 (read path E2E),
    H-05 (validator expansion), H-07 (snapshot recovery) — all BLOCKED on servers
 3. **RC workflow**: GitHub Actions workflow_dispatch for release candidates

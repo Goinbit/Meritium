@@ -120,3 +120,6 @@ chain/precompile/target/
 
 # Claude Code local settings + agent worktrees (contain full repo copies)
 .claude/
+
+# P0-09 release-readiness snapshots (local + CI artifact)
+reports/audit/release-readiness-*/

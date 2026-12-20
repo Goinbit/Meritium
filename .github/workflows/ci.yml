@@ -383,6 +383,48 @@ jobs:
       - name: Run anvil deploy smoke
         run: bash deploy/scripts/anvil-deploy-smoke.sh
 
+  # P0-09: run the release-readiness snapshot on every push. It re-runs the
+  # gate checks, then hash-binds each check log to the source commit +
+  # protocol manifest (bind-e2e-evidence.sh) and re-verifies every binding.
+  # The snapshot itself is best-effort on pushes (continue-on-error); the
+  # mainnet-candidate tag gate enforces STRICT_ARTIFACTS=1 for the blocking
+  # semantics. The evidence dir (logs + *.evidence.json bindings + SHA256SUMS)
+  # is uploaded as a durable audit artifact.
+  release-readiness-snapshot:
+    name: Release Readiness Snapshot (P0-09)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      # check-mainnet-blockers.sh greps the C++ fork and the Rust crates;
+      # same init as the protocol-check job.
+      - name: Init forks for protocol constant checks
+        run: |
+          git submodule update --init --depth 1 monad-fork/monad
+          git submodule update --init --depth 1 monad-fork/monad-bft
+
+      - name: Install ripgrep (required by gate scripts)
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          rg --version | head -1
+
+      - name: Run snapshot (auto bind + verify evidence)
+        run: |
+          bash deploy/scripts/release-readiness-snapshot.sh \
+            "$GITHUB_WORKSPACE/reports/audit/release-readiness-ci"
+
+      - name: Upload evidence bindings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-readiness-snapshot
+          path: reports/audit/release-readiness-ci
+          retention-days: 14
+
   # M-01 gate. Cheap and pure-static: it parses the C++ and Rust system-sender
   # constants and fails on drift, on the revoked key/address reappearing, or on
   # a plaintext key literal in tracked config. Runs on every push/PR because a

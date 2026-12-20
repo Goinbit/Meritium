@@ -1254,7 +1254,10 @@ impl TaskRewardSignalIndexMetrics {
             ),
             ("meritium_indexer_ingest_errors", self.ingest_errors as i64),
             ("meritium_indexer_policy_errors", self.policy_errors as i64),
-            ("meritium_indexer_malformed_logs", self.malformed_logs as i64),
+            (
+                "meritium_indexer_malformed_logs",
+                self.malformed_logs as i64,
+            ),
         ];
 
         let mut data_points = Vec::with_capacity(gauges.len() + 2);

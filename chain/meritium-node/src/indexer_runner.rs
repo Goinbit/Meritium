@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::{
     FileTaskRewardSignalSeenLogStore, SharedPendingRewardBatch, TaskRewardSignalCursorState,
     TaskRewardSignalIndexError, TaskRewardSignalIndexMetrics, TaskRewardSignalIndexPolicy,
-    TaskRewardSignalIngestError, TaskRewardSignalIndexer, TaskRewardSignalLogProvider,
+    TaskRewardSignalIndexer, TaskRewardSignalIngestError, TaskRewardSignalLogProvider,
     TaskRewardSignalSeenLogStore,
 };
 
@@ -204,7 +204,9 @@ where
                     // Ingest(Signal) / Policy / Provider / Continuity errors
                     // are environmental or policy-level: fail the run.
                     let malformed = match &e {
-                        TaskRewardSignalIndexError::Ingest(TaskRewardSignalIngestError::Log(log_err)) => Some(format!("{log_err:?}")),
+                        TaskRewardSignalIndexError::Ingest(TaskRewardSignalIngestError::Log(
+                            log_err,
+                        )) => Some(format!("{log_err:?}")),
                         _ => None,
                     };
                     if !self.quarantine_malformed_logs
@@ -219,7 +221,8 @@ where
                     let failed_block = self.indexer.next_source_block();
                     let error_desc = malformed.unwrap();
                     self.append_quarantine_record(failed_block, &error_desc)?;
-                    self.indexer.rewind_to(crate::SeqNum(failed_block.0.saturating_add(1)));
+                    self.indexer
+                        .rewind_to(crate::SeqNum(failed_block.0.saturating_add(1)));
                     self.persist_cursor()?;
                     outcome.cursor_persisted = true;
                     quarantined_this_run = quarantined_this_run.saturating_add(1);
@@ -438,11 +441,7 @@ mod tests {
             &self,
             source_block: crate::SeqNum,
         ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
-            Ok(self
-                .logs
-                .get(&source_block.0)
-                .cloned()
-                .unwrap_or_default())
+            Ok(self.logs.get(&source_block.0).cloned().unwrap_or_default())
         }
     }
 
@@ -571,12 +570,8 @@ mod tests {
         let mut provider = BlockMapProvider {
             logs: std::collections::BTreeMap::new(),
         };
-        provider
-            .logs
-            .insert(0, vec![make_malformed_log()]);
-        provider
-            .logs
-            .insert(1, vec![make_log(0, 0, 0)]);
+        provider.logs.insert(0, vec![make_malformed_log()]);
+        provider.logs.insert(1, vec![make_log(0, 0, 0)]);
 
         let source = SharedPendingRewardBatch::default();
         let mut runner =
@@ -587,8 +582,14 @@ mod tests {
 
         assert_eq!(outcome.malformed_logs, 1);
         assert_eq!(outcome.blocks_quarantined, 1);
-        assert_eq!(outcome.signals_ingested, 1, "valid block must survive isolation");
-        assert!(runner.indexer().next_source_block().0 > 1, "cursor must pass the bad block");
+        assert_eq!(
+            outcome.signals_ingested, 1,
+            "valid block must survive isolation"
+        );
+        assert!(
+            runner.indexer().next_source_block().0 > 1,
+            "cursor must pass the bad block"
+        );
 
         // Alert payload: JSONL quarantine record with the failed block + error.
         let lines = quarantine_lines(&dir);
@@ -598,7 +599,10 @@ mod tests {
 
         // Metric counter is exported for scrape-based alerting (P0-08).
         assert_eq!(runner.metrics().malformed_logs, 1);
-        assert!(runner.metrics().to_prometheus().contains("meritium_indexer_malformed_logs 1"));
+        assert!(runner
+            .metrics()
+            .to_prometheus()
+            .contains("meritium_indexer_malformed_logs 1"));
     }
 
     #[test]
@@ -616,21 +620,22 @@ mod tests {
             logs: std::collections::BTreeMap::new(),
         };
         for block in 0..3u64 {
-            provider
-                .logs
-                .insert(block, vec![make_malformed_log()]);
+            provider.logs.insert(block, vec![make_malformed_log()]);
         }
 
         let source = SharedPendingRewardBatch::default();
-        let mut runner =
-            TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
+        let mut runner = TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
 
         let err = runner.run_once(crate::SeqNum(10)).unwrap_err();
         assert!(
             matches!(err, TaskRewardSignalRunnerError::Index(_)),
             "exceeding the quarantine cap must fail the run: {err:?}"
         );
-        assert_eq!(quarantine_lines(&dir).len(), 2, "cap bounds quarantines per run");
+        assert_eq!(
+            quarantine_lines(&dir).len(),
+            2,
+            "cap bounds quarantines per run"
+        );
     }
 
     #[test]
@@ -648,8 +653,7 @@ mod tests {
         };
 
         let source = SharedPendingRewardBatch::default();
-        let mut runner =
-            TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
+        let mut runner = TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
 
         let err = runner.run_once(crate::SeqNum(10)).unwrap_err();
         assert!(matches!(err, TaskRewardSignalRunnerError::Index(_)));

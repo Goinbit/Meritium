@@ -24,6 +24,7 @@
 | **M-05** | `validate_monad_block.cpp`, `validate_system_transaction.cpp` | 1% protocol fee validation | ✅ |
 | **Phase A** | `validate_monad_block.cpp` | Multi-reward support (superseded by M-11) | ✅ |
 | **M-11** | `validate_monad_block.cpp/hpp`, `validate_monad_block_test.cpp`, `runloop_monad*.cpp` | Execution-layer equality against the emission schedule | ✅ |
+| **M-13** | `precompiles*.cpp/hpp`, `execute_system_transaction.cpp`, `monad_precompiles.cpp`, `validate_system_transaction.cpp` | 0x0101 reads AgentRegistry storage (option D); 0x1004 retired; 4700/2600 gas | ✅ |
 | **Compat** | `strlcpy_compat.h`, `align.h`, `event_ring*.c` | GCC 15/Ubuntu 22.04 build | ✅ |
 | **Chain ID** | `monad_chain.hpp` | Meritium devnet/mainnet chain IDs | ✅ |
 
@@ -37,6 +38,7 @@
 | **B5** | `monad-chain-config/`, `monad-node/` | Emission halving integration | ✅ |
 | **C4** | `monad-updaters/`, `monad-node/` | Validator registry read path | ✅ |
 | **M-12** | `monad-system-calls/`, `monad-node-config/`, `monad-node/` | Halving interval by `chain_id` | ✅ |
+| **M-13** | `monad-system-calls/src/lib.rs`, `monad-node-config/meritium.rs` | 0x1004 registration oracle/producer removed (proposer path) | ✅ |
 | **Test key** | `monad-system-calls/Cargo.toml` | `test-system-sender-key` feature | ✅ |
 
 ## 3. Patch Manifest
@@ -66,6 +68,13 @@ inventory with commit hashes and file lists.
 |-----------|--------|--------|-------------|
 | monad | `b2555b0` | `meritium/main` | Execution layer checks every reward against the schedule (`(chain_id, block_number)` → 5 × 0.594 + 0.030, halved); `static_validate_monad_body` takes `chain_id`/`block_number` |
 | monad-bft | `449aeb84` | `meritium/chain-id-888-rust` | Halving interval routed by `chain_id` (mainnet 63,072,000 / testnet+devnet 2,000,000); `MeritiumBundleInputs` lost its `Default` |
+
+### 2026-12-21 — M-13 (0x0101 state reads) + 0x1004 retirement
+
+| Submodule | Commit | Branch | Key Changes |
+|-----------|--------|--------|-------------|
+| monad | `ba43936` | `meritium/main` | 0x0101 reads AgentRegistry storage (option D: primed account, State-backed reads, no `AgentStateTable` precompile fallback); 0x1004 registration path retired; 0x0101 selectors repriced for two cold SLOADs (4700/2600) |
+| monad-bft | `139801fa` | `meritium/chain-id-888-rust` | 0x1004 registration oracle + system-call producer removed from the proposer path (net of `4fd958a6`..`139801fa`); C4 registry read path drops zero-stake validators |
 
 The two sides compute the same schedule in different languages, so the pair is
 pinned by `deploy/scripts/check-reward-schedule-consistency.sh` (17 assertions,
@@ -141,7 +150,7 @@ git -C monad-fork/monad-bft log --oneline -10
 
 | Test | Command | Expected |
 |------|---------|----------|
-| meritium-node | `cargo test --lib --tests` | 101/101 |
+| meritium-node | `cargo test --lib --tests` | 124/124 |
 | poaw-engine | `cargo test --lib` | 127/127 |
 | chain | `cargo test --manifest-path chain/Cargo.toml` | 70/70 |
 | forge | `cd contracts && forge test` | 365/365 |
@@ -152,5 +161,8 @@ git -C monad-fork/monad-bft log --oneline -10
 ## 7. History
 
 - **2026-12-01**: Initial patch manifest and provenance documentation.
+- **2026-12-04**: M-01 system sender rotation provenance.
+- **2026-12-06**: M-11 (C++) + M-12 (Rust) schedule-consistency pair.
+- **2026-12-21**: M-13 (0x0101 state reads) + 0x1004 retirement; manifest and regression baselines refreshed.
 - **2026-11-14/15**: Fork diff snapshots collected (`reports/audit/*/fork-diff/`).
 - **2026-11-25**: B1 patch collection (`deploy/B1-monad-bft-patches/`).

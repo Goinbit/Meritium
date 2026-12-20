@@ -59,6 +59,33 @@ if [[ "${COLLECT_FORK_DIFF:-0}" == "1" && -x "$ROOT_DIR/deploy/scripts/collect-f
   run_check collect-fork-diff "$ROOT_DIR/deploy/scripts/collect-fork-diff.sh" "$OUT_DIR/fork-diff"
 fi
 
+# P0-09: hash-bind every check log to source commit + protocol manifest.
+# Each <name>.log gets a <name>.log.evidence.json companion (artifact sha256,
+# source commit, manifest sha256, result, class), then the loop is closed by
+# re-verifying every binding against its artifact. Set BIND_EVIDENCE=0 to
+# skip (e.g. when jq is unavailable in a minimal environment).
+if [[ "${BIND_EVIDENCE:-1}" == "1" && -x "$ROOT_DIR/deploy/scripts/bind-e2e-evidence.sh" ]]; then
+  BIND="$ROOT_DIR/deploy/scripts/bind-e2e-evidence.sh"
+  for log in "$OUT_DIR"/*.log; do
+    [[ -e "$log" ]] || continue
+    name="$(basename "$log" .log)"
+    rc="$(cat "$OUT_DIR/${name}.rc" 2>/dev/null || echo 1)"
+    result="PASS"
+    [[ "$rc" != "0" ]] && result="FAIL"
+    etype="snapshot"
+    case "$name" in
+      check-deployment-evidence) etype="deployment" ;;
+    esac
+    "$BIND" "$log" "$etype" "$result" || echo "WARN: evidence bind failed for $log" >&2
+  done
+  if command -v jq >/dev/null 2>&1; then
+    for binding in "$OUT_DIR"/*.evidence.json; do
+      [[ -e "$binding" ]] || continue
+      "$BIND" --verify "${binding%.evidence.json}" || echo "WARN: evidence verify failed for $binding" >&2
+    done
+  fi
+fi
+
 # Hashes and context
 {
   echo "generated_at_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"

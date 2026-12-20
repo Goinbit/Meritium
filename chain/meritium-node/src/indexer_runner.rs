@@ -23,9 +23,14 @@ use std::path::{Path, PathBuf};
 use crate::{
     FileTaskRewardSignalSeenLogStore, SharedPendingRewardBatch, TaskRewardSignalCursorState,
     TaskRewardSignalIndexError, TaskRewardSignalIndexMetrics, TaskRewardSignalIndexPolicy,
-    TaskRewardSignalIndexReport, TaskRewardSignalIndexer, TaskRewardSignalLogProvider,
+    TaskRewardSignalIngestError, TaskRewardSignalIndexer, TaskRewardSignalLogProvider,
     TaskRewardSignalSeenLogStore,
 };
+
+/// Default cap on malformed blocks quarantined within a single run pass.
+/// Keeps a bad provider from stalling or hot-looping the indexer while
+/// preserving the "alert, don't crash" isolation semantics.
+pub const DEFAULT_MAX_MALFORMED_PER_RUN: u64 = 8;
 
 /// Configuration for the production indexer runner.
 #[derive(Debug, Clone)]
@@ -38,18 +43,41 @@ pub struct TaskRewardSignalRunnerConfig {
     pub seen_store_path: PathBuf,
     /// Maximum entries to retain in the in-memory seen-log LRU.
     pub seen_store_max_entries: usize,
+    /// When true (default), malformed logs are quarantined to
+    /// [`Self::quarantine_path`] and the offending block is skipped so
+    /// indexing continues; when false, a malformed log fails the whole
+    /// run (legacy behaviour).
+    pub quarantine_malformed_logs: bool,
+    /// JSONL quarantine file appended on every malformed-log isolation.
+    pub quarantine_path: PathBuf,
+    /// Maximum malformed blocks isolated per single run pass.
+    pub max_malformed_per_run: u64,
 }
 
 impl TaskRewardSignalRunnerConfig {
     pub fn new(policy: TaskRewardSignalIndexPolicy, data_dir: impl AsRef<Path>) -> Self {
         let dir = data_dir.as_ref();
         Self {
+            quarantine_path: dir.join("meritium-reward-signal-quarantine.jsonl"),
+            quarantine_malformed_logs: true,
+            max_malformed_per_run: DEFAULT_MAX_MALFORMED_PER_RUN,
             policy,
             cursor_path: dir.join("meritium-reward-signal-indexer.cursor"),
             seen_store_path: dir.join("meritium-reward-signal-seen-logs.json"),
             seen_store_max_entries: 100_000,
         }
     }
+}
+
+/// One quarantined malformed-log event, appended as a JSON line.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TaskRewardSignalMalformedLogRecord {
+    /// Source block that failed to index.
+    pub source_block: u64,
+    /// Human-readable decode failure (e.g. `InvalidTopicCount { .. }`).
+    pub error: String,
+    /// Unix seconds at isolation time.
+    pub timestamp_secs: u64,
 }
 
 /// Production runner for the TaskRewardSignal indexer.
@@ -65,6 +93,9 @@ pub struct TaskRewardSignalRunner<P> {
     seen_store: FileTaskRewardSignalSeenLogStore,
     cursor_path: PathBuf,
     metrics: TaskRewardSignalIndexMetrics,
+    quarantine_malformed_logs: bool,
+    quarantine_path: PathBuf,
+    max_malformed_per_run: u64,
 }
 
 /// Outcome of a single [`TaskRewardSignalRunner::run_once`] call.
@@ -80,6 +111,10 @@ pub struct TaskRewardSignalRunOutcome {
     pub reorg_rollbacks: u64,
     /// Whether the cursor file was persisted during this run.
     pub cursor_persisted: bool,
+    /// Malformed logs quarantined in this run (isolation + alert).
+    pub malformed_logs: u64,
+    /// Blocks skipped past a quarantined malformed log.
+    pub blocks_quarantined: u64,
 }
 
 impl<P> TaskRewardSignalRunner<P>
@@ -119,6 +154,9 @@ where
             seen_store,
             cursor_path: config.cursor_path,
             metrics: TaskRewardSignalIndexMetrics::default(),
+            quarantine_malformed_logs: config.quarantine_malformed_logs,
+            quarantine_path: config.quarantine_path,
+            max_malformed_per_run: config.max_malformed_per_run,
         };
 
         // Restore continuity hash so reorg detection works across restarts.
@@ -152,12 +190,45 @@ where
             }
         }
 
-        // Index up to the safe head with the seen-log store.
-        let reports = self
-            .indexer
-            .tick_to_policy_safe_head_with_store(chain_head, Some(&mut self.seen_store))
-            .map_err(|e| TaskRewardSignalRunnerError::Index(format!("{:?}", e)))?;
-
+        // Index up to the safe head with the seen-log store, quarantining
+        // malformed logs so one bad block does not stall the whole pass.
+        let mut quarantined_this_run = 0u64;
+        let reports = loop {
+            match self
+                .indexer
+                .tick_to_policy_safe_head_with_store(chain_head, Some(&mut self.seen_store))
+            {
+                Ok(reports) => break reports,
+                Err(e) => {
+                    // Only *decode* failures of a single block are isolable.
+                    // Ingest(Signal) / Policy / Provider / Continuity errors
+                    // are environmental or policy-level: fail the run.
+                    let malformed = match &e {
+                        TaskRewardSignalIndexError::Ingest(TaskRewardSignalIngestError::Log(log_err)) => Some(format!("{log_err:?}")),
+                        _ => None,
+                    };
+                    if !self.quarantine_malformed_logs
+                        || quarantined_this_run >= self.max_malformed_per_run
+                        || malformed.is_none()
+                    {
+                        self.metrics.observe_error(&e);
+                        return Err(TaskRewardSignalRunnerError::Index(format!("{e:?}")));
+                    }
+                    // Isolate: the failed block is `next_source_block` (ingest
+                    // is atomic, so the cursor has not advanced past it).
+                    let failed_block = self.indexer.next_source_block();
+                    let error_desc = malformed.unwrap();
+                    self.append_quarantine_record(failed_block, &error_desc)?;
+                    self.indexer.rewind_to(crate::SeqNum(failed_block.0.saturating_add(1)));
+                    self.persist_cursor()?;
+                    outcome.cursor_persisted = true;
+                    quarantined_this_run = quarantined_this_run.saturating_add(1);
+                    outcome.malformed_logs = outcome.malformed_logs.saturating_add(1);
+                    outcome.blocks_quarantined = outcome.blocks_quarantined.saturating_add(1);
+                    self.metrics.malformed_logs = self.metrics.malformed_logs.saturating_add(1);
+                }
+            }
+        };
         for report in &reports {
             outcome.blocks_indexed += 1;
             outcome.signals_ingested += report.pending_count as u64;
@@ -196,7 +267,39 @@ where
     fn persist_cursor(&mut self) -> Result<(), TaskRewardSignalRunnerError> {
         let state = self.indexer.cursor_state();
         crate::store_task_reward_signal_cursor_state(&self.cursor_path, state)
-            .map_err(|e| TaskRewardSignalRunnerError::Cursor(format!("{:?}", e)))
+            .map_err(|e| TaskRewardSignalRunnerError::Cursor(format!("{e:?}")))
+    }
+
+    /// Append one quarantined malformed-log record to the JSONL audit file
+    /// and alert on it. The quarantine record doubles as the alert payload:
+    /// operators tail the file (or wire it to their pager), and the
+    /// `meritium_indexer_malformed_logs` metric provides the scrape-based
+    /// alert path (P0-08). A quarantine-file write failure is surfaced as
+    /// an error so the skipped block is never lost silently.
+    fn append_quarantine_record(
+        &self,
+        source_block: crate::SeqNum,
+        error: &str,
+    ) -> Result<(), TaskRewardSignalRunnerError> {
+        let record = TaskRewardSignalMalformedLogRecord {
+            source_block: source_block.0,
+            error: error.to_string(),
+            timestamp_secs: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        };
+        let line = serde_json::to_string(&record)
+            .map_err(|e| TaskRewardSignalRunnerError::Quarantine(e.to_string()))?;
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.quarantine_path)
+            .map_err(|e| TaskRewardSignalRunnerError::Quarantine(e.to_string()))?;
+        writeln!(file, "{line}")
+            .map_err(|e| TaskRewardSignalRunnerError::Quarantine(e.to_string()))?;
+        Ok(())
     }
 
     /// Verify continuity: check that the last indexed block hash is still
@@ -223,6 +326,8 @@ pub enum TaskRewardSignalRunnerError {
     SeenStore(String),
     /// Underlying indexer error.
     Index(String),
+    /// Quarantine record persistence failure.
+    Quarantine(String),
 }
 
 impl std::fmt::Display for TaskRewardSignalRunnerError {
@@ -231,6 +336,7 @@ impl std::fmt::Display for TaskRewardSignalRunnerError {
             Self::Cursor(e) => write!(f, "cursor persistence failed: {e}"),
             Self::SeenStore(e) => write!(f, "seen-log store failed: {e}"),
             Self::Index(e) => write!(f, "indexer error: {e}"),
+            Self::Quarantine(e) => write!(f, "quarantine record persistence failed: {e}"),
         }
     }
 }
@@ -309,12 +415,56 @@ mod tests {
             cursor_path: data_dir.join("cursor.json"),
             seen_store_path: data_dir.join("seen.json"),
             seen_store_max_entries: 1_000,
+            quarantine_malformed_logs: true,
+            quarantine_path: data_dir.join("quarantine.jsonl"),
+            max_malformed_per_run: 8,
         }
+    }
+
+    /// Malformed log: 1 topic + empty data → `InvalidTopicCount`.
+    fn make_malformed_log() -> TaskRewardSignalOwnedLog {
+        TaskRewardSignalOwnedLog::new(vec![crate::task_reward_signal_topic0()], vec![])
+    }
+
+    /// Per-block provider: fixed logs keyed by source block, empty otherwise.
+    struct BlockMapProvider {
+        logs: std::collections::BTreeMap<u64, Vec<TaskRewardSignalOwnedLog>>,
+    }
+
+    impl TaskRewardSignalLogProvider for BlockMapProvider {
+        type Error = std::convert::Infallible;
+
+        fn task_reward_signal_logs(
+            &self,
+            source_block: crate::SeqNum,
+        ) -> Result<Vec<TaskRewardSignalOwnedLog>, Self::Error> {
+            Ok(self
+                .logs
+                .get(&source_block.0)
+                .cloned()
+                .unwrap_or_default())
+        }
+    }
+
+    fn quarantine_lines(data_dir: &Path) -> Vec<TaskRewardSignalMalformedLogRecord> {
+        let path = data_dir.join("quarantine.jsonl");
+        let contents = match std::fs::read_to_string(&path) {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+        contents
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).expect("valid quarantine JSON line"))
+            .collect()
     }
 
     #[test]
     fn runner_open_restores_cursor_from_disk() {
         let dir = std::env::temp_dir().join("meritium_runner_test_1");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = make_config(&dir);
 
@@ -335,6 +485,9 @@ mod tests {
     #[test]
     fn runner_open_defaults_to_zero_when_no_cursor() {
         let dir = std::env::temp_dir().join("meritium_runner_test_2");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = make_config(&dir);
 
@@ -348,6 +501,9 @@ mod tests {
     #[test]
     fn runner_run_once_indexes_and_persists_cursor() {
         let dir = std::env::temp_dir().join("meritium_runner_test_3");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = make_config(&dir);
 
@@ -378,6 +534,9 @@ mod tests {
     #[test]
     fn runner_metrics_accumulate() {
         let dir = std::env::temp_dir().join("meritium_runner_test_4");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = make_config(&dir);
 
@@ -397,5 +556,106 @@ mod tests {
         // Second run with same head: should also succeed
         let _ = runner.run_once(crate::SeqNum(5)).unwrap();
         assert!(runner.metrics().blocks_indexed >= 0);
+    }
+
+    #[test]
+    fn runner_quarantines_malformed_log_and_continues_indexing() {
+        let dir = std::env::temp_dir().join("meritium_runner_test_5");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = make_config(&dir);
+
+        // Block 0 is malformed; block 1 carries a valid signal.
+        let mut provider = BlockMapProvider {
+            logs: std::collections::BTreeMap::new(),
+        };
+        provider
+            .logs
+            .insert(0, vec![make_malformed_log()]);
+        provider
+            .logs
+            .insert(1, vec![make_log(0, 0, 0)]);
+
+        let source = SharedPendingRewardBatch::default();
+        let mut runner =
+            TaskRewardSignalRunner::open(config.clone(), provider, source.clone()).unwrap();
+
+        // Head=10, confirmation depth=2 → safe head=8; blocks 0..=8 pass.
+        let outcome = runner.run_once(crate::SeqNum(10)).unwrap();
+
+        assert_eq!(outcome.malformed_logs, 1);
+        assert_eq!(outcome.blocks_quarantined, 1);
+        assert_eq!(outcome.signals_ingested, 1, "valid block must survive isolation");
+        assert!(runner.indexer().next_source_block().0 > 1, "cursor must pass the bad block");
+
+        // Alert payload: JSONL quarantine record with the failed block + error.
+        let lines = quarantine_lines(&dir);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].source_block, 0);
+        assert!(lines[0].error.contains("InvalidTopicCount"));
+
+        // Metric counter is exported for scrape-based alerting (P0-08).
+        assert_eq!(runner.metrics().malformed_logs, 1);
+        assert!(runner.metrics().to_prometheus().contains("meritium_indexer_malformed_logs 1"));
+    }
+
+    #[test]
+    fn runner_malformed_quarantine_cap_fails_the_run() {
+        let dir = std::env::temp_dir().join("meritium_runner_test_6");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = make_config(&dir);
+        config.max_malformed_per_run = 2;
+
+        // Three consecutive malformed blocks exceed the cap.
+        let mut provider = BlockMapProvider {
+            logs: std::collections::BTreeMap::new(),
+        };
+        for block in 0..3u64 {
+            provider
+                .logs
+                .insert(block, vec![make_malformed_log()]);
+        }
+
+        let source = SharedPendingRewardBatch::default();
+        let mut runner =
+            TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
+
+        let err = runner.run_once(crate::SeqNum(10)).unwrap_err();
+        assert!(
+            matches!(err, TaskRewardSignalRunnerError::Index(_)),
+            "exceeding the quarantine cap must fail the run: {err:?}"
+        );
+        assert_eq!(quarantine_lines(&dir).len(), 2, "cap bounds quarantines per run");
+    }
+
+    #[test]
+    fn runner_malformed_without_quarantine_fails_immediately() {
+        let dir = std::env::temp_dir().join("meritium_runner_test_7");
+        // Fresh state each run: a persisted cursor would make quarantine
+        // tests flaky across repeated invocations.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = make_config(&dir);
+        config.quarantine_malformed_logs = false;
+
+        let provider = BlockMapProvider {
+            logs: std::collections::BTreeMap::from([(0u64, vec![make_malformed_log()])]),
+        };
+
+        let source = SharedPendingRewardBatch::default();
+        let mut runner =
+            TaskRewardSignalRunner::open(config.clone(), provider, source).unwrap();
+
+        let err = runner.run_once(crate::SeqNum(10)).unwrap_err();
+        assert!(matches!(err, TaskRewardSignalRunnerError::Index(_)));
+        assert!(
+            quarantine_lines(&dir).is_empty(),
+            "no quarantine record when isolation is disabled"
+        );
     }
 }

@@ -1104,6 +1104,8 @@ pub struct TaskRewardSignalIndexMetrics {
     pub provider_errors: u64,
     pub ingest_errors: u64,
     pub policy_errors: u64,
+    /// Malformed logs quarantined + alerted by the production runner (P0-05).
+    pub malformed_logs: u64,
     pub last_source_block: Option<u64>,
     pub last_reward_block: Option<u64>,
 }
@@ -1205,6 +1207,14 @@ impl TaskRewardSignalIndexMetrics {
             "meritium_indexer_policy_errors {}\n",
             self.policy_errors
         ));
+        out.push_str(
+            "# HELP meritium_indexer_malformed_logs Malformed logs quarantined and alerted.\n",
+        );
+        out.push_str("# TYPE meritium_indexer_malformed_logs counter\n");
+        out.push_str(&format!(
+            "meritium_indexer_malformed_logs {}\n",
+            self.malformed_logs
+        ));
         if let Some(block) = self.last_source_block {
             out.push_str("# HELP meritium_indexer_last_source_block Last indexed source block.\n");
             out.push_str("# TYPE meritium_indexer_last_source_block gauge\n");
@@ -1244,6 +1254,7 @@ impl TaskRewardSignalIndexMetrics {
             ),
             ("meritium_indexer_ingest_errors", self.ingest_errors as i64),
             ("meritium_indexer_policy_errors", self.policy_errors as i64),
+            ("meritium_indexer_malformed_logs", self.malformed_logs as i64),
         ];
 
         let mut data_points = Vec::with_capacity(gauges.len() + 2);
@@ -4494,6 +4505,7 @@ mod tests {
         m.provider_errors = 2;
         m.ingest_errors = 3;
         m.policy_errors = 4;
+        m.malformed_logs = 5;
         m.last_source_block = Some(42);
 
         let prom = m.to_prometheus();
@@ -4505,8 +4517,10 @@ mod tests {
         assert!(prom.contains("meritium_indexer_provider_errors 2"));
         assert!(prom.contains("meritium_indexer_ingest_errors 3"));
         assert!(prom.contains("meritium_indexer_policy_errors 4"));
+        assert!(prom.contains("meritium_indexer_malformed_logs 5"));
         assert!(prom.contains("meritium_indexer_last_source_block 42"));
         assert!(prom.contains("# TYPE meritium_indexer_blocks_indexed counter"));
+        assert!(prom.contains("# TYPE meritium_indexer_malformed_logs counter"));
         assert!(prom.contains("# TYPE meritium_indexer_entries_pending gauge"));
     }
 

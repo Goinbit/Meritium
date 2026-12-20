@@ -1,10 +1,22 @@
 # P1-08: Release Candidate Differential Security Audit Prep
 
-- **Date**: 2026-12-01
-- **Frozen commit**: `2bfd22f862c483e611a9912d8be64f7e5b3b7ef3`
-- **Protocol manifest**: `deploy/protocol/protocol-manifest.v1.json` (sha256=4a7e211e...)
+- **Date**: 2026-12-21 (re-baselined; original 2026-12-01)
+- **Frozen commit**: `776b5c37fe999574db0ce0b1d0ad3fb36d2bfba0`
+- **Protocol manifest**: `deploy/protocol/protocol-manifest.v1.json` (sha256=1ac6d30d...)
 - **Purpose**: Scope freeze, threat model, known risks, and evidence matrix
   for third-party security audit.
+
+> **Re-baseline note (2026-12-21)**: the original freeze at `2bfd22f` no longer
+> resolves (the `meritium/chain-id-888-rust` branch was rewritten in December;
+> see `deploy/P1-05-fork-patch-versioning.md` §4). Everything landed since then
+> — M-13 (0x0101 state reads, 0x1004 retirement, 4700/2600 gas reprice) and the
+> M-06 slash-filtering / registry-restart work — is now **in-scope**:
+> - monad submodule `ba43936`, monad-bft submodule `139801fa`
+> - 0x1004 system-call path is *removed* (proposer no longer emits registration
+>   system txs); registration is sourced from AgentRegistry storage reads
+> - 0x0101 gas repriced: 4700 (cold account SLOAD) / 2600 (cold slot SLOAD)
+> - meritium-node test baseline moved to 124/124 (malformed-log isolation +
+>   replay suites)
 
 ## 1. Scope Freeze
 
@@ -14,10 +26,10 @@
 |-----------|------|-----|-------|
 | **Solidity contracts** | `contracts/src/` | ~5,200 | 365/365 |
 | **SDK** | `packages/sdk/src/` | ~3,800 | 33/33 |
-| **meritium-node** | `chain/meritium-node/src/` | ~4,800 | 113/113 |
+| **meritium-node** | `chain/meritium-node/src/` | ~4,900 | 124/124 |
 | **poaw-engine** | `chain/poaw-engine/src/` | ~5,600 | 127/127 |
-| **monad C++ patches** | `monad-fork/monad/` (13 patches) | ~2,500 diff | N/A (Linux only) |
-| **monad-bft Rust patches** | `monad-fork/monad-bft/` (7 patches) | ~1,200 diff | 50/50 |
+| **monad C++ patches** | `monad-fork/monad/` (14 patches) | ~2,600 diff | N/A (Linux only) |
+| **monad-bft Rust patches** | `monad-fork/monad-bft/` (9 patches) | ~1,300 diff | 50/50 |
 | **Deploy scripts** | `deploy/scripts/` | ~3,200 | 7/7 smoke |
 | **Protocol manifest** | `deploy/protocol/` | — | 8/8 check |
 
@@ -63,6 +75,7 @@
 | 5 | C++ build not verified on CI | Medium | 🟡 Partial | build-evidence.yml manual trigger |
 | 6 | `no-unsafe-*` lint disabled in skill | Low | 🟡 Accepted | ethers.js dynamic API limitation |
 | 7 | 69 eslint warnings (no-explicit-any) | Low | 🟡 Accepted | Type safety debt |
+| 8 | M-13: 0x0101 gas reprice (4700/2600) + 0x1004 path removal | Medium | ✅ Merged | New precompile cost model + shrunk system-tx surface; verify no dangling 0x1004 references in validator/C++ sides |
 
 ## 4. Evidence Matrix
 
@@ -70,7 +83,7 @@
 |----------|------|--------|
 | Contract tests | `forge test` | ✅ 365/365 |
 | SDK tests | `npm test --workspace @meritium/sdk` | ✅ 33/33 |
-| Rust tests | `cargo test --lib --tests` | ✅ 113/113 |
+| Rust tests | `cargo test --lib --tests` | ✅ 124/124 |
 | Static analysis (Slither) | `contracts/SLITHER-TRIAGE-2026-09-15.md` | ✅ |
 | Static analysis (Aderyn) | `deploy/AUDIT-FIRM-PACKAGE/03-STATIC-ANALYSIS-COVERAGE.md` | ✅ |
 | Coverage report | Same as above | ✅ |
@@ -92,7 +105,7 @@
 
 ## 6. Deliverables Checklist
 
-- [x] Scope freeze (commit `2bfd22f`)
+- [x] Scope freeze (commit `776b5c3`, re-baselined 2026-12-21)
 - [x] Threat model (§2)
 - [x] Known risks list (§3)
 - [x] Evidence matrix (§4)

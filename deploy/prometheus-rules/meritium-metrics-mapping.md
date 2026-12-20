@@ -56,6 +56,7 @@ These are the **real** metric names emitted by the P0-08 exporter
 | `meritium_indexer_policy_errors` | counter | `policy_errors` | Policy violations |
 | `meritium_indexer_last_source_block` | gauge | `last_source_block` | Last indexed block |
 | `meritium_indexer_last_reward_block` | gauge | `last_reward_block` | Last reward block |
+| `meritium_indexer_malformed_logs` | counter | `malformed_logs` | Malformed logs quarantined + alerted (P0-05 isolation path) |
 
 ### Alert rule migration
 

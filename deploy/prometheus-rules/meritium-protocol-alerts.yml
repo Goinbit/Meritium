@@ -78,6 +78,20 @@ groups:
           summary: "Reward signal decode errors detected"
           description: "Malformed/unexpected TaskRewardSignal logs observed. Investigate event schema drift or data corruption."
 
+      # P0-05 isolation path: the runner quarantines a malformed block (skips
+      # it so indexing continues) and increments this counter. Any increase
+      # means a reward signal was dropped — operators must inspect the
+      # quarantine JSONL and reindex the affected block manually.
+      - alert: MeritiumIndexerMalformedLogsQuarantined
+        expr: increase(meritium_indexer_malformed_logs[15m]) > 0
+        for: 1m
+        labels:
+          severity: high
+          component: reward-indexer
+        annotations:
+          summary: "Malformed reward-signal logs quarantined"
+          description: "The TaskRewardSignal runner isolated at least one malformed log. Check the quarantine JSONL, fix the source, and reindex the quarantined block."
+
       - alert: MeritiumOracleHealthDegraded
         expr: max(meritium_oracle_health_status) < 1
         for: 10m

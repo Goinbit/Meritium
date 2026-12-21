@@ -15,14 +15,17 @@
 #   * a running devnet (`devnet.sh up`, the 0x0101 E2E, `devnet-multi.sh`) —
 #     needs Linux x86-64 with AVX2 and huge pages; verified by
 #     `.github/workflows/devnet-smoke.yml` (e.g. run 50326851428 for the
-#     3-validator registry-sourced membership change and run 50439433958 for
-#     slash() filtering, restart recovery and excluded-node offline);
+#     3-validator registry-sourced membership change, run 50439433958 for
+#     slash() filtering, restart recovery and excluded-node offline, and run
+#     50738228491 for the 4-validator active-voter crash-stop tolerance of
+#     3/4 > 2/3 plus slash filtering);
 #   * the C++ execution engine and `monad-node` — Linux-only build, verified by
 #     `.github/workflows/build-evidence.yml`;
-#   * third-party audit, physical key custody (H-02), active-voter fault/partition
-#     tolerance inside a >2/3 quorum, multi-machine topology (H-05), or a
+#   * third-party audit, physical key custody (H-02), network-partition or
+#     Byzantine tolerance, losing >1 active member, automatic cross-epoch
+#     catch-up of a restarted lagging node, multi-machine topology (H-05), or a
 #     public-network 50,000-block epoch (M-06 stays PARTIAL after the single-host
-#     3-validator registry runs).
+#     4-validator registry runs).
 #
 # Exit: 0 only if every required step passed. SKIPs are printed, not hidden.
 # -----------------------------------------------------------------------------
@@ -165,7 +168,8 @@ fi
 
 printf 'All required local checks passed.\n'
 printf 'Still NOT verified here: running devnet E2E and registry-driven membership-change\n'
-printf 'boundaries plus slash/restart/offline recovery (CI Devnet Smoke), C++/monad-node\n'
-printf 'build (CI Build Evidence), active-voter fault tolerance in a >2/3 quorum,\n'
-printf 'multi-machine topology, public-network 50k epochs, third-party audit,\n'
-printf 'physical key custody.\n'
+printf 'boundaries plus slash/restart/offline recovery and 4-validator active-voter\n'
+printf 'crash-stop tolerance (CI Devnet Smoke), C++/monad-node build (CI Build Evidence),\n'
+printf 'network-partition/Byzantine tolerance, losing >1 active member, automatic\n'
+printf 'cross-epoch catch-up of a lagging node, multi-machine topology,\n'
+printf 'public-network 50k epochs, third-party audit, physical key custody.\n'

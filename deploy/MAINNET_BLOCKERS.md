@@ -3,7 +3,21 @@
 > 本文件列出所有**主网启动前必须消除的技术债、workaround、 placeholder**。
 > 每次 release 前强制核对本清单。
 >
-> 最后更新: 2026-12-19 (M-13 方案 D 闭环并复验:devnet 真链 E2E run
+> 最后更新: 2026-12-21 (M-06 4 验证者 run
+> [`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491)
+> (`77d0f12`,30m03s 全绿,`node_count=4`):4 个等额验证者 + 1 个离线 spare 各 5000 MTC;
+> 边界块 319 安装 5 成员、`requestExit()` 后块 383 缩回 4 成员;等 `epoch_start_delay=32`
+> 激活后停掉正在投票的 node-4(`own_log=55 vote(s)`),剩余 3/4 权益仍 >2/3,链继续出块
+> 486 → 501;重启后 `slash(node-4, 1 wei)`(`stake=4999999999999999999999`、
+> `exitsAtEpoch=10`、`totalSlashed=1`),边界块 575 仅活跃成员 node-1..3 安装 3 成员集合,
+> 块 435/527/625/740 排放精确(`1305 = 3×435`、`1581 = 3×527`、`1875 = 3×625`、`2220 = 3×740`),
+> 被过滤 node-4 离线时 3 个活跃成员继续出块 688 → 703。**限制**:crash-stop 不是网络分区;
+> 重启后的 node-4 仍停在块 436(跨 epoch 自动追块未证明);无多机/物理密钥隔离/50,000 块
+> 公开边界/第三方审计,故 M-06 仍 PARTIAL。证据:
+> [`docs/evidence/2026-12-21-m06-four-validator-active-voter.md`](../docs/evidence/2026-12-21-m06-four-validator-active-voter.md)。
+> 更早更新见下。历史条目保留如下,注明日期的部分若与后面的实况核对冲突,以后者为准。
+>
+> 最后更新(此前): 2026-12-19 (M-13 方案 D 闭环并复验:devnet 真链 E2E run
 > [`50247631641`](https://github.com/Goinbit/Meritium/actions/runs/50247631641)
 > 通过——部署 `AgentRegistry` 到冻结地址、注册 Agent、经 `0x0101` 读到存储值、
 > 写声誉 750、`devnet.sh down/up` 重启后仍保留;过渡分支与 0x1004 在 C++
@@ -484,7 +498,7 @@
   - 比例错误拒绝: `meritium_phase_a_reward_ratio_invalid`
   - 缺失 protocol fund 拒绝: `meritium_phase_a_missing_protocol_fund_fails`
 
-### M-06. `epoch_length` 目标值恢复（50k）🟡 PARTIAL / DEVNET RUNTIME EVIDENCE (Option B, D-008 2026-11-13; 2026-12-10; 2026-12-18 multi-validator devnet + registry membership change; 2026-12-19 slash filtering + restart/offline recovery)
+### M-06. `epoch_length` 目标值恢复（50k）🟡 PARTIAL / DEVNET RUNTIME EVIDENCE (Option B, D-008 2026-11-13; 2026-12-10; 2026-12-18 multi-validator devnet + registry membership change; 2026-12-19 slash filtering + restart/offline recovery; 2026-12-21 4-validator active-voter crash-stop + slash filtering)
 - **修复位置/相关代码**:
   - `monad-fork/monad-bft/monad-chain-config/src/lib.rs`（`MERITIUM_MAINNET_CHAIN_CONFIG` / `MERITIUM_TESTNET_CHAIN_CONFIG` 已改为 `SeqNum(50_000)`，对齐 Monad mainnet/testnet 基线；`MERITIUM_DEVNET_CHAIN_CONFIG` 仍为 `SeqNum(10_000)`）
   - `monad-fork/monad-bft/monad-updaters/src/triedb_val_set.rs`（epoch 边界读取/验证者集切换路径需与实际配置联动验证）
@@ -552,13 +566,33 @@
     过滤的 node-3 后剩余 2 个活跃成员继续出块(558 → 574),重启 node-3 后块 617 排放仍为
     `1851 MTC = 3 × 617`,全部 3 个节点进程对 + RPC 存活。证据:
     [`docs/evidence/2026-12-19-m06-registry-slash-restart-recovery.md`](../docs/evidence/2026-12-19-m06-registry-slash-restart-recovery.md)。
+  - run [50738228491](https://github.com/Goinbit/Meritium/actions/runs/50738228491)
+    (2026-12-21, `77d0f12`,30m03s 全绿,`node_count=4`): 同一注册表场景扩到 4 个在线
+    等额验证者 + 1 个离线 spare(各 5000 MTC,operator #5 在 127.0.0.1:12000)。registry
+    部署等到 early-epoch 窗口(块 258 起,部署 tx 块 261,5 笔 register 到块 290 全部在边界
+    319 之前完成)。边界块 319(epoch 6)四节点安装 5 成员(4 在线 + spare `03b8b0b3…`),
+    块 383(epoch 7)经 `requestExit()`/`exitsAtEpoch=7` 缩回 4 成员;等
+    `epoch_start_delay=32` 激活(块 421)后块 435 排放精确 `1305 = 3 × 435`。此时 node-4
+    确认为活跃投票成员(`node-4 active-voter check: own_log=55 vote(s); peer logs
+    observing author=147/3`),停掉 node-4 后剩余 3/4 权益 = 15000 > 2/3×20000,链继续出块
+    486 → 501;重启同链数据(块 514)后块 527 `1581 = 3 × 527`。随后从 `slashManager` 调
+    `slash(node-4 operator 0x15d34A…6A65, 1 wei, reason)`(tx `0xe049ca9d…a31f6b`,
+    `stake=4999999999999999999999`、`exitsAtEpoch=10`、`totalSlashed=1`),边界块 575
+    (epoch 10)仅 node-1..3 安装 3 成员集合(node-4 `03c71816…` 与 spare 均不在 triedb
+    读取中;块 639/703 仍为 3 成员)。等激活(块 612)后块 625 `1875 = 3 × 625`;停掉被过滤
+    node-4,3 个活跃成员继续出块 688 → 703;重启 node-4 后块 740 `2220 = 3 × 740`,
+    全部 4 个节点进程对 + RPC 存活。限制:被停节点是 crash-stop 不是网络分区;重启后的
+    node-4 日志停在块 436,未自动追上跨 epoch 的链(只确认进程存活/链数据保留)。证据:
+    [`docs/evidence/2026-12-21-m06-four-validator-active-voter.md`](../docs/evidence/2026-12-21-m06-four-validator-active-voter.md)。
 - **仍未消除（因此保持 PARTIAL，不能标 RESOLVED）**: devnet 仍只是单机 loopback,
-  64 块加速 epoch,只有 3 个在线验证者 + 1 个离线 spare;成员切换与过滤覆盖了离线 spare
-  的 `requestExit()`/`exitsAtEpoch` 以及 `slash()` 后移出曾经投票的成员,停/启测试也覆盖
-  了 3-of-3 停 1 会停链、重启恢复与 2-of-2 中过滤节点离线继续出块;但仍没有在 >2/3 法定
-  人数内对曾经投票的在线成员做故障注入/分区(即剩余在线权益仍 >2/3 时的容错),没有多机
-  部署(H-05)、物理密钥隔离(H-02)、50,000 块 epoch 的公开测试网/主网跨边界,也没有主网
-  治理/部署脚本下的 15+ 验证者集合与第三方审计。这些需要种子验证者/多机上线后按
+  64 块加速 epoch,3/4 个在线验证者 + 1 个离线 spare;成员切换与过滤覆盖了离线 spare
+  的 `requestExit()`/`exitsAtEpoch` 以及 `slash()` 后移出曾经投票的成员,停/启测试覆盖
+  了 3-of-3 停 1 会停链、重启恢复、4-of-4 停 1 个活跃投票成员仍继续出块(3/4 > 2/3)
+  以及被过滤节点离线时活跃成员继续出块;但仍缺网络分区容错(当前只是 crash-stop)、
+  同时失去 >1 个活跃成员、跨 epoch 边界落后节点的自动追块/重同步(重启后停在旧块)、
+  多机部署(H-05)、物理密钥隔离(H-02)、50,000 块 epoch 的公开测试网/主网跨边界,
+  以及主网治理/部署脚本下的 15+ 验证者集合与第三方审计。这些需要种子验证者/多机
+  上线后按
   [`M06-epoch-boundary-validation-runbook.md`](mainnet/M06-epoch-boundary-validation-runbook.md)
   补证据。
 

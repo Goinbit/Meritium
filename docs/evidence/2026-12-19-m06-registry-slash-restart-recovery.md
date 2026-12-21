@@ -220,6 +220,17 @@ The final emission and liveness check at block 617 still matched exactly:
 Fund `18.510 MTC = 0.03 × 617`; all 3 node process pairs + RPC were alive,
 and the workflow's post-run status step passed.
 
+**Cross-epoch restart limitation (observed):** node-3's restarted process was
+confirmed alive, but its `monad-node.log` last committed block stayed at 477
+while node-1/node-2 reached 627; it did not catch up across the epoch
+boundaries on its own. The follow-up 4-validator run
+[`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491)
+shows the same for restarted node-4 (last committed 436 while peers reached
+740). So the excluded-node "restart" checks in this run prove process
+liveness and chain-data retention only, not re-sync/catch-up of a lagging
+node. See
+[`docs/evidence/2026-12-21-m06-four-validator-active-voter.md`](2026-12-21-m06-four-validator-active-voter.md).
+
 ## What this proves
 
 - A deployed `ValidatorRegistry` was decoded by the BFT validator-set source on
@@ -247,11 +258,16 @@ and the workflow's post-run status step passed.
 
 ## What this does not prove
 
-- **No active-voter fault tolerance in a >2/3 quorum**: the 3-member set
-  stalled when one member was stopped (all 3 were required); the 2-member set
-  requires both active members; with the 4-member set the only offline member
-  was the spare that had never been online. No run shows losing an active
-  voter of a >quorum set while the remaining stake still exceeds 2/3.
+- **No automatic catch-up of a restarted lagging node across epoch
+  boundaries**: the restarted excluded node-3 (and in the 2026-12-21 4-node
+  run, restarted node-4) stayed at its old block while peers advanced; only
+  process liveness and chain-data retention were checked on restart.
+- **No active-voter fault tolerance in a >2/3 quorum in this run (3-node
+  run)**: the 3-member set stalled when one member was stopped (all 3 were
+  required). Follow-up 4-validator run
+  [`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491)
+  covers a crash-stopped active voter with 3/4 remaining; network partition
+  and loss of more than one active member remain unproven.
 - **No network partition / equivocation / Byzantine behavior**: all nodes ran
   on one loopback host, and the only stop/restart test was a clean process
   stop. `slash()` was a direct `slashManager` call dropping stake by 1 wei,

@@ -4,7 +4,7 @@
 run id 或一条任何人可执行的命令;不能复核的数字不列在此。审计方无需信任仓库
 作者,只需按命令重跑或下载 artifact。
 
-**最后更新:** 2026-12-19
+**最后更新:** 2026-12-21
 
 ---
 
@@ -56,6 +56,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 | [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) | 2026-12-18 3 验证者 devnet(`b7da177`,全绿,单+多验证者各一步) | `devnet-multi.sh` 起 3 个独立验证者(各自 BLS+secp 密钥、签名 name record、triedb/ledger/socket、C++ 引擎;3-of-3 阈值)。块 49 `147 MTC = 3 × 49`,5s 内 36→49;块 195 时 3 次边界读取(63/127/191)每节点日志各含全部 3 secp + 3 BLS 公钥、`fallback_len=3`、`received validator set data`,每节点看到 3/3 验证者的 proposal/vote 作者,`585 MTC = 3 × 195`,3 节点进程对 + RPC 存活。单验证者半程仍全绿 |
 | [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) | 2026-12-18 注册表驱动成员变更(`b599638`,全绿,26m22s) | 在 3 验证者 devnet 部署 `ValidatorRegistry(64, deployer)` 到 `0x8464135c8F25Da09e49BC8782676a84730C318bC`,用公开 Anvil keys #1..#4 注册 3 在线节点 + 1 离线 spare(各 5000 MTC,4 笔 `register` 回执成功);三节点 `node.toml` 带 `validator_registry_address` 并重启保留链数据。边界块 255(epoch 5)三节点都安装 `valset_len=4`,triedb 读取含全部 4 secp+4 BLS 公钥;3 在线 stake 15000 > 4 成员阈值 13334,链继续出块,spare 从未 propose/vote。`requestExit()` 后 `exitsAtEpoch=6`,边界块 319(epoch 6)三节点安装 `valset_len=3`,spare `03c71816…0ea0cea3` 消失。块 332 仍 `996 MTC = 3 × 332`(Agent 各 197.208,Fund 9.96),5s 内 325→332,3 节点进程对 + RPC 存活 |
 | [`50439433958`](https://github.com/Goinbit/Meritium/actions/runs/50439433958) | 2026-12-19 注册表 `slash()` 过滤 + 停启/离线恢复(`23fc22b`,全绿,34m26s) | 边界块 319(epoch 6)安装 4 成员,`requestExit()`/`exitsAtEpoch=7` 后块 383(epoch 7)缩回 3 成员;等待 `epoch_start_delay=32` 激活后块 431 排放精确 `1293 = 3 × 431`。停在线成员 node-3 后链停在 434(3-of-3 需 3 票),重启同一链数据后恢复 434 → 438。从 `slashManager` 对 node-3 operator 调 `slash(..., 1 wei, ...)`(tx `0x376bd313…f51ee9`),回读 `stake=4999999999999999999999 < MIN_STAKE`、`exitsAtEpoch=8`、`totalSlashed=1`;边界块 447(epoch 8)三节点安装 2 成员集合(仅 node-1/node-2),node-3 与 spare 均不在 triedb 读取中,边界块 511/575 仍为 2 成员集合。块 496 排放精确 `1488 = 3 × 496`;被过滤 node-3 离线期间剩余 2 成员继续出块 558 → 574,重启 node-3 后块 617 排放 `1851 = 3 × 617`,全部 3 节点进程对 + RPC 存活。仍是单机 loopback 64 块加速 devnet;未在 >2/3 法定人数内对曾投票在线成员做故障注入/分区 |
+| [`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491) | 2026-12-21 4 验证者活跃成员 crash-stop + 注册表 `slash()` 过滤(`77d0f12`,全绿,30m03s,`node_count=4`) | 4 个在线等额验证者(Anvil keys #1..#4,p2p 8000/9000/10000/11000)+ 离线 spare 操作者 #5(p2p 12000),各 5000 MTC。registry 等到 early-epoch 窗口部署(块 261 部署 tx,5 笔 register 到块 290,全部在边界 319 前)。边界块 319(epoch 6)四节点安装 5 成员;`requestExit()`/`exitsAtEpoch=7` 后块 383(epoch 7)安装 4 成员,块 447/511 重复;等 `epoch_start_delay=32` 激活(块 421)后块 435 排放精确 `1305 = 3 × 435`。确认 node-4 活跃投票(`own_log=55 vote(s); peer logs observing author=147/3`)后停掉 node-4,剩余 3/4 权益 = 15000 > 2/3 × 20000,链继续出块 486 → 501;重启同链数据后块 527 `1581 = 3 × 527`。`slash(node-4 operator 0x15d34A…6A65, 1 wei)`(tx `0xe049ca9d…a31f6b`,`stake=4999999999999999999999`、`exitsAtEpoch=10`、`totalSlashed=1`);边界块 575(epoch 10)仅活跃成员 node-1..3 安装 3 成员集合(node-4 与 spare 不在 triedb 读取中,块 639/703 重复);等激活(块 612)后块 625 `1875 = 3 × 625`。停掉被过滤 node-4,3 个活跃成员继续出块 688 → 703;重启 node-4 后块 740 `2220 = 3 × 740`,全部 4 个节点进程对 + RPC 存活。**限制**:crash-stop 不是网络分区;重启后的 node-4 日志停在块 436(跨 epoch 自动追块未证明);未同时失去 >1 个活跃成员;单机 loopback 64 块加速 devnet |
 
 完整原始输出与失败分析:
 
@@ -69,6 +70,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 - [`docs/evidence/2026-12-18-m06-multi-validator-devnet.md`](../../docs/evidence/2026-12-18-m06-multi-validator-devnet.md)
 - [`docs/evidence/2026-12-18-m06-registry-membership-change.md`](../../docs/evidence/2026-12-18-m06-registry-membership-change.md)
 - [`docs/evidence/2026-12-19-m06-registry-slash-restart-recovery.md`](../../docs/evidence/2026-12-19-m06-registry-slash-restart-recovery.md)
+- [`docs/evidence/2026-12-21-m06-four-validator-active-voter.md`](../../docs/evidence/2026-12-21-m06-four-validator-active-voter.md)
 
 ## 4. 本地零构建门禁
 
@@ -84,7 +86,7 @@ gh run download <id> -R Goinbit/Meritium -n devnet-smoke-logs
 ```bash
 ./deploy/scripts/check-mainnet-blockers.sh            # 72 PASS / 0 FAIL
 ./deploy/scripts/check-reward-schedule-consistency.sh # 23 checks / 0 problems
-./deploy/scripts/check-devnet-chain-config.sh         # 13 PASS / 0 FAIL
+./deploy/scripts/check-devnet-chain-config.sh         # 27 PASS / 0 FAIL
 ./deploy/scripts/check-no-keystores.sh                # PASS(path + JSON shape)
 ./deploy/scripts/sync-b1-mirror.sh                    # 12 files / 0 drift
 ./deploy/scripts/validate-protocol-manifest.sh        # 跨语言地址/选择器绑定
@@ -104,9 +106,9 @@ fail-closed、无生产私钥入库、六处链 id 一致、C4 的 33 字节 sec
 以下事项**没有**运行证据,不要把它们当成已验证事实:
 
 1. **公网主网**不存在(chain id 888 只有 genesis/脚本);2026-04 测试网已退役,其块高/余额不可复核。
-2. **多验证者 BFT 仅在单机 devnet 验证到 3-of-3、注册表成员切换与 slash/停启恢复范围**: run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者(独立密钥/name record/triedb/C++ 引擎)跨 3 次 64 块边界并观察到 3/3 proposer/voter;run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 部署真实 `ValidatorRegistry` 注册 3 在线 + 1 离线 spare,边界块 255 三节点安装 4 成员集合(3 在线仍满足 15000 > 13334 阈值,链继续出块),`requestExit()`/`exitsAtEpoch=6` 后边界块 319 三节点缩回 3 成员,块 332 时 `996 MTC = 3 × 332`;run [`50439433958`](https://github.com/Goinbit/Meritium/actions/runs/50439433958)(`23fc22b`)执行 `slash(node-3 operator, 1 wei, ...)`(回读 `stake=4999999999999999999999`、`exitsAtEpoch=8`、`totalSlashed=1`),边界块 447 三节点安装 2 成员集合(被 slash 的 node-3 与 spare 均被过滤),边界 511/575 仍为 2 成员;停/启 3 成员集合成员 node-3 时链在 434 停住、重启同一链数据后恢复到 438(等待 `epoch_start_delay=32` 激活后);被过滤 node-3 离线时剩余 2 成员继续出块 558 → 574;块 431/496/617 排放精确(`1293 = 3×431`、`1488 = 3×496`、`1851 = 3×617`)。但仍是同机 loopback、64 块加速 epoch、3 个在线验证者:未在 >2/3 法定人数内对仍在线投票的成员做故障注入/分区(3 成员集合停 1 个会停链),无 50,000 块公开测试网/主网、无多机/物理密钥隔离或第三方审计。
+2. **多验证者 BFT 仅在单机 devnet 验证到 3-of-3、注册表成员切换与 slash/停启恢复范围**: run [`50310480047`](https://github.com/Goinbit/Meritium/actions/runs/50310480047) 用 3 个独立验证者(独立密钥/name record/triedb/C++ 引擎)跨 3 次 64 块边界并观察到 3/3 proposer/voter;run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 部署真实 `ValidatorRegistry` 注册 3 在线 + 1 离线 spare,边界块 255 三节点安装 4 成员集合(3 在线仍满足 15000 > 13334 阈值,链继续出块),`requestExit()`/`exitsAtEpoch=6` 后边界块 319 三节点缩回 3 成员,块 332 时 `996 MTC = 3 × 332`;run [`50439433958`](https://github.com/Goinbit/Meritium/actions/runs/50439433958)(`23fc22b`)执行 `slash(node-3 operator, 1 wei, ...)`(回读 `stake=4999999999999999999999`、`exitsAtEpoch=8`、`totalSlashed=1`),边界块 447 三节点安装 2 成员集合(被 slash 的 node-3 与 spare 均被过滤),边界 511/575 仍为 2 成员;停/启 3 成员集合成员 node-3 时链在 434 停住、重启同一链数据后恢复到 438(等待 `epoch_start_delay=32` 激活后);被过滤 node-3 离线时剩余 2 成员继续出块 558 → 574;块 431/496/617 排放精确(`1293 = 3×431`、`1488 = 3×496`、`1851 = 3×617`)。但仍是同机 loopback、64 块加速 epoch、3–4 个在线验证者:run [`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491)(`77d0f12`,`node_count=4`,30m03s 全绿)在 4 个等额验证者中停掉 1 个活跃投票成员后剩余 3/4 权益仍 >2/3,链继续出块 486 → 501,`slash()` 后边界块 575 缩为 3 成员,块 435/527/625/740 排放精确(`1305 = 3×435`、`1581 = 3×527`、`1875 = 3×625`、`2220 = 3×740`),被过滤节点离线时 3 个活跃成员继续出块 688 → 703;但停节点是 crash-stop 不是网络分区,未证明同时失去 >1 个活跃成员、跨 epoch 落后节点自动追块(重启后的 node-4 停在块 436)、50,000 块公开测试网/主网、多机/物理密钥隔离或第三方审计。
 3. **M-13 方案 D 已在单验证者 devnet 真链验证**(run `50247631641`;删除 0x1004/过渡分支后复验 `50262301164` + Build Evidence `50262296105`):`0x0101` 预编译直读 `AgentRegistry` 存储(`StateAgentStorageReader` 先 `account_exists`,未部署返回零字),0x1004 系统交易与过渡分支已删(`monad 0df5e68`/`c71f5f3`, `monad-bft 139801fa`)。gas 已重定价为 4700/2600(`monad ba43936` + `chain/precompile/gas.rs`),协议 manifest 已切 devnet 20260402 并移除 0x1004(`2c5e6d6`)。但未在公网主网、多验证者或审计过的环境复现。
-4. **`slash()` 过滤与 `exitsAtEpoch` 退出过滤已在单机 devnet 观测到**（run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 4→3、run [`50439433958`](https://github.com/Goinbit/Meritium/actions/runs/50439433958) 3→2），但 `slash()` 是 `slashManager` 直接调用（stake 减 1 wei 低于 `MIN_STAKE`），不是恶意/等效罚没检测、不是公开网络、未在 >2/3 法定人数内做在线成员故障/分区。
+4. **`slash()` 过滤与 `exitsAtEpoch` 退出过滤已在单机 devnet 观测到**（run [`50326851428`](https://github.com/Goinbit/Meritium/actions/runs/50326851428) 4→3、run [`50439433958`](https://github.com/Goinbit/Meritium/actions/runs/50439433958) 3→2、run [`50738228491`](https://github.com/Goinbit/Meritium/actions/runs/50738228491) 4→3），但 `slash()` 是 `slashManager` 直接调用（stake 减 1 wei 低于 `MIN_STAKE`），不是恶意/等效罚没检测、不是公开网络；4 验证者 run 的故障注入是 crash-stop 而非网络分区，也未证明同时失去 >1 个活跃成员或跨 epoch 落后节点自动追块。
 5. **H-02 物理隔离**未验证:远端检查需要显式 `TARGET_HOSTS`,硬件/KMS 分离未做。
 6. **第三方审计尚未签约**;本包是自查 + 可复现证据,不是外部审计结论。
 

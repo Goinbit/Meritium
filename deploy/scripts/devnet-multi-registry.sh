@@ -623,6 +623,10 @@ elif mode == "shrunk":
 elif mode == "slashed":
     if n_nodes < 3:
         raise SystemExit("FAIL: slashed mode requires at least 3 nodes (so N-1 >= 2)")
+    # The slashed operator is removed from the active set at this boundary.
+    # The remaining active members (1..N-1) are the consensus participants
+    # that must read and lock the (N-1)-member set; the excluded node's own
+    # log is not authoritative for a set it is no longer part of.
     target_secp, target_bls = live[n_nodes]
     want_len = n_nodes - 1
     required = set()
@@ -639,14 +643,20 @@ else:
 
 failures = []
 blocks_by_node = {}
+checked_indices = list(range(1, n_nodes + 1))
+excluded_idx = n_nodes if mode == "slashed" else None
+if excluded_idx is not None:
+    checked_indices = list(range(1, n_nodes))
 for idx, path in enumerate(log_paths, start=1):
     pending = []
     blocks = set()
     events = 0
+    is_excluded = (idx == excluded_idx)
     try:
         lines = open(path, errors="replace")
     except OSError as exc:
-        failures.append(f"node-{idx}: cannot read log {path}: {exc}")
+        if not is_excluded:
+            failures.append(f"node-{idx}: cannot read log {path}: {exc}")
         blocks_by_node[idx] = blocks
         continue
     for raw in lines:
@@ -679,28 +689,35 @@ for idx, path in enumerate(log_paths, start=1):
             if key in low:
                 missing.append(label)
         if missing:
-            failures.append(
-                f"node-{idx}: boundary block {bn} valset_len={vl} read event missing {missing[:4]}"
-            )
+            if not is_excluded:
+                failures.append(
+                    f"node-{idx}: boundary block {bn} valset_len={vl} read event missing {missing[:4]}"
+                )
             continue
         blocks.add(bn)
         events += 1
     blocks_by_node[idx] = blocks
+    if is_excluded:
+        print(f"  node-{idx}: slashed/excluded from the active set; {events} registry-sourced "
+              f"{want_len}-member boundary event(s) in its own log at blocks {sorted(blocks)} "
+              f"(not required: only active members 1..{n_nodes - 1} must lock the new set)")
+        continue
     print(f"  node-{idx}: {events} registry-sourced {want_len}-member boundary event(s) at blocks {sorted(blocks)}")
     if not blocks:
         failures.append(
             f"node-{idx}: no registry-sourced {want_len}-member boundary with block_num > {min_block}"
         )
 
-nonempty = [blocks_by_node[i] for i in range(1, n_nodes + 1) if blocks_by_node.get(i)]
-if len(nonempty) == n_nodes:
+nonempty = [blocks_by_node[i] for i in checked_indices if blocks_by_node.get(i)]
+if len(nonempty) == len(checked_indices):
     common = set.intersection(*nonempty)
     if not common:
         failures.append(
-            f"no single boundary block carried the {want_len}-member set on all {n_nodes} nodes"
+            f"no single boundary block carried the {want_len}-member set on every checked node "
+            f"({checked_indices})"
         )
     else:
-        print(f"  common {want_len}-member boundary blocks across all nodes: {sorted(common)}")
+        print(f"  common {want_len}-member boundary blocks across active nodes {checked_indices}: {sorted(common)}")
 
 if failures:
     for f in failures:
@@ -1014,10 +1031,10 @@ cmd_verify() {
   fi
   echo
   echo "PASS: every node installed a $((NODE_COUNT + 1))-member validator set decoded from ValidatorRegistry"
-  echo "      while only $NODE_COUNT members were online, kept committing, installed the $NODE_COUNT-member"
-  echo "      set after requestExit()/exitsAtEpoch, stopped active node-$target_idx in that set, and"
-  echo "      installed a $((NODE_COUNT - 1))-member set after slash()/exitsAtEpoch removed a previously voting"
-  echo "      member; the remaining active members kept producing with the excluded node offline."
+  echo "      while only $NODE_COUNT members were online, kept committing, and installed the $NODE_COUNT-member"
+  echo "      set after requestExit()/exitsAtEpoch; active members 1..$((NODE_COUNT - 1)) then installed the"
+  echo "      $((NODE_COUNT - 1))-member set after slash()/exitsAtEpoch removed previously voting node-$target_idx,"
+  echo "      and the remaining active members kept producing with the excluded node offline."
   if [[ "$tolerate_active_loss" == "1" ]]; then
     echo "      With $NODE_COUNT equal-stake members (quorum >2/3), the active-member stop test shows the"
     echo "      $((NODE_COUNT - 1)) remaining members kept producing without node-$target_idx."
@@ -1025,8 +1042,11 @@ cmd_verify() {
   echo
   if [[ "$tolerate_active_loss" == "1" ]]; then
     echo "NOT proven here: network partition (the stopped node was crash-stopped, not isolated), Byzantine"
-    echo "      equivocation, losing more than one active member, multi-machine topology, physical key"
-    echo "      custody, third-party audit, or a public-network 50,000-block epoch."
+    echo "      equivocation, losing more than one active member, automatic catch-up/resync of a restarted"
+    echo "      node that fell behind across an epoch boundary (the restart check only confirms its"
+    echo "      processes and chain data return; the stopped node's log is not required for the later"
+    echo "      slashed set), multi-machine topology, physical key custody, third-party audit, or a"
+    echo "      public-network 50,000-block epoch."
   else
     echo "NOT proven here: tolerating the loss of a currently active member of a >2/3 quorum, third-party"
     echo "      audit, multi-machine topology, physical key custody, or a public-network 50,000-block epoch."

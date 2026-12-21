@@ -265,6 +265,9 @@ registry_requirements = {
     "active-voter stop tolerance branch for N>=4": (
         "assert_active_voter" in registry_sh and "tolerate_active_loss" in registry_sh
         and '"$NODE_COUNT" -ge 4' in registry_sh and "h_stall_b" in registry_sh),
+    "deploy only in an early-epoch window so no boundary lands mid-registration": (
+        "max_rem" in registry_sh and "reserve" in registry_sh and "block_number" in registry_sh
+        and "early-epoch deploy window" in registry_sh),
 }
 for label, present in registry_requirements.items():
     if present:

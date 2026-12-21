@@ -323,6 +323,39 @@ cmd_deploy() {
   build_operators_tsv "$(operators_tsv)"
 
   epoch="$(epoch_length)"
+  # Deploy only in the early part of an epoch. Every register() waits for its
+  # receipt (several blocks), so a deploy/registration wave that straddles a
+  # boundary leaves the registry holding a partial member set at that
+  # historical block. After `attach`, the oracle replays that boundary from
+  # the registry and reconstructs the partial set, which splits consensus from
+  # the still-running fallback history (seen in run 50733604314: deploy at
+  # block 248, only operator 1 registered at boundary 255). Wait for the next
+  # window when the remaining blocks cannot fit the deploy + (N+1) register
+  # transactions.
+  local reserve max_rem h rem waited=0 deadline
+  reserve=$(( 8 + 7 * (NODE_COUNT + 1) ))
+  max_rem=$(( epoch - 1 - reserve ))
+  (( max_rem >= 0 )) \
+    || die "epoch_length=$epoch is too short to deploy and register $((NODE_COUNT + 1)) operators before a boundary (reserve=$reserve blocks)"
+  deadline=$(( $(date +%s) + 240 ))
+  while true; do
+    h="$(block_number)"
+    if [[ "$h" =~ ^[0-9]+$ ]]; then
+      rem=$(( h % epoch ))
+      if (( rem <= max_rem )); then
+        [[ "$waited" == "1" ]] \
+          && log "at block $h (epoch remainder $rem <= $max_rem): deploying now"
+        break
+      fi
+      if [[ "$waited" == "0" ]]; then
+        log "block $h is at epoch remainder $rem (need <= $max_rem to fit deploy + $((NODE_COUNT + 1)) registrations before the next boundary); waiting for the next early-epoch window"
+        waited=1
+      fi
+    fi
+    [[ $(date +%s) -lt $deadline ]] \
+      || die "timed out waiting for an early-epoch deploy window (height=${h:-unknown}, epoch=$epoch, max_rem=$max_rem)"
+    sleep 1
+  done
   bytecode="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bytecode"]["object"])' "$artifact")"
   dep_key="$(operator_key 1)"
   dep_addr="$("$CAST_BIN" wallet address --private-key "$dep_key")"

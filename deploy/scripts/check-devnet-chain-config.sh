@@ -262,6 +262,9 @@ registry_requirements = {
     "slash() filtering and excluded-member offline check": (
         "slash(address,uint128,string)" in registry_sh and "totalSlashed" in registry_sh
         and 'mode == "slashed"' in registry_sh and "h_removed_b" in registry_sh),
+    "active-voter stop tolerance branch for N>=4": (
+        "assert_active_voter" in registry_sh and "tolerate_active_loss" in registry_sh
+        and '"$NODE_COUNT" -ge 4' in registry_sh and "h_stall_b" in registry_sh),
 }
 for label, present in registry_requirements.items():
     if present:

@@ -5,21 +5,25 @@ name: Devnet Smoke (boot a chain, read the balances)
 # wait for blocks, then check that each wallet holds exactly what the emission
 # schedule says it should at that height.
 #
-# Then it stops that chain and runs deploy/scripts/devnet-multi.sh: three
-# independent validators with their own BLS + secp256k1 keys, name records and
-# C++ engines, cross-linked through bootstrap peers. With stake 1 each the BFT
-# supermajority threshold is 3 of 3, so every committed block is evidence that
-# all three nodes agreed. That job must also cross three epoch boundaries with
-# a 3-member validator set and show distinct proposers and voters.
+# Then it stops that chain and runs deploy/scripts/devnet-multi.sh: N
+# independent validators (default 3) with their own BLS + secp256k1 keys, name
+# records and C++ engines, cross-linked through bootstrap peers. At stake 1
+# each a 3-validator set has a 3-of-3 supermajority threshold, so every
+# committed block is evidence that all three nodes agreed; the job must cross
+# three epoch boundaries with an N-member validator set and show distinct
+# proposers and voters.
 #
 # Finally devnet-multi-registry.sh deploys ValidatorRegistry on that live
-# 3-validator chain, registers the 3 live identities plus one offline spare,
-# restarts every node against the contract, and requires a boundary to install
-# the 4-member set and a later boundary to install 3 again after requestExit().
-# It then stops/restarts a live node (processing stalls and recovers with its
-# chain data kept), slashes that active operator below MIN_STAKE, requires the
-# next boundary to install the 2-member set, and stops the excluded node again
-# to show the remaining active members keep producing.
+# devnet, registers the N live identities plus one offline spare, restarts
+# every node against the contract, and requires a boundary to install the
+# N+1-member set and a later boundary to install N again after requestExit().
+# It then stops/restarts an active live node: with N=3 processing stalls and
+# recovers with its chain data kept; with N>=4 (workflow_dispatch node_count=4)
+# the remaining 3-of-4 stake still exceeds the 2/3 threshold and production
+# must continue while that active voter is stopped. It slashes that active
+# operator below MIN_STAKE, requires the next boundary to install the N-1
+# member set, and stops the excluded node again to show the remaining active
+# members keep producing.
 #
 # Why this exists as its own workflow: nothing else in CI ever runs the chain.
 # Every claim of the form "the emission schedule is enforced at runtime" rests
@@ -49,6 +53,10 @@ on:
         description: 'How long to wait for those blocks'
         required: false
         default: '300'
+      node_count:
+        description: 'Live validators for the multi-validator devnet (3=3-of-3 stall control, 4=one active-voter stop tolerated)'
+        required: false
+        default: '3'
   schedule:
     # Monday 03:00 UTC. Weekly, not nightly: this is a "does it still boot"
     # canary, and a red run should mean something changed, not that the runner
@@ -64,12 +72,16 @@ concurrency:
 
 jobs:
   boot:
-    name: Single- and 3-validator devnet smoke
+    name: Single- and multi-validator devnet smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
       MIN_BLOCKS: ${{ inputs.min_blocks || '30' }}
       WAIT_SECONDS: ${{ inputs.wait_seconds || '300' }}
+      # Multi-validator devnet size. 3 is the 3-of-3 stall control; 4 lets
+      # devnet-multi-registry.sh stop one active member and require the chain
+      # to keep producing (3 of 4 stakes still exceed the 2/3 threshold).
+      NODE_COUNT: ${{ inputs.node_count || '3' }}
       # 5 s of sampling for the "is it still producing" check in `verify`.
       SAMPLE_SECONDS: '5'
       RPC_ADDR: 127.0.0.1
@@ -79,6 +91,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
+
+      - name: Validate the multi-validator count
+        run: |
+          set -euo pipefail
+          case "${NODE_COUNT:-}" in
+            3|4|5|6) echo "Multi-validator devnet NODE_COUNT=$NODE_COUNT" ;;
+            *) echo "::error::node_count must be an integer between 3 and 6 (got '$NODE_COUNT')"; exit 1 ;;
+          esac
 
       - name: Init the C++ fork and the Rust crates
         run: |
@@ -183,15 +203,17 @@ jobs:
           sudo sync
           echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null 2>&1 || true
           echo 1 | sudo tee /proc/sys/vm/compact_memory >/dev/null 2>&1 || true
-          # Three C++ engines coexist here. Each maps ~150 x 2 MiB huge pages
-          # (256 MiB write buffers + 32 MiB read buffers + small RO contexts);
-          # 2048 pages gives ~4.5x headroom. Keep the hard floor at 1024 so the
-          # run cannot drift into an mmap failure halfway through.
+          # Up to four C++ engines coexist here when node_count=4. Each maps
+          # ~150 x 2 MiB huge pages (256 MiB write buffers + 32 MiB read
+          # buffers + small RO contexts), so four engines need ~600 pages;
+          # 2048 pages gives ~3.4x headroom for four (~4.5x for three). Keep
+          # the hard floor at 1024 so the run cannot drift into an mmap
+          # failure halfway through.
           sudo sysctl -w vm.nr_hugepages=2048 >/dev/null
           grep -E 'HugePages_(Total|Free)' /proc/meminfo
           pages="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo)"
           if [ "${pages:-0}" -lt 1024 ]; then
-            echo "::error::only ${pages:-0} huge pages (need >=1024 for 3 engines); runner memory fragmentation, not a code failure — re-run"
+            echo "::error::only ${pages:-0} huge pages (need >=1024 for up to 4 engines); runner memory fragmentation, not a code failure — re-run"
             exit 1
           fi
 
@@ -409,12 +431,13 @@ jobs:
       - name: Stop the single-validator devnet
         run: ./deploy/scripts/devnet.sh down
 
-      # M-06 multi-validator half: three independent validators, each with its
-      # own BLS + secp256k1 key, signed name record, triedb/ledger, sockets and
-      # C++ execution engine, cross-linked through [bootstrap] peers. Equal
-      # stake 1 each means the supermajority threshold is 2*3/3 + 1 = 3, so a
-      # committed QC necessarily carries all three signatures.
-      - name: Boot the 3-validator devnet
+      # M-06 multi-validator half: N independent validators (NODE_COUNT, default
+      # 3), each with its own BLS + secp256k1 key, signed name record,
+      # triedb/ledger, sockets and C++ execution engine, cross-linked through
+      # [bootstrap] peers. Equal stake 1 each; with 3 validators the
+      # supermajority threshold is 2*3/3 + 1 = 3, so a committed QC necessarily
+      # carries all three signatures.
+      - name: Boot the multi-validator devnet
         env:
           WAIT_SECONDS: '600'
         run: |
@@ -427,10 +450,10 @@ jobs:
           DEVNET_DIR="$DEVNET_MULTI_DIR" ./deploy/scripts/devnet-multi.sh verify \
             2>&1 | tee "$DEVNET_MULTI_DIR/logs/verify.log"
 
-      # Cross three epoch boundaries with the 3-validator set and assert the
-      # per-node JSON logs show: a full 3-member validator set read at every
-      # boundary, fallback_len=3, and all three validators proposing and voting.
-      - name: 3 validators cross three epoch boundaries
+      # Cross three epoch boundaries with the N-validator set and assert the
+      # per-node JSON logs show: a full N-member validator set read at every
+      # boundary, fallback_len=N, and all N validators proposing and voting.
+      - name: N validators cross three epoch boundaries
         env:
           EPOCH_WAIT_SECONDS: '900'
         run: |
@@ -440,15 +463,18 @@ jobs:
 
       # M-06 registry half: the boundary validator set must come from on-chain
       # ValidatorRegistry storage and actually change membership. Deploy the
-      # contract, register the 3 live identities plus one offline spare,
+      # contract, register the N live identities plus one offline spare,
       # restart all nodes with validator_registry_address, require every node
-      # to install the 4-member set at a boundary (3 live stakes still exceed
+      # to install the N+1-member set at a boundary (N live stakes still exceed
       # the 2/3 threshold), requestExit() the spare, then require a later
-      # boundary to install the 3-member set again with exact emission. Then
-      # stop/restart a live node (3-of-3 stalls then resumes), slash operator 3
-      # below MIN_STAKE, require the next boundary to install a 2-member set
-      # with node-3's key filtered out, stop the excluded node to show the
-      # remaining members keep producing, and restart it.
+      # boundary to install the N-member set again with exact emission. Then
+      # stop/restart an active live node: with N=3 the chain stalls then
+      # resumes; with N>=4 the remaining N-1 members still exceed the 2/3
+      # threshold and must keep producing while that active voter is stopped.
+      # Finally slash operator N below MIN_STAKE, require the next boundary to
+      # install an N-1 member set with node-N's key filtered out, stop the
+      # excluded node to show the remaining members keep producing, and
+      # restart it.
       - name: Registry membership change, slash filtering and node restart recovery
         env:
           REGISTRY_WAIT_SECONDS: '420'
@@ -470,9 +496,9 @@ jobs:
           printf '%s\n' "$status"
           nodes="$(printf '%s\n' "$status" | grep -c 'monad-node=pid' || true)"
           rpc="$(printf '%s\n' "$status" | grep -c 'monad-rpc (RPC .*): pid' || true)"
-          echo "node pairs reported running: $nodes/3; monad-rpc: $rpc/1"
-          if [[ "$nodes" != "3" || "$rpc" != "1" ]]; then
-            echo "::error::devnet-multi.sh status did not see all 3 node pairs and the RPC process"
+          echo "node pairs reported running: $nodes/$NODE_COUNT; monad-rpc: $rpc/1"
+          if [[ "$nodes" != "$NODE_COUNT" || "$rpc" != "1" ]]; then
+            echo "::error::devnet-multi.sh status did not see all $NODE_COUNT node pairs and the RPC process"
             exit 1
           fi
 

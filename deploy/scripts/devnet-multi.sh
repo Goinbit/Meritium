@@ -22,6 +22,9 @@
 # triedb/ledger and its own C++ execution engine, and cross-links them through
 # [bootstrap] peers. With 3 validators at stake 1 each the quorum threshold is
 # 2*3/3 + 1 = 3: every committed block requires a QC signed by all three.
+# NODE_COUNT is configurable (2..7); NODE_COUNT=4 is used with
+# devnet-multi-registry.sh to stop one active voter while the remaining 3/4
+# stake still exceeds the 2/3 threshold.
 #
 # Requirements (same as devnet.sh plus the key tooling):
 #   - Linux x86-64 with AVX2 (keccak_impl.S refuses macOS/ARM)
@@ -263,9 +266,9 @@ configure_host() {
   fi
   if [[ "$(id -u)" == "0" || ${#SUDO[@]} -gt 0 ]]; then
     # Each C++ engine maps ~150 x 2 MiB huge pages for its triedb I/O buffers
-    # (256 MiB write + 32 MiB read + read-only contexts), so three engines need
-    # ~450 pages. A workflow/host that already reserved a pool keeps it; a bare
-    # host gets 1024 pages (2 GiB) so the three engines have ~2x headroom.
+    # (256 MiB write + 32 MiB read + read-only contexts), so four engines need
+    # ~600 pages. A workflow/host that already reserved a pool keeps it; a bare
+    # host gets 1024 pages (2 GiB) so up to four engines have headroom.
     local hp
     hp="$(awk '/^HugePages_Total:/{print $2}' /proc/meminfo 2>/dev/null || echo 0)"
     if [[ "${hp:-0}" -lt 1024 ]]; then

@@ -26,10 +26,12 @@
 #      exceed the N/(N+1) supermajority threshold, so the chain keeps
 #      committing with the spare offline (exercising missing-leader rounds).
 #   5. Wait for the N-member set locked at the boundary to become the active
-#      consensus epoch (boundary + epoch_start_delay rounds), then stop node N:
-#      with N=3 the equal-stake threshold requires all 3, so production stalls;
-#      restart it against the same chain data and confirm production resumes.
-#      This is a control/restart check, not fault tolerance.
+#      consensus epoch (boundary + epoch_start_delay rounds), then stop node N
+#      after confirming it has voted in this registry phase. With N=3 the
+#      equal-stake threshold requires all 3, so production stalls; with N>=4
+#      the remaining N-1 members still exceed the 2/3 threshold, so production
+#      must continue (a crash-stop fault-tolerance check for one active voter).
+#      Restart node N against the same chain data and confirm production.
 #   6. Call requestExit() for the spare. At a later boundary its exitsAtEpoch
 #      makes the oracle filter it out, and every node installs the N-member set
 #      again.
@@ -741,6 +743,69 @@ wait_epoch_active() {
   log "chain reached block $h (>= boundary $boundary + epoch_start_delay $delay): $label set is active in consensus"
 }
 
+# Confirm the validator we are about to stop actually voted in the registry
+# phase. `attach` rotated the pre-registry logs to *.pre-registry, so the live
+# monad-node logs only cover events after the nodes started sourcing sets from
+# the contract. We require the target's own log to carry its signed vote and
+# at least one peer log to have observed that author.
+assert_active_voter() {
+  local target_idx="$1" secp i
+  secp="$(awk -F'\t' -v n="$target_idx" '$1==n {print $2}' "$DEVNET_DIR/keys.tsv")"
+  [[ -n "$secp" ]] || die "cannot read secp key for node-$target_idx from $DEVNET_DIR/keys.tsv"
+  local -a logs=()
+  for i in $(seq 1 "$NODE_COUNT"); do
+    logs+=("$DEVNET_DIR/node-$i/logs/monad-node.log")
+  done
+  python3 - "$target_idx" "$secp" "${logs[@]}" <<'PY'
+import json, sys
+
+target_idx = int(sys.argv[1])
+target = sys.argv[2].strip().lower()
+if target.startswith("0x"):
+    target = target[2:]
+paths = sys.argv[3:]
+counts = []
+for path in paths:
+    count = 0
+    try:
+        fh = open(path, errors="replace")
+    except OSError:
+        counts.append(0)
+        continue
+    for raw in fh:
+        raw = raw.strip()
+        if not raw.startswith("{"):
+            continue
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            continue
+        fields = obj.get("fields")
+        if not isinstance(fields, dict):
+            continue
+        if fields.get("message") != "vote message":
+            continue
+        author = str(fields.get("author", "")).strip().lower()
+        if author.startswith("0x"):
+            author = author[2:]
+        if author == target:
+            count += 1
+    counts.append(count)
+
+own = counts[target_idx - 1] if 0 < target_idx <= len(counts) else 0
+peers = sum(c for i, c in enumerate(counts, start=1) if i != target_idx and c > 0)
+if own == 0:
+    raise SystemExit(
+        f"FAIL: node-{target_idx} ({target}) logged no own vote message in the registry phase"
+    )
+if peers == 0:
+    raise SystemExit(
+        f"FAIL: no peer node log observed a vote from node-{target_idx} ({target}) in the registry phase"
+    )
+print(f"  node-{target_idx} active-voter check: own_log={own} vote(s); peer logs observing author={peers}/{len(counts) - 1}")
+PY
+}
+
 cmd_verify() {
   require_rpc_tools
   local address grown_out cutoff spare_idx spare_key spare_addr nonce tx exits
@@ -790,9 +855,16 @@ cmd_verify() {
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
     "$MULTI_SH" verify
 
-  # --- stop/restart a live member of the N-member registry-sourced set -----
+  # --- stop an active member of the N-member registry-sourced set ----------
   target_idx="$NODE_COUNT"
-  log "stopping live node-$target_idx; equal-stake $NODE_COUNT-member quorum requires all $NODE_COUNT votes"
+  assert_active_voter "$target_idx"
+  local tolerate_active_loss=0
+  if [[ "$NODE_COUNT" -ge 4 ]]; then
+    tolerate_active_loss=1
+    log "stopping active member node-$target_idx of the $NODE_COUNT-member set; remaining $((NODE_COUNT - 1)) equal-stake members still exceed the 2/3 threshold"
+  else
+    log "stopping live node-$target_idx; equal-stake $NODE_COUNT-member quorum requires all $NODE_COUNT votes"
+  fi
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
     "$MULTI_SH" stop-node "$target_idx"
@@ -801,10 +873,16 @@ cmd_verify() {
   sleep 6
   h_stall_b="$(block_number)"
   [[ "$h_stall_a" =~ ^[0-9]+$ && "$h_stall_b" =~ ^[0-9]+$ ]] \
-    || die "RPC unavailable while observing stalled production (height=$h_stall_a -> $h_stall_b)"
-  [[ "$h_stall_b" -le "$h_stall_a" ]] \
-    || die "chain advanced from $h_stall_a to $h_stall_b after node-$target_idx stopped; $NODE_COUNT-member quorum appears to tolerate a lost vote"
-  log "chain stalled at block $h_stall_a with node-$target_idx stopped (expected: $NODE_COUNT-of-$NODE_COUNT needs every live member)"
+    || die "RPC unavailable while observing production without node-$target_idx (height=$h_stall_a -> $h_stall_b)"
+  if [[ "$tolerate_active_loss" == "1" ]]; then
+    [[ "$h_stall_b" -gt "$h_stall_a" ]] \
+      || die "chain did not advance ($h_stall_a -> $h_stall_b) after active member node-$target_idx stopped even though the remaining $((NODE_COUNT - 1)) of $NODE_COUNT stakes exceed the 2/3 quorum"
+    log "chain kept producing with active member node-$target_idx stopped: $h_stall_a -> $h_stall_b (remaining $((NODE_COUNT - 1))/$NODE_COUNT > 2/3 threshold)"
+  else
+    [[ "$h_stall_b" -le "$h_stall_a" ]] \
+      || die "chain advanced from $h_stall_a to $h_stall_b after node-$target_idx stopped; $NODE_COUNT-member quorum appears to tolerate a lost vote"
+    log "chain stalled at block $h_stall_a with node-$target_idx stopped (expected: $NODE_COUNT-of-$NODE_COUNT needs every live member)"
+  fi
   log "restarting node-$target_idx against its existing chain data"
   env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
     NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
@@ -817,8 +895,15 @@ cmd_verify() {
     sleep 2
   done
   [[ "$h_resume" =~ ^[0-9]+$ && "$h_resume" -gt "$h_stall_b" ]] \
-    || die "chain did not resume after restarting node-$target_idx within 120s (height=$h_resume, stalled at $h_stall_b)"
-  log "node-$target_idx recovered production after restart: $h_stall_a -> $h_resume (chain data kept)"
+    || die "chain did not resume after restarting node-$target_idx within 120s (height=$h_resume, last observed $h_stall_b)"
+  if [[ "$tolerate_active_loss" == "1" ]]; then
+    log "active member node-$target_idx restarted after the stop fault; chain data kept and chain now at block $h_resume (was $h_stall_a -> $h_stall_b while stopped)"
+    env DEVNET_DIR="$DEVNET_DIR" RPC_ADDR="$RPC_ADDR" RPC_PORT="$RPC_PORT" \
+      NODE_COUNT="$NODE_COUNT" BASE_P2P_PORT="$BASE_P2P_PORT" CHAIN_ID="$CHAIN_ID" \
+      "$MULTI_SH" verify
+  else
+    log "node-$target_idx recovered production after restart: $h_stall_a -> $h_resume (chain data kept)"
+  fi
 
   # --- slash a previously voting member; next boundary must filter it out ---
   target_key="$(operator_key "$target_idx")"
@@ -922,15 +1007,30 @@ cmd_verify() {
   echo "  slashed operator       : $target_addr (node-$target_idx, stake $stake, exitsAtEpoch=$exits)"
   echo "  slashed boundary block : $slashed_block ($((NODE_COUNT - 1))-member set installed; node-$target_idx key filtered out)"
   echo "  excluded node offline  : chain advanced $h_removed_a -> $h_removed_b without node-$target_idx"
+  if [[ "$tolerate_active_loss" == "1" ]]; then
+    echo "  active-member stop     : chain advanced $h_stall_a -> $h_stall_b with active node-$target_idx stopped"
+  else
+    echo "  active-member stop     : chain stalled at $h_stall_a with node-$target_idx stopped, resumed to $h_resume after restart"
+  fi
   echo
   echo "PASS: every node installed a $((NODE_COUNT + 1))-member validator set decoded from ValidatorRegistry"
   echo "      while only $NODE_COUNT members were online, kept committing, installed the $NODE_COUNT-member"
-  echo "      set after requestExit()/exitsAtEpoch, restarted after a live-member stop/stall, and"
+  echo "      set after requestExit()/exitsAtEpoch, stopped active node-$target_idx in that set, and"
   echo "      installed a $((NODE_COUNT - 1))-member set after slash()/exitsAtEpoch removed a previously voting"
   echo "      member; the remaining active members kept producing with the excluded node offline."
+  if [[ "$tolerate_active_loss" == "1" ]]; then
+    echo "      With $NODE_COUNT equal-stake members (quorum >2/3), the active-member stop test shows the"
+    echo "      $((NODE_COUNT - 1)) remaining members kept producing without node-$target_idx."
+  fi
   echo
-  echo "NOT proven here: tolerating the loss of a currently active member of a >2/3 quorum, third-party"
-  echo "      audit, multi-machine topology, physical key custody, or a public-network 50,000-block epoch."
+  if [[ "$tolerate_active_loss" == "1" ]]; then
+    echo "NOT proven here: network partition (the stopped node was crash-stopped, not isolated), Byzantine"
+    echo "      equivocation, losing more than one active member, multi-machine topology, physical key"
+    echo "      custody, third-party audit, or a public-network 50,000-block epoch."
+  else
+    echo "NOT proven here: tolerating the loss of a currently active member of a >2/3 quorum, third-party"
+    echo "      audit, multi-machine topology, physical key custody, or a public-network 50,000-block epoch."
+  fi
 }
 
 cmd_status() {

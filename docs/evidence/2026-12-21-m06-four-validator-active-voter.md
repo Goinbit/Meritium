@@ -214,7 +214,7 @@ Final emission check at block 740: each Agent `439.560000 MTC = 0.594 × 740`,
 Fund `22.200000 MTC = 0.03 × 740`, Total `2220.000000 MTC = 3 × 740`; block
 growth 727 → 740 in 5s; all 4 node process pairs + RPC alive.
 
-## Cross-epoch restart catch-up limitation (observed, not fixed here)
+## Cross-epoch restart catch-up limitation (root cause observed, not fixed here)
 
 Node-4's `monad-node.log` ends at block 436 (`committed block`, 2026-12-21T06:19:18Z)
 even after both restarts (after the active-stop test and after being excluded).
@@ -223,11 +223,50 @@ seq_num 436`; peers were already past boundary 511 (epoch 9). Node-4 kept
 issuing local timeouts for epoch 7 rounds and never committed beyond 436.
 The same behavior was observed in the 3-validator run `50439433958` when
 excluded node-3 restarted at block ~577 and stayed at block 477 while
-node-1/node-2 reached 627. This is a pre-existing MonadBFT cross-epoch
-blocksync/rejoin limitation, separate from registry filtering; the
-"restarted" checks in this harness prove process liveness and chain-data
-retention, **not** that the lagging restarted node catches up to the active
-tip. It is listed as an explicit remaining M-06 gap.
+node-1/node-2 reached 627.
+
+The log/config inspection identifies the mechanism:
+
+1. Node-4 was stopped at 06:17:05Z with its last persisted/committed block at
+   436 (epoch 7) and restarted at 06:17:44Z, after live peers had crossed
+   boundaries 447 (epoch 8) and 511 (epoch 9):
+   `node-4/config/validators.toml` on disk contains only
+   `[[validator_sets]] epoch = 7`. Its restart logs show
+   `prepared triedb validator-set fallback from validators.toml
+   {fallback_len: 4}` and `root_info ... epoch: 7, seq_num: 436`, with no
+   registry-sourced set read after restart (the registry reads in its log stop
+   at block 383 / epoch 7). Healthy nodes logged `validator set sourced from
+   on-chain ValidatorRegistry {block_num: 447, epoch: 8}` at 06:17:10Z and
+   `{block_num: 511, epoch: 9}` at 06:17:45Z.
+2. On restart node-4's `epoch_validators` map therefore has epoch 7 only.
+   It broadcasts epoch-7 `Timeout` messages (`epoch: 7, round: 470`, repeated;
+   the round does not advance) which the live epoch-8/9 validators ignore. In
+   the other direction, live Raptorcast broadcasts are tagged with the live
+   epoch (`GroupId::Primary(epoch)`) and require the per-epoch validator set in
+   `epoch_validators` to decode
+   (`monad-raptorcast/src/udp.rs`, `handle_broadcast` / `BroadcastGroup::from_group_id`);
+   epoch-8/9 chunks cannot be decoded by a node that only knows epoch 7. With
+   no decoded proposal/QC messages, no peer blocksync request is triggered;
+   node-4's blocksync only processed its own ledger up to root 436
+   (`consensus blocksyncing blocks up to root {num_blocks: 1}` and local replay
+   of blocks 431–436 on restart).
+3. Normal live nodes acquire epoch N+1's set only by committing boundary block
+   `(N+1-2)*epoch_length + epoch_length - 1` (here 447 for epoch 8, 511 for
+   epoch 9). A lagging node that misses a boundary cannot learn that epoch's
+   set from the network, so it cannot decode that epoch's consensus traffic
+   to reach the boundary — a catch-22.
+
+This is a pre-existing MonadBFT cross-epoch restart/blocksync limitation,
+separate from registry filtering; it is not a registry-oracle defect (the
+registry sets were installed and used correctly by the live nodes). Fixing it
+needs a protocol-level recovery path (for example peer epoch/status discovery
+or an explicit snapshot/blocksync bootstrap that does not require knowing the
+live epoch's validator set first), not a registry change. The "restarted"
+checks in this harness prove process liveness and chain-data retention,
+**not** that the lagging restarted node catches up to the active tip. It is
+listed as an explicit remaining M-06 gap. Note also that the active-stop
+duration included the harness's 20s wait for a hung `monad-exec` before
+`SIGKILL`, so the stopped interval crossed both boundary 447 and boundary 511.
 
 ## What this proves
 
